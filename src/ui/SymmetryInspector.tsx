@@ -28,7 +28,7 @@ export function SymmetryInspector() {
   const isOneD = symmetry.mode === 'none' || isFriezeMode(symmetry.mode);
 
   return (
-    <aside className="flex h-full w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-zinc-800 bg-zinc-900/90 p-3 text-xs">
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-xs">
       <div>
         <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
           Symmetry & Tiling
@@ -187,6 +187,6 @@ export function SymmetryInspector() {
           })}
         </div>
       </div>
-    </aside>
+    </div>
   );
 }

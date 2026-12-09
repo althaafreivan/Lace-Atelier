@@ -1,14 +1,21 @@
 import type { DocumentStore } from '../document/documentStore';
 import type {
+  ActiveTool,
   BezierAnchor,
   BooleanOp,
   Camera2D,
   DocumentState,
   NodeId,
-  PathNode,
   SceneNode,
+  SnapConfig,
+  SnapGuide,
   Vec2,
 } from '../document/schema';
+import {
+  evaluateNodeGeometry,
+  type EvaluatedGeometry,
+} from '../geometry/procedural';
+import { SpatialIndex } from '../geometry/spatialIndex';
 import {
   getPreviewTileOffsets,
   getSymmetryAxes,
@@ -16,10 +23,10 @@ import {
   getWrapOffsets,
 } from '../geometry/symmetry';
 import {
-  applyMatrixToPoint,
-  computePathLocalBBox,
+  emptyBBox,
+  expandBBoxPoint,
   getNodeWorldMatrix,
-  invertMatrix,
+  identityMatrix,
   multiplyMatrix,
   padBBox,
   transformBBox,
@@ -27,6 +34,12 @@ import {
   type BBox,
   type Mat2D,
 } from '../geometry/transform';
+import { BrushTool } from '../tools/brushTool';
+import { CurvatureTool } from '../tools/curvatureTool';
+import { PenTool } from '../tools/penTool';
+import { SelectTool } from '../tools/selectTool';
+import { StampTool } from '../tools/stampTool';
+import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
 
 export const HIT_RADIUS_SCREEN_PX = 9;
 export const MIN_ZOOM = 0.1;
@@ -99,12 +112,36 @@ function booleanOpToCompositeOp(op: BooleanOp): GlobalCompositeOperation {
   }
 }
 
+function computeEvaluatedLocalBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
+  let box = emptyBBox();
+  const all = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+  for (const sp of all) {
+    for (const a of sp.anchors) {
+      box = expandBBoxPoint(box, a.pos);
+      box = expandBBoxPoint(box, { x: a.pos.x + a.handleIn.x, y: a.pos.y + a.handleIn.y });
+      box = expandBBoxPoint(box, { x: a.pos.x + a.handleOut.x, y: a.pos.y + a.handleOut.y });
+    }
+  }
+  return padBBox(box, strokePad);
+}
+
 export interface Viewport2DCallbacks {
   getCamera: () => Camera2D;
   setCamera: (camera: Camera2D) => void;
+  getActiveTool: () => ActiveTool;
+  setActiveTool: (tool: ActiveTool) => void;
+  getSnapConfig: () => SnapConfig;
+  getShowGrid: () => boolean;
   getSelectedIds: () => NodeId[];
   setSelectedIds: (ids: NodeId[]) => void;
+  getSelectedAnchorIds: () => string[];
+  setSelectedAnchorIds: (ids: string[]) => void;
+  getMarqueeRect: () => { x: number; y: number; width: number; height: number } | null;
+  setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
+  getSnapGuides: () => SnapGuide[];
+  setSnapGuides: (guides: SnapGuide[]) => void;
   onCursorMove?: (tilePos: Vec2 | null) => void;
+  onDropSvg?: (svgText: string, fileName: string) => void;
 }
 
 export class Viewport2D {
@@ -112,6 +149,8 @@ export class Viewport2D {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly store: DocumentStore;
   private readonly callbacks: Viewport2DCallbacks;
+  private readonly spatialIndex = new SpatialIndex();
+  private readonly toolManager: ToolManager;
 
   private readonly tileBuffer: HTMLCanvasElement;
   private readonly tileBufferCtx: CanvasRenderingContext2D;
@@ -127,12 +166,9 @@ export class Viewport2D {
   private cssHeight = 600;
 
   private spaceDown = false;
-  private dragMode: 'none' | 'pan' | 'move-node' = 'none';
-  private activePointerId: number | null = null;
+  private panning = false;
+  private panPointerId: number | null = null;
   private lastScreenPos: Vec2 = { x: 0, y: 0 };
-  private dragStartWorld: Vec2 = { x: 0, y: 0 };
-  private dragInitialTransforms: Record<NodeId, { x: number; y: number }> = {};
-  private dragCoalesceKey = '';
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -158,15 +194,57 @@ export class Viewport2D {
     if (!moCtx) throw new Error('Failed to acquire overlay 2D context');
     this.masterOverlayCtx = moCtx;
 
+    this.toolManager = new ToolManager(
+      {
+        store: this.store,
+        spatialIndex: this.spatialIndex,
+        getCamera: this.callbacks.getCamera,
+        getSnapConfig: this.callbacks.getSnapConfig,
+        getSelectedIds: this.callbacks.getSelectedIds,
+        setSelectedIds: this.callbacks.setSelectedIds,
+        getSelectedAnchorIds: this.callbacks.getSelectedAnchorIds,
+        setSelectedAnchorIds: this.callbacks.setSelectedAnchorIds,
+        setActiveTool: this.callbacks.setActiveTool,
+        setMarqueeRect: this.callbacks.setMarqueeRect,
+        setSnapGuides: this.callbacks.setSnapGuides,
+        requestRender: () => this.requestRender(),
+        capturePointer: (pid) => {
+          if (!this.canvas.hasPointerCapture(pid)) {
+            this.canvas.setPointerCapture(pid);
+          }
+        },
+        releasePointer: (pid) => {
+          if (this.canvas.hasPointerCapture(pid)) {
+            this.canvas.releasePointerCapture(pid);
+          }
+        },
+      },
+      [
+        new SelectTool('select'),
+        new SelectTool('node-edit'),
+        new PenTool(),
+        new CurvatureTool(),
+        new BrushTool(),
+        new StampTool(),
+      ],
+    );
+
     this.attachEvents();
     this.updateCanvasSize();
     this.fitMasterTile();
     this.unsubscribeStore = this.store.subscribe(() => {
+      if (this.store.consumeDirtyFlag('spatialIndex')) {
+        this.spatialIndex.markDirty();
+      }
       if (this.store.consumeDirtyFlag('canvas2d')) {
         this.requestRender();
       }
     });
     this.startLoop();
+  }
+
+  public syncActiveTool(tool: ActiveTool): void {
+    this.toolManager.setActiveTool(tool);
   }
 
   public requestRender(): void {
@@ -185,6 +263,10 @@ export class Viewport2D {
     const panY = (this.cssHeight - doc.tileHeight * zoom) * 0.5;
     this.callbacks.setCamera({ panX, panY, zoom });
     this.requestRender();
+  }
+
+  public handleToolKeyDown(e: KeyboardEvent): boolean {
+    return this.toolManager.handleKeyDown(e);
   }
 
   public destroy(): void {
@@ -214,7 +296,10 @@ export class Viewport2D {
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('dblclick', this.onDoubleClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.canvas.addEventListener('dragover', this.onDragOver);
+    this.canvas.addEventListener('drop', this.onDrop);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
   }
@@ -224,7 +309,10 @@ export class Viewport2D {
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.removeEventListener('dblclick', this.onDoubleClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
+    this.canvas.removeEventListener('dragover', this.onDragOver);
+    this.canvas.removeEventListener('drop', this.onDrop);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
   }
@@ -244,7 +332,7 @@ export class Viewport2D {
     }
   }
 
-  private getCanvasLocalPos(e: PointerEvent | WheelEvent): Vec2 {
+  private getCanvasLocalPos(e: PointerEvent | WheelEvent | MouseEvent): Vec2 {
     const rect = this.canvas.getBoundingClientRect();
     return {
       x: e.clientX - rect.left,
@@ -252,20 +340,59 @@ export class Viewport2D {
     };
   }
 
+  private toToolEvent(e: PointerEvent | MouseEvent, pointerId = 0): ToolPointerEvent {
+    const local = this.getCanvasLocalPos(e);
+    const cam = this.callbacks.getCamera();
+    return {
+      screenPos: local,
+      worldPos: screenToWorld(local, cam),
+      button: e.button,
+      shiftKey: e.shiftKey,
+      altKey: e.altKey,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      pointerId,
+    };
+  }
+
+  private onDragOver = (e: DragEvent): void => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  private onDrop = (e: DragEvent): void => {
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    const svgFile = Array.from(files).find((f) => f.name.toLowerCase().endsWith('.svg'));
+    if (!svgFile) return;
+    e.preventDefault();
+    void svgFile.text().then((text) => {
+      this.callbacks.onDropSvg?.(text, svgFile.name);
+    });
+  };
+
   private onKeyDown = (e: KeyboardEvent): void => {
     if (e.code === 'Space' && !this.isTextInputFocused(e.target)) {
       this.spaceDown = true;
-      this.canvas.style.cursor = 'grab';
+      if (this.callbacks.getActiveTool() !== 'pen') {
+        this.canvas.style.cursor = 'grab';
+      }
+    }
+    if (!this.isTextInputFocused(e.target)) {
+      this.toolManager.handleKeyDown(e);
     }
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
     if (e.code === 'Space') {
       this.spaceDown = false;
-      if (this.dragMode !== 'pan') {
+      if (!this.panning) {
         this.canvas.style.cursor = 'default';
       }
     }
+    this.toolManager.handleKeyUp(e);
   };
 
   private isTextInputFocused(target: EventTarget | null): boolean {
@@ -291,70 +418,26 @@ export class Viewport2D {
     const local = this.getCanvasLocalPos(e);
     this.lastScreenPos = local;
 
-    if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
-      this.dragMode = 'pan';
-      this.activePointerId = e.pointerId;
+    const shouldPan =
+      e.button === 1 ||
+      (e.button === 0 && this.spaceDown && this.callbacks.getActiveTool() !== 'pen');
+    if (shouldPan) {
+      this.panning = true;
+      this.panPointerId = e.pointerId;
       this.canvas.setPointerCapture(e.pointerId);
       this.canvas.style.cursor = 'grabbing';
       return;
     }
 
-    if (e.button !== 0) return;
-
-    const cam = this.callbacks.getCamera();
-    const worldPos = screenToWorld(local, cam);
-    const hitId = this.hitTestNodes(worldPos, getHitRadiusWorld(cam));
-
-    if (hitId) {
-      const currentSel = this.callbacks.getSelectedIds();
-      let nextSel = currentSel;
-      if (e.shiftKey) {
-        nextSel = currentSel.includes(hitId)
-          ? currentSel.filter((id) => id !== hitId)
-          : [...currentSel, hitId];
-      } else if (!currentSel.includes(hitId)) {
-        nextSel = [hitId];
-      }
-      this.callbacks.setSelectedIds(nextSel);
-
-      const doc = this.store.getDocument();
-      const movableIds = nextSel.filter((id) => {
-        const node = doc.nodes[id];
-        return node !== undefined && !node.locked;
-      });
-      if (movableIds.length > 0) {
-        this.dragMode = 'move-node';
-        this.activePointerId = e.pointerId;
-        this.dragStartWorld = worldPos;
-        this.dragInitialTransforms = {};
-        for (const id of movableIds) {
-          const n = doc.nodes[id];
-          if (n) {
-            this.dragInitialTransforms[id] = { x: n.transform.x, y: n.transform.y };
-          }
-        }
-        this.dragCoalesceKey = `move:${movableIds.join(',')}`;
-        this.store.beginTransaction(
-          movableIds.length > 1 ? `Move ${movableIds.length} Layers` : `Move ${doc.nodes[movableIds[0]]?.name ?? 'Layer'}`,
-          currentSel,
-          this.dragCoalesceKey,
-        );
-        this.canvas.setPointerCapture(e.pointerId);
-      }
-      this.requestRender();
-    } else {
-      this.callbacks.setSelectedIds([]);
-      this.requestRender();
-    }
+    this.toolManager.handlePointerDown(this.toToolEvent(e, e.pointerId));
   };
 
   private onPointerMove = (e: PointerEvent): void => {
     const local = this.getCanvasLocalPos(e);
     const cam = this.callbacks.getCamera();
-    const worldPos = screenToWorld(local, cam);
-    this.callbacks.onCursorMove?.(worldPos);
+    this.callbacks.onCursorMove?.(screenToWorld(local, cam));
 
-    if (this.dragMode === 'pan' && e.pointerId === this.activePointerId) {
+    if (this.panning && e.pointerId === this.panPointerId) {
       const dx = local.x - this.lastScreenPos.x;
       const dy = local.y - this.lastScreenPos.y;
       this.lastScreenPos = local;
@@ -367,106 +450,35 @@ export class Viewport2D {
       return;
     }
 
-    if (this.dragMode === 'move-node' && e.pointerId === this.activePointerId) {
-      const dx = worldPos.x - this.dragStartWorld.x;
-      const dy = worldPos.y - this.dragStartWorld.y;
-      this.store.updateDraft((draft) => {
-        for (const [id, orig] of Object.entries(this.dragInitialTransforms)) {
-          const node = draft.nodes[id];
-          if (node) {
-            node.transform.x = orig.x + dx;
-            node.transform.y = orig.y + dy;
-          }
-        }
-      });
-      this.requestRender();
-    }
+    this.toolManager.handlePointerMove(this.toToolEvent(e, e.pointerId));
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerId !== this.activePointerId) return;
-    if (this.canvas.hasPointerCapture(e.pointerId)) {
-      this.canvas.releasePointerCapture(e.pointerId);
+    if (this.panning && e.pointerId === this.panPointerId) {
+      if (this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+      this.panning = false;
+      this.panPointerId = null;
+      this.canvas.style.cursor = this.spaceDown ? 'grab' : 'default';
+      return;
     }
 
-    if (this.dragMode === 'move-node') {
-      this.store.commitTransaction(this.callbacks.getSelectedIds());
-    }
-
-    this.dragMode = 'none';
-    this.activePointerId = null;
-    this.dragInitialTransforms = {};
-    this.canvas.style.cursor = this.spaceDown ? 'grab' : 'default';
-    this.requestRender();
+    this.toolManager.handlePointerUp(this.toToolEvent(e, e.pointerId));
   };
 
   private onPointerCancel = (e: PointerEvent): void => {
-    if (e.pointerId !== this.activePointerId) return;
-    if (this.canvas.hasPointerCapture(e.pointerId)) {
-      this.canvas.releasePointerCapture(e.pointerId);
+    if (this.panning && e.pointerId === this.panPointerId) {
+      this.panning = false;
+      this.panPointerId = null;
+      return;
     }
-    if (this.dragMode === 'move-node' && this.store.getHistoryManager().isTransactionActive()) {
-      this.store.abortTransaction();
-    }
-    this.dragMode = 'none';
-    this.activePointerId = null;
-    this.dragInitialTransforms = {};
-    this.canvas.style.cursor = 'default';
-    this.requestRender();
+    this.toolManager.handlePointerUp(this.toToolEvent(e, e.pointerId));
   };
 
-  private hitTestNodes(worldPos: Vec2, hitRadiusWorld: number): NodeId | null {
-    const doc = this.store.getDocument();
-    const symMatrices = getSymmetryMatrices(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-    const localPoint = {
-      x: ((worldPos.x % doc.tileWidth) + doc.tileWidth) % doc.tileWidth,
-      y: ((worldPos.y % doc.tileHeight) + doc.tileHeight) % doc.tileHeight,
-    };
-
-    const candidates = worldPos.x >= 0 && worldPos.x <= doc.tileWidth && worldPos.y >= 0 && worldPos.y <= doc.tileHeight
-      ? [worldPos]
-      : [worldPos, localPoint];
-
-    for (let i = doc.rootIds.length - 1; i >= 0; i--) {
-      const id = doc.rootIds[i];
-      const node = doc.nodes[id];
-      if (!node || !node.visible) continue;
-      const bbox = this.getNodeLocalBBox(node);
-      if (!bbox) continue;
-      const nodeWorld = getNodeWorldMatrix(node, doc.nodes);
-
-      for (const symM of symMatrices) {
-        const combined = multiplyMatrix(symM, nodeWorld);
-        const symBBox = transformBBox(bbox, combined);
-        const wraps = getWrapOffsets(symBBox, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-        for (const wOff of wraps) {
-          const finalMat = multiplyMatrix(translateMatrix(wOff.x, wOff.y), combined);
-          const inv = invertMatrix(finalMat);
-          if (!inv) continue;
-          const padded = padBBox(bbox, hitRadiusWorld);
-          for (const testPt of candidates) {
-            const pLocal = applyMatrixToPoint(inv, testPt);
-            if (
-              pLocal.x >= padded.minX &&
-              pLocal.x <= padded.maxX &&
-              pLocal.y >= padded.minY &&
-              pLocal.y <= padded.maxY
-            ) {
-              return node.id;
-            }
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  private getNodeLocalBBox(node: SceneNode): BBox | null {
-    if (node.type === 'path') {
-      return computePathLocalBBox(node);
-    }
-    return null;
-  }
+  private onDoubleClick = (e: MouseEvent): void => {
+    this.toolManager.handleDoubleClick(this.toToolEvent(e, 0));
+  };
 
   private startLoop(): void {
     const tick = () => {
@@ -498,7 +510,6 @@ export class Viewport2D {
 
   private renderTileContent(ctx: CanvasRenderingContext2D, doc: DocumentState): void {
     const symMatrices = getSymmetryMatrices(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-
     for (const rootId of doc.rootIds) {
       const node = doc.nodes[rootId];
       if (!node || !node.visible) continue;
@@ -522,10 +533,14 @@ export class Viewport2D {
       return;
     }
 
-    if (node.type !== 'path') return;
-
-    const localBBox = computePathLocalBBox(node);
-    const nodeWorld = getNodeWorldMatrix(node, doc.nodes);
+    const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+    const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
+    const strokePad = node.style.strokeEnabled ? strokeWidth * 0.5 : 0;
+    const localBBox = computeEvaluatedLocalBBox(geo, strokePad);
+    const nodeWorld =
+      node.type === 'procedural-stamp'
+        ? identityMatrix()
+        : getNodeWorldMatrix(node, doc.nodes);
 
     for (const symM of symMatrices) {
       const symCombined = multiplyMatrix(symM, nodeWorld);
@@ -534,39 +549,52 @@ export class Viewport2D {
 
       for (const wOff of wraps) {
         const finalMat = multiplyMatrix(translateMatrix(wOff.x, wOff.y), symCombined);
-        this.drawPathNode(ctx, node, finalMat);
+        this.drawEvaluatedGeometry(ctx, node, geo, finalMat, strokeWidth);
       }
     }
   }
 
-  private drawPathNode(
+  private drawEvaluatedGeometry(
     ctx: CanvasRenderingContext2D,
-    node: PathNode,
+    node: SceneNode,
+    geo: EvaluatedGeometry,
     matrix: Mat2D,
+    strokeWidth: number,
   ): void {
     ctx.save();
     ctx.globalCompositeOperation = booleanOpToCompositeOp(node.booleanOp);
     ctx.globalAlpha = node.style.opacity;
     ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
 
-    ctx.beginPath();
-    traceSubPath(ctx, node.anchors, node.closed);
-    if (node.subPaths) {
-      for (const sp of node.subPaths) {
+    const fillColor = node.booleanOp === 'subtract' ? '#000000' : node.style.fillColor;
+    const strokeColor = node.booleanOp === 'subtract' ? '#000000' : node.style.strokeColor;
+
+    if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
+      ctx.beginPath();
+      for (const sp of geo.fillSubPaths) {
         traceSubPath(ctx, sp.anchors, sp.closed);
       }
-    }
-
-    if (node.style.fillEnabled) {
-      ctx.fillStyle = node.booleanOp === 'subtract' ? '#000000' : node.style.fillColor;
+      ctx.fillStyle = fillColor;
       ctx.fill();
     }
-    if (node.style.strokeEnabled && node.style.strokeWidth > 0) {
-      ctx.strokeStyle = node.booleanOp === 'subtract' ? '#000000' : node.style.strokeColor;
-      ctx.lineWidth = node.style.strokeWidth;
-      ctx.lineCap = node.style.strokeCap;
-      ctx.lineJoin = node.style.strokeJoin;
-      ctx.stroke();
+
+    if (geo.subPaths.length > 0) {
+      ctx.beginPath();
+      for (const sp of geo.subPaths) {
+        traceSubPath(ctx, sp.anchors, sp.closed);
+      }
+
+      if (node.style.fillEnabled && !geo.strokeOnly) {
+        ctx.fillStyle = fillColor;
+        ctx.fill('evenodd');
+      }
+      if (node.style.strokeEnabled && strokeWidth > 0) {
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = strokeWidth;
+        ctx.lineCap = node.style.strokeCap;
+        ctx.lineJoin = node.style.strokeJoin;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -582,7 +610,6 @@ export class Viewport2D {
     ctx.fillStyle = '#0c0c10';
     ctx.fillRect(0, 0, pixelW, pixelH);
 
-    // Prepare cached Master Tile raster for ghost tiles & fast zoomed-out rendering
     const bufferScale = Math.min(2, Math.max(0.5, cam.zoom * this.dpr));
     this.renderMasterTileToBuffer(doc, bufferScale);
 
@@ -592,13 +619,10 @@ export class Viewport2D {
     ctx.scale(cam.zoom, cam.zoom);
 
     const previewTiles = getPreviewTileOffsets(doc.symmetry, doc.tileWidth, doc.tileHeight);
-
-    // Draw tile backgrounds and ghost tiles
     for (const tile of previewTiles) {
       ctx.save();
       ctx.fillStyle = tile.isMaster ? '#14151c' : '#101116';
       ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-
       if (!tile.isMaster) {
         ctx.globalAlpha = doc.symmetry.ghostOpacity;
         ctx.drawImage(this.tileBuffer, tile.x, tile.y, doc.tileWidth, doc.tileHeight);
@@ -606,7 +630,6 @@ export class Viewport2D {
       ctx.restore();
     }
 
-    // Draw crisp Master Tile into isolated viewport-space overlay buffer
     const mCtx = this.masterOverlayCtx;
     mCtx.setTransform(1, 0, 0, 1, 0, 0);
     mCtx.clearRect(0, 0, pixelW, pixelH);
@@ -625,7 +648,6 @@ export class Viewport2D {
     ctx.drawImage(this.masterOverlayBuffer, 0, 0);
     ctx.restore();
 
-    // Draw ghost tile borders
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.lineWidth = 1 / cam.zoom;
     for (const tile of previewTiles) {
@@ -634,22 +656,22 @@ export class Viewport2D {
       }
     }
 
-    // Draw Master Tile grid (subtle)
-    const gridStep = 64;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
-    ctx.lineWidth = 1 / cam.zoom;
-    ctx.beginPath();
-    for (let x = gridStep; x < doc.tileWidth; x += gridStep) {
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, doc.tileHeight);
+    if (this.callbacks.getShowGrid()) {
+      const gridStep = Math.max(16, this.callbacks.getSnapConfig().gridSize || 64);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.lineWidth = 1 / cam.zoom;
+      ctx.beginPath();
+      for (let x = gridStep; x < doc.tileWidth; x += gridStep) {
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, doc.tileHeight);
+      }
+      for (let y = gridStep; y < doc.tileHeight; y += gridStep) {
+        ctx.moveTo(0, y);
+        ctx.lineTo(doc.tileWidth, y);
+      }
+      ctx.stroke();
     }
-    for (let y = gridStep; y < doc.tileHeight; y += gridStep) {
-      ctx.moveTo(0, y);
-      ctx.lineTo(doc.tileWidth, y);
-    }
-    ctx.stroke();
 
-    // Draw symmetry axes inside Master Tile
     if (doc.symmetry.showAxes) {
       const axes = getSymmetryAxes(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
       ctx.save();
@@ -670,30 +692,42 @@ export class Viewport2D {
       ctx.restore();
     }
 
-    // Master Tile crisp border
     ctx.strokeStyle = 'rgba(167, 139, 250, 0.85)';
     ctx.lineWidth = 2 / cam.zoom;
     ctx.strokeRect(0, 0, doc.tileWidth, doc.tileHeight);
 
-    // Selected node bounding box highlight
-    const selectedIds = this.callbacks.getSelectedIds();
-    for (const selId of selectedIds) {
-      const node = doc.nodes[selId];
-      if (!node || !node.visible) continue;
-      const localBBox = this.getNodeLocalBBox(node);
-      if (!localBBox) continue;
-      const worldBBox = transformBBox(localBBox, getNodeWorldMatrix(node, doc.nodes));
+    const snapGuides = this.callbacks.getSnapGuides();
+    if (snapGuides.length > 0) {
       ctx.save();
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5 / cam.zoom;
-      ctx.strokeRect(
-        worldBBox.minX,
-        worldBBox.minY,
-        worldBBox.maxX - worldBBox.minX,
-        worldBBox.maxY - worldBBox.minY,
-      );
+      ctx.lineWidth = 1.25 / cam.zoom;
+      ctx.setLineDash([5 / cam.zoom, 4 / cam.zoom]);
+      for (const g of snapGuides) {
+        ctx.strokeStyle = g.kind === 'axis' ? '#e879f9' : '#22d3ee';
+        ctx.beginPath();
+        if (g.axis === 'x') {
+          ctx.moveTo(g.value, -doc.tileHeight * 0.5);
+          ctx.lineTo(g.value, doc.tileHeight * 1.5);
+        } else {
+          ctx.moveTo(-doc.tileWidth * 0.5, g.value);
+          ctx.lineTo(doc.tileWidth * 1.5, g.value);
+        }
+        ctx.stroke();
+      }
       ctx.restore();
     }
+
+    const marquee = this.callbacks.getMarqueeRect();
+    if (marquee) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.25 / cam.zoom;
+      ctx.fillRect(marquee.x, marquee.y, marquee.width, marquee.height);
+      ctx.strokeRect(marquee.x, marquee.y, marquee.width, marquee.height);
+      ctx.restore();
+    }
+
+    this.toolManager.renderOverlay(ctx, cam);
 
     ctx.restore();
   }

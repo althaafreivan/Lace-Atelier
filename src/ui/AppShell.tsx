@@ -1,19 +1,24 @@
-import { useEffect, useRef } from 'react';
-import { Circle, Flower2, Maximize2, MinusCircle, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Viewport2D } from '../engine/renderer/viewport2d';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { HistoryDebugBar } from './HistoryDebugBar';
+import { LayerPanel } from './LayerPanel';
+import { NodeInspector } from './NodeInspector';
 import { SymmetryInspector } from './SymmetryInspector';
+import { ToolbarLeft } from './ToolbarLeft';
 
 export function AppShell() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<Viewport2D | null>(null);
+  const [rightTab, setRightTab] = useState<'design' | 'symmetry'>('design');
 
   const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
+  const activeTool = useAppStore((s) => s.viewport.activeTool);
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
-  const selectedCount = useAppStore((s) => s.ephemeral.selectedIds.length);
-  const addSampleMotif = useAppStore((s) => s.addSampleMotif);
-  const deleteSelectedNodes = useAppStore((s) => s.deleteSelectedNodes);
+  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
+  const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
+  const showGrid = useAppStore((s) => s.viewport.showGrid);
+  const snapEnabled = useAppStore((s) => s.viewport.snapConfig.enabled);
   const hydrateRecoveredDocument = useAppStore((s) => s.hydrateRecoveredDocument);
 
   useEffect(() => {
@@ -31,9 +36,21 @@ export function AppShell() {
     const vp = new Viewport2D(canvas, documentStore, {
       getCamera: () => useAppStore.getState().viewport.camera2D,
       setCamera: (cam) => useAppStore.getState().setCamera2D(cam),
+      getActiveTool: () => useAppStore.getState().viewport.activeTool,
+      setActiveTool: (tool) => useAppStore.getState().setActiveTool(tool),
+      getSnapConfig: () => useAppStore.getState().viewport.snapConfig,
+      getShowGrid: () => useAppStore.getState().viewport.showGrid,
       getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
       setSelectedIds: (ids) => useAppStore.getState().setSelectedIds(ids),
+      getSelectedAnchorIds: () => useAppStore.getState().ephemeral.selectedAnchorIds,
+      setSelectedAnchorIds: (ids) => useAppStore.getState().setSelectedAnchorIds(ids),
+      getMarqueeRect: () => useAppStore.getState().ephemeral.marqueeRect,
+      setMarqueeRect: (rect) => useAppStore.getState().setMarqueeRect(rect),
+      getSnapGuides: () => useAppStore.getState().ephemeral.snapGuides,
+      setSnapGuides: (guides) => useAppStore.getState().setSnapGuides(guides),
       onCursorMove: (pos) => useAppStore.getState().setCursorTilePos(pos),
+      onDropSvg: (svgText, fileName) =>
+        useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
     });
     viewportRef.current = vp;
 
@@ -43,13 +60,14 @@ export function AppShell() {
     };
   }, []);
 
-  // Re-render viewport whenever selection changes
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
+  useEffect(() => {
+    viewportRef.current?.syncActiveTool(activeTool);
+  }, [activeTool]);
+
   useEffect(() => {
     viewportRef.current?.requestRender();
-  }, [selectedIds]);
+  }, [selectedIds, selectedAnchorIds, showGrid, snapEnabled]);
 
-  // Global keyboard shortcuts (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y, Ctrl+0, Delete)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
@@ -80,6 +98,41 @@ export function AppShell() {
         viewportRef.current?.fitMasterTile();
         return;
       }
+
+      // Let active tool consume Delete/Backspace (e.g. Node Edit heal) before deleting whole layer
+      if (viewportRef.current?.handleToolKeyDown(e)) {
+        e.preventDefault();
+        return;
+      }
+
+      if (!mod && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'v') {
+          useAppStore.getState().setActiveTool('select');
+          return;
+        }
+        if (k === 'a') {
+          useAppStore.getState().setActiveTool('node-edit');
+          return;
+        }
+        if (k === 'p') {
+          useAppStore.getState().setActiveTool('pen');
+          return;
+        }
+        if (k === 'c') {
+          useAppStore.getState().setActiveTool('curvature');
+          return;
+        }
+        if (k === 'b') {
+          useAppStore.getState().setActiveTool('brush');
+          return;
+        }
+        if (k === 's') {
+          useAppStore.getState().setActiveTool('stamp');
+          return;
+        }
+      }
+
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (useAppStore.getState().ephemeral.selectedIds.length > 0) {
           e.preventDefault();
@@ -97,80 +150,65 @@ export function AppShell() {
       <HistoryDebugBar />
 
       <div className="flex min-h-0 flex-1">
-        {/* Left Action Toolbar */}
-        <aside className="flex w-14 shrink-0 flex-col items-center gap-2 border-r border-zinc-800 bg-zinc-900/95 py-3">
-          <button
-            type="button"
-            onClick={() => addSampleMotif('petal')}
-            title="Add Sample Petal Motif"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-violet-500/70 hover:text-violet-300"
-          >
-            <Flower2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => addSampleMotif('arch')}
-            title="Add Sample Scallop Arch"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-violet-500/70 hover:text-violet-300"
-          >
-            <Sparkles className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => addSampleMotif('oval')}
-            title="Add Sample Lace Medallion"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-200 hover:border-violet-500/70 hover:text-violet-300"
-          >
-            <Circle className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => addSampleMotif('eyelet')}
-            title="Add Sample Subtract Eyelet"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-rose-300 hover:border-rose-500/70"
-          >
-            <MinusCircle className="h-4 w-4" />
-          </button>
-
-          <div className="my-1 h-px w-8 bg-zinc-800" />
-
-          <button
-            type="button"
-            onClick={() => viewportRef.current?.fitMasterTile()}
-            title="Fit Master Tile (Ctrl+0)"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-600"
-          >
-            <Maximize2 className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            disabled={selectedCount === 0}
-            onClick={deleteSelectedNodes}
-            title="Delete Selected (Del)"
-            className="flex h-10 w-10 items-center justify-center rounded border border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-rose-500/70 hover:text-rose-300 disabled:opacity-35"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
-        </aside>
+        <ToolbarLeft onFitView={() => viewportRef.current?.fitMasterTile()} />
 
         {/* Center 2D Symmetry Canvas */}
         <main className="relative min-w-0 flex-1 overflow-hidden bg-zinc-950">
           <canvas ref={canvasRef} className="block h-full w-full touch-none" />
           <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded border border-zinc-800/80 bg-zinc-900/85 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur">
+            <span className="font-semibold uppercase text-violet-300">{activeTool}</span>
             <span>Zoom: {Math.round(zoom * 100)}%</span>
             {cursorTilePos && (
               <span className="tabular-nums text-zinc-400">
                 Tile: ({Math.round(cursorTilePos.x)}, {Math.round(cursorTilePos.y)})
               </span>
             )}
-            <span className="hidden text-zinc-500 sm:inline">
-              Drag motif across tile edge to test wrap-around · Space/Middle-drag: Pan · Wheel: Zoom · Ctrl+0: Fit
+            <span className="hidden text-zinc-500 lg:inline">
+              Drop .svg onto canvas · V Select · A Node · P Pen · C Curve · B Brush · S Stamp
             </span>
           </div>
         </main>
 
-        {/* Right Symmetry Inspector */}
-        <SymmetryInspector />
+        {/* Right Inspector Sidebar */}
+        <aside className="flex h-full w-76 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/95">
+          <div className="flex border-b border-zinc-800 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setRightTab('design')}
+              className={`flex-1 py-2 transition ${
+                rightTab === 'design'
+                  ? 'border-b-2 border-violet-400 text-violet-200'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Layers & Node
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('symmetry')}
+              className={`flex-1 py-2 transition ${
+                rightTab === 'symmetry'
+                  ? 'border-b-2 border-violet-400 text-violet-200'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              Symmetry & Tile
+            </button>
+          </div>
+
+          {rightTab === 'design' ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+              <LayerPanel />
+              <div className="border-t border-zinc-800 pt-3">
+                <NodeInspector />
+              </div>
+            </div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <SymmetryInspector />
+            </div>
+          )}
+        </aside>
       </div>
     </div>
   );
