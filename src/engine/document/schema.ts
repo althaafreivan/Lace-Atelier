@@ -1,0 +1,510 @@
+export type NodeId = string;
+export type HandleMode = 'corner' | 'mirrored' | 'asymmetric' | 'auto-smooth';
+export type BooleanOp = 'add' | 'subtract' | 'intersect' | 'exclude';
+export type SymmetryMode =
+  | 'none'
+  | 'frieze-p1' // 1D Horizontal repeat
+  | 'frieze-p1m1' // 1D Horizontal repeat + vertical mirror center (Scallop default)
+  | 'frieze-p11g' // 1D Horizontal glide reflection
+  | 'wall-p1' // 2D Grid repeat
+  | 'wall-p2mm' // 2D 4-quadrant mirror
+  | 'wall-p4m' // 2D 8-way kaleidoscope square
+  | 'wall-halfdrop'; // 2D Half-drop / brick offset
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface BezierAnchor {
+  id: string;
+  pos: Vec2;
+  /** Offset RELATIF terhadap pos (bukan koordinat absolut) */
+  handleIn: Vec2;
+  handleOut: Vec2;
+  mode: HandleMode;
+}
+
+export interface Transform2D {
+  x: number;
+  y: number;
+  rotation: number; // radian
+  scaleX: number;
+  scaleY: number;
+}
+
+export interface NodeStyle {
+  fillEnabled: boolean;
+  fillColor: string; // Hex, default '#F5F0E6' (ivory lace)
+  strokeEnabled: boolean;
+  strokeColor: string;
+  strokeWidth: number; // Dalam satuan Tile Space
+  strokeCap: 'round' | 'butt' | 'square';
+  strokeJoin: 'round' | 'miter' | 'bevel';
+  opacity: number; // 0..1
+  /** Ketinggian lapisan pada Height Map PBR (0.0 .. 1.0) */
+  elevation: number;
+  /** Profil penampang benang: 0 = datar, 1 = membulat penuh */
+  threadRoundness: number;
+}
+
+export interface BaseSceneNode {
+  id: NodeId;
+  name: string;
+  parentId: NodeId | null;
+  visible: boolean;
+  locked: boolean;
+  booleanOp: BooleanOp;
+  transform: Transform2D;
+  style: NodeStyle;
+}
+
+export interface PathNode extends BaseSceneNode {
+  type: 'path';
+  closed: boolean;
+  anchors: BezierAnchor[];
+  /** Mendukung compound path (misal hasil import SVG atau Bake Boolean) */
+  subPaths?: { closed: boolean; anchors: BezierAnchor[] }[];
+}
+
+export interface GroupNode extends BaseSceneNode {
+  type: 'group';
+  childIds: NodeId[];
+  expanded: boolean;
+}
+
+export interface ScallopNode extends BaseSceneNode {
+  type: 'procedural-scallop';
+  params: {
+    archCount: number; // 1..16 per tile width
+    yBaseline: number; // Posisi vertikal di Tile Space (0..tileHeight)
+    archDepth: number; // Kedalaman lengkungan
+    cuspSharpness: number; // 0..1 (kelancipan lembah antar-busur)
+    borderWidth: number; // Ketebalan bingkai luar
+    doubleBorder: boolean;
+    doubleBorderGap: number;
+    fillBodyAbove: boolean; // Mengisi area kain di atas garis scallop
+  };
+}
+
+export interface TulleNode extends BaseSceneNode {
+  type: 'procedural-tulle';
+  params: {
+    pattern: 'hex' | 'diamond' | 'square';
+    cellSize: number; // 8..128 px tile space
+    threadWidth: number; // 0.5..8 px
+    rotationDeg: number;
+    /** ID PathNode opsional yang memotong area jaring tulle */
+    clipPathId: NodeId | null;
+  };
+}
+
+export interface PathStampNode extends BaseSceneNode {
+  type: 'procedural-stamp';
+  params: {
+    targetPathId: NodeId;
+    stampKind: 'picot' | 'pearl' | 'eyelet' | 'custom-svg';
+    customStampPaths?: { closed: boolean; anchors: BezierAnchor[] }[];
+    spacing: number; // Jarak antar stamp dalam satuan arc-length
+    stampSize: number;
+    normalOffset: number; // Geser keluar/masuk sepanjang vektor normal kurva
+    alignToTangent: boolean;
+    scaleTaperEnds: number; // 0..1 mengecil di kedua ujung kurva
+    alternateFlip: boolean;
+  };
+}
+
+export type SceneNode = PathNode | GroupNode | ScallopNode | TulleNode | PathStampNode;
+
+export interface SymmetryConfig {
+  mode: SymmetryMode;
+  showAxes: boolean;
+  previewTilesX: number; // Default 5 untuk Frieze, 3 untuk Wallpaper
+  previewTilesY: number; // Default 1 untuk Frieze, 3 untuk Wallpaper
+  ghostOpacity: number; // Default 0.65 agar Master Tile mudah dibedakan
+}
+
+export interface PBRConfig {
+  previewResolution: 512 | 1024;
+  bevelRadiusPx: number; // Radius SDF untuk ketebalan benang (default 12)
+  weaveScale: number; // Frekuensi micro-weave noise
+  weaveIntensity: number; // 0..1
+  normalStrength: number; // 0.1..10.0
+  normalFormat: 'opengl' | 'directx';
+  aoStrength: number; // 0..1
+  aoRadiusPx: number; // 2..32
+  dilationPx: number; // 0..24 (bleed padding anti-mipmap halo)
+  baseColorHex: string; // Warna tint akhir benang renda
+  roughnessBase: number; // 0.2..1.0
+  sheenIntensity: number; // 0..1
+}
+
+export interface DocumentState {
+  schemaVersion: 1;
+  id: string;
+  name: string;
+  tileWidth: number; // Default 1024 (Tile Space kanonik)
+  tileHeight: number; // Default 512 (untuk trim 2:1) atau 1024 (1:1)
+  rootIds: NodeId[]; // Urutan render bottom-to-top
+  nodes: Record<NodeId, SceneNode>;
+  symmetry: SymmetryConfig;
+  pbr: PBRConfig;
+}
+
+// ============================================================================
+// State Zones Outside Undo Stack (Section 2.1)
+// ============================================================================
+
+export interface Camera2D {
+  panX: number;
+  panY: number;
+  zoom: number;
+}
+
+export type ActiveTool =
+  | 'select'
+  | 'node-edit'
+  | 'pen'
+  | 'curvature'
+  | 'brush'
+  | 'stamp';
+
+export interface SnapConfig {
+  enabled: boolean;
+  snapToAxes: boolean;
+  snapToTileBounds: boolean;
+  snapToAnchors: boolean;
+  snapToGrid: boolean;
+  gridSize: number;
+}
+
+export type Viewport3DChannel = 'final' | 'alpha' | 'normal' | 'height' | 'ao' | 'wireframe';
+
+export type SkirtPresetId = 'aristocrat-porcelain' | 'twilight-velvet' | 'blush-rococo';
+
+export interface SkirtParams {
+  presetId: SkirtPresetId;
+  pleatCount: number;
+  pleatAmplitude: number;
+  repeatCount: number;
+  trimHeight: number;
+  overhangHeight: number;
+}
+
+export interface ViewportState {
+  camera2D: Camera2D;
+  activeTool: ActiveTool;
+  snapConfig: SnapConfig;
+  showGrid: boolean;
+  viewport3DChannel: Viewport3DChannel;
+  skirtParams: SkirtParams;
+}
+
+export interface SnapGuide {
+  axis: 'x' | 'y';
+  value: number;
+  kind: 'axis' | 'tile' | 'anchor' | 'grid';
+}
+
+export interface EphemeralState {
+  selectedIds: NodeId[];
+  selectedAnchorIds: string[];
+  hoveredNodeId: NodeId | null;
+  cursorTilePos: Vec2 | null;
+  marqueeRect: { x: number; y: number; width: number; height: number } | null;
+  snapGuides: SnapGuide[];
+}
+
+// ============================================================================
+// Deterministic Factories
+// ============================================================================
+
+let idSequence = 0;
+
+export function createNodeId(prefix = 'node'): string {
+  idSequence += 1;
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${idSequence.toString(36)}`;
+}
+
+export function createIdentityTransform(x = 0, y = 0): Transform2D {
+  return {
+    x,
+    y,
+    rotation: 0,
+    scaleX: 1,
+    scaleY: 1,
+  };
+}
+
+export function createDefaultStyle(overrides: Partial<NodeStyle> = {}): NodeStyle {
+  return {
+    fillEnabled: true,
+    fillColor: '#F5F0E6',
+    strokeEnabled: true,
+    strokeColor: '#FFFFFF',
+    strokeWidth: 3,
+    strokeCap: 'round',
+    strokeJoin: 'round',
+    opacity: 1,
+    elevation: 0.7,
+    threadRoundness: 0.85,
+    ...overrides,
+  };
+}
+
+export function createDefaultSymmetryConfig(
+  mode: SymmetryMode = 'frieze-p1m1',
+): SymmetryConfig {
+  const isFrieze = mode === 'none' || mode.startsWith('frieze-');
+  return {
+    mode,
+    showAxes: true,
+    previewTilesX: isFrieze ? 5 : 3,
+    previewTilesY: isFrieze ? 1 : 3,
+    ghostOpacity: 0.65,
+  };
+}
+
+export function createDefaultPBRConfig(): PBRConfig {
+  return {
+    previewResolution: 512,
+    bevelRadiusPx: 12,
+    weaveScale: 48,
+    weaveIntensity: 0.18,
+    normalStrength: 3.2,
+    normalFormat: 'opengl',
+    aoStrength: 0.55,
+    aoRadiusPx: 14,
+    dilationPx: 12,
+    baseColorHex: '#F4EFE6',
+    roughnessBase: 0.62,
+    sheenIntensity: 0.45,
+  };
+}
+
+export type SampleMotifKind = 'petal' | 'arch' | 'oval' | 'eyelet';
+
+export function createSampleMotifNode(
+  kind: SampleMotifKind,
+  tileWidth: number,
+  tileHeight: number,
+): PathNode {
+  const cx = tileWidth * 0.25;
+  const cy = tileHeight * 0.5;
+
+  if (kind === 'arch') {
+    const w = Math.min(tileWidth * 0.45, 380);
+    const h = Math.min(tileHeight * 0.35, 160);
+    const anchors: BezierAnchor[] = [
+      {
+        id: createNodeId('anc'),
+        pos: { x: -w * 0.5, y: 0 },
+        handleIn: { x: 0, y: 0 },
+        handleOut: { x: w * 0.16, y: h * 0.9 },
+        mode: 'corner',
+      },
+      {
+        id: createNodeId('anc'),
+        pos: { x: 0, y: h },
+        handleIn: { x: -w * 0.22, y: 0 },
+        handleOut: { x: w * 0.22, y: 0 },
+        mode: 'mirrored',
+      },
+      {
+        id: createNodeId('anc'),
+        pos: { x: w * 0.5, y: 0 },
+        handleIn: { x: -w * 0.16, y: h * 0.9 },
+        handleOut: { x: 0, y: 0 },
+        mode: 'corner',
+      },
+    ];
+    return {
+      id: createNodeId('path'),
+      type: 'path',
+      name: 'Scallop Sample Arch',
+      parentId: null,
+      visible: true,
+      locked: false,
+      booleanOp: 'add',
+      transform: createIdentityTransform(tileWidth * 0.5, tileHeight * 0.56),
+      style: createDefaultStyle({
+        fillEnabled: false,
+        strokeEnabled: true,
+        strokeWidth: 16,
+        elevation: 0.85,
+      }),
+      closed: false,
+      anchors,
+    };
+  }
+
+  if (kind === 'oval' || kind === 'eyelet') {
+    const rx = kind === 'eyelet' ? 42 : 78;
+    const ry = kind === 'eyelet' ? 42 : 52;
+    const k = 0.5522847498;
+    const anchors: BezierAnchor[] = [
+      {
+        id: createNodeId('anc'),
+        pos: { x: 0, y: -ry },
+        handleIn: { x: -rx * k, y: 0 },
+        handleOut: { x: rx * k, y: 0 },
+        mode: 'mirrored',
+      },
+      {
+        id: createNodeId('anc'),
+        pos: { x: rx, y: 0 },
+        handleIn: { x: 0, y: -ry * k },
+        handleOut: { x: 0, y: ry * k },
+        mode: 'mirrored',
+      },
+      {
+        id: createNodeId('anc'),
+        pos: { x: 0, y: ry },
+        handleIn: { x: rx * k, y: 0 },
+        handleOut: { x: -rx * k, y: 0 },
+        mode: 'mirrored',
+      },
+      {
+        id: createNodeId('anc'),
+        pos: { x: -rx, y: 0 },
+        handleIn: { x: 0, y: ry * k },
+        handleOut: { x: 0, y: -ry * k },
+        mode: 'mirrored',
+      },
+    ];
+    return {
+      id: createNodeId('path'),
+      type: 'path',
+      name: kind === 'eyelet' ? 'Cutout Eyelet' : 'Lace Medallion',
+      parentId: null,
+      visible: true,
+      locked: false,
+      booleanOp: kind === 'eyelet' ? 'subtract' : 'add',
+      transform: createIdentityTransform(
+        kind === 'eyelet' ? tileWidth * 0.5 : cx,
+        kind === 'eyelet' ? tileHeight * 0.5 : cy,
+      ),
+      style: createDefaultStyle({
+        fillEnabled: true,
+        strokeEnabled: kind !== 'eyelet',
+        strokeWidth: 6,
+        elevation: kind === 'eyelet' ? 0.9 : 0.65,
+      }),
+      closed: true,
+      anchors,
+    };
+  }
+
+  // Default 'petal'
+  const anchors: BezierAnchor[] = [
+    {
+      id: createNodeId('anc'),
+      pos: { x: 0, y: -92 },
+      handleIn: { x: -46, y: 12 },
+      handleOut: { x: 46, y: 12 },
+      mode: 'asymmetric',
+    },
+    {
+      id: createNodeId('anc'),
+      pos: { x: 64, y: 8 },
+      handleIn: { x: 18, y: -44 },
+      handleOut: { x: -12, y: 42 },
+      mode: 'mirrored',
+    },
+    {
+      id: createNodeId('anc'),
+      pos: { x: 0, y: 82 },
+      handleIn: { x: 24, y: 0 },
+      handleOut: { x: -24, y: 0 },
+      mode: 'mirrored',
+    },
+    {
+      id: createNodeId('anc'),
+      pos: { x: -64, y: 8 },
+      handleIn: { x: 12, y: 42 },
+      handleOut: { x: -18, y: -44 },
+      mode: 'mirrored',
+    },
+  ];
+  return {
+    id: createNodeId('path'),
+    type: 'path',
+    name: 'Floral Petal Motif',
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(cx, cy),
+    style: createDefaultStyle({
+      fillEnabled: true,
+      strokeEnabled: true,
+      strokeWidth: 8,
+      elevation: 0.78,
+    }),
+    closed: true,
+    anchors,
+  };
+}
+
+export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentState {
+  const tileWidth = 1024;
+  const tileHeight = 512;
+  const arch = createSampleMotifNode('arch', tileWidth, tileHeight);
+  const petal = createSampleMotifNode('petal', tileWidth, tileHeight);
+  petal.transform.x = 240;
+  petal.transform.y = 220;
+
+  return {
+    schemaVersion: 1,
+    id: createNodeId('doc'),
+    name,
+    tileWidth,
+    tileHeight,
+    rootIds: [petal.id, arch.id],
+    nodes: {
+      [petal.id]: petal,
+      [arch.id]: arch,
+    },
+    symmetry: createDefaultSymmetryConfig('frieze-p1m1'),
+    pbr: createDefaultPBRConfig(),
+  };
+}
+
+export function createDefaultViewportState(): ViewportState {
+  return {
+    camera2D: { panX: 64, panY: 64, zoom: 0.65 },
+    activeTool: 'select',
+    snapConfig: {
+      enabled: true,
+      snapToAxes: true,
+      snapToTileBounds: true,
+      snapToAnchors: true,
+      snapToGrid: false,
+      gridSize: 32,
+    },
+    showGrid: true,
+    viewport3DChannel: 'final',
+    skirtParams: {
+      presetId: 'aristocrat-porcelain',
+      pleatCount: 14,
+      pleatAmplitude: 0.16,
+      repeatCount: 16,
+      trimHeight: 0.22,
+      overhangHeight: 0.14,
+    },
+  };
+}
+
+export function createDefaultEphemeralState(): EphemeralState {
+  return {
+    selectedIds: [],
+    selectedAnchorIds: [],
+    hoveredNodeId: null,
+    cursorTilePos: null,
+    marqueeRect: null,
+    snapGuides: [],
+  };
+}
