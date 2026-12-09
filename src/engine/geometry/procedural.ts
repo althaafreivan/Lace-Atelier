@@ -216,13 +216,55 @@ function pointInPolygon(pt: Vec2, poly: Vec2[]): boolean {
   return inside;
 }
 
-function clipSegmentToPolygon(a: Vec2, b: Vec2, poly: Vec2[] | null): [Vec2, Vec2] | null {
-  if (!poly || poly.length < 3) return [a, b];
-  const mid = { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5 };
-  if (pointInPolygon(mid, poly) || pointInPolygon(a, poly) || pointInPolygon(b, poly)) {
-    return [a, b];
+/**
+ * Exact line-segment vs polygon interior clipper.
+ * Computes all intersection parameters t in [0, 1] with polygon edges,
+ * sorts them, and keeps only sub-segments whose midpoint is strictly inside.
+ */
+export function clipSegmentExactToPolygon(
+  a: Vec2,
+  b: Vec2,
+  poly: Vec2[] | null,
+): Array<[Vec2, Vec2]> {
+  if (!poly || poly.length < 3) return [[a, b]];
+
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const ts: number[] = [0, 1];
+
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const p1 = poly[j];
+    const p2 = poly[i];
+    const ex = p2.x - p1.x;
+    const ey = p2.y - p1.y;
+    const denom = dx * ey - dy * ex;
+    if (Math.abs(denom) < 1e-9) continue;
+
+    const qpx = p1.x - a.x;
+    const qpy = p1.y - a.y;
+    const t = (qpx * ey - qpy * ex) / denom;
+    const u = (qpx * dy - qpy * dx) / denom;
+    if (t > 1e-6 && t < 1 - 1e-6 && u >= -1e-6 && u <= 1 + 1e-6) {
+      ts.push(t);
+    }
   }
-  return null;
+
+  ts.sort((x, y) => x - y);
+  const out: Array<[Vec2, Vec2]> = [];
+  for (let k = 0; k < ts.length - 1; k++) {
+    const t0 = ts[k];
+    const t1 = ts[k + 1];
+    if (t1 - t0 < 1e-5) continue;
+    const tMid = (t0 + t1) * 0.5;
+    const mid = { x: a.x + dx * tMid, y: a.y + dy * tMid };
+    if (pointInPolygon(mid, poly)) {
+      out.push([
+        { x: a.x + dx * t0, y: a.y + dy * t0 },
+        { x: a.x + dx * t1, y: a.y + dy * t1 },
+      ]);
+    }
+  }
+  return out;
 }
 
 export function generateTulleGeometry(
@@ -269,9 +311,9 @@ export function generateTulleGeometry(
   const pushSeg = (pA: Vec2, pB: Vec2) => {
     const ra = rotatePt(pA);
     const rb = rotatePt(pB);
-    const clipped = clipSegmentToPolygon(ra, rb, clipPoly);
-    if (clipped) {
-      subPaths.push(makeLineSubPath(clipped[0], clipped[1]));
+    const segments = clipSegmentExactToPolygon(ra, rb, clipPoly);
+    for (const [sa, sb] of segments) {
+      subPaths.push(makeLineSubPath(sa, sb));
     }
   };
 
