@@ -24,14 +24,17 @@ import {
   type NodeId,
   type NodeStyle,
   type PathStampNode,
+  type PBRConfig,
   type SampleMotifKind,
   type ScallopNode,
+  type SkirtParams,
   type SnapConfig,
   type SnapGuide,
   type SymmetryConfig,
   type SymmetryMode,
   type TulleNode,
   type Vec2,
+  type Viewport3DChannel,
   type ViewportState,
 } from '../engine/document/schema';
 import { flattenBooleanNodes } from '../engine/geometry/booleanSolver';
@@ -87,6 +90,9 @@ interface AppStoreState extends DocumentStoreSnapshot {
   updateScallopParams: (id: NodeId, partial: Partial<ScallopNode['params']>) => void;
   updateTulleParams: (id: NodeId, partial: Partial<TulleNode['params']>) => void;
   updateStampParams: (id: NodeId, partial: Partial<PathStampNode['params']>) => void;
+  updatePBR: (partial: Partial<PBRConfig>) => void;
+  updateSkirtParams: (partial: Partial<SkirtParams>) => void;
+  setViewport3DChannel: (channel: Viewport3DChannel) => void;
   hydrateRecoveredDocument: () => Promise<void>;
 }
 
@@ -699,6 +705,40 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sel,
       `stamp:${id}`,
     );
+  },
+
+  updatePBR: (partial) => {
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      'Update PBR Settings',
+      sel,
+      (draft) => {
+        Object.assign(draft.pbr, partial);
+      },
+      sel,
+      'pbr:settings',
+    );
+  },
+
+  updateSkirtParams: (partial) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        skirtParams: {
+          ...state.viewport.skirtParams,
+          ...partial,
+        },
+      },
+    }));
+  },
+
+  setViewport3DChannel: (channel) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        viewport3DChannel: channel,
+      },
+    }));
   },
 
   hydrateRecoveredDocument: async () => {

@@ -1,16 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { Viewport2D } from '../engine/renderer/viewport2d';
+import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
+import { SkirtViewport } from '../viewport3d/SkirtViewport';
 import { HistoryDebugBar } from './HistoryDebugBar';
 import { LayerPanel } from './LayerPanel';
 import { NodeInspector } from './NodeInspector';
+import { PBRSkirtInspector } from './PBRSkirtInspector';
+import { SplitWorkspace } from './SplitWorkspace';
 import { SymmetryInspector } from './SymmetryInspector';
 import { ToolbarLeft } from './ToolbarLeft';
 
 export function AppShell() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<Viewport2D | null>(null);
-  const [rightTab, setRightTab] = useState<'design' | 'symmetry'>('design');
+  const pbrRef = useRef<PBRPipeline | null>(null);
+
+  const [rightTab, setRightTab] = useState<'design' | 'symmetry' | 'pbr'>('design');
+  const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
+  const [pbrVersion, setPbrVersion] = useState(0);
 
   const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
@@ -28,6 +36,30 @@ export function AppShell() {
       persistenceManager.stop();
     };
   }, [hydrateRecoveredDocument]);
+
+  // Initialize WebGL2 5-Pass PBR Pipeline & subscribe to DocumentStore dirty flag
+  useEffect(() => {
+    const pipeline = new PBRPipeline();
+    pbrRef.current = pipeline;
+    setPbrCanvases(pipeline.getCanvases());
+
+    pipeline.runLive(documentStore.getDocument());
+    setPbrVersion((v) => v + 1);
+
+    const unsub = documentStore.subscribe(() => {
+      if (documentStore.consumeDirtyFlag('pbr')) {
+        pipeline.scheduleLiveUpdate(documentStore, () => {
+          setPbrVersion((v) => v + 1);
+        });
+      }
+    });
+
+    return () => {
+      unsub();
+      pipeline.dispose();
+      pbrRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -99,7 +131,6 @@ export function AppShell() {
         return;
       }
 
-      // Let active tool consume Delete/Backspace (e.g. Node Edit heal) before deleting whole layer
       if (viewportRef.current?.handleToolKeyDown(e)) {
         e.preventDefault();
         return;
@@ -145,6 +176,21 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const leftCanvasPane = (
+    <div className="relative h-full w-full overflow-hidden bg-zinc-950">
+      <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+      <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded border border-zinc-800/80 bg-zinc-900/85 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur">
+        <span className="font-semibold uppercase text-violet-300">{activeTool}</span>
+        <span>Zoom: {Math.round(zoom * 100)}%</span>
+        {cursorTilePos && (
+          <span className="tabular-nums text-zinc-400">
+            Tile: ({Math.round(cursorTilePos.x)}, {Math.round(cursorTilePos.y)})
+          </span>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
       <HistoryDebugBar />
@@ -152,22 +198,10 @@ export function AppShell() {
       <div className="flex min-h-0 flex-1">
         <ToolbarLeft onFitView={() => viewportRef.current?.fitMasterTile()} />
 
-        {/* Center 2D Symmetry Canvas */}
-        <main className="relative min-w-0 flex-1 overflow-hidden bg-zinc-950">
-          <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-          <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded border border-zinc-800/80 bg-zinc-900/85 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur">
-            <span className="font-semibold uppercase text-violet-300">{activeTool}</span>
-            <span>Zoom: {Math.round(zoom * 100)}%</span>
-            {cursorTilePos && (
-              <span className="tabular-nums text-zinc-400">
-                Tile: ({Math.round(cursorTilePos.x)}, {Math.round(cursorTilePos.y)})
-              </span>
-            )}
-            <span className="hidden text-zinc-500 lg:inline">
-              Drop .svg onto canvas · V Select · A Node · P Pen · C Curve · B Brush · S Stamp
-            </span>
-          </div>
-        </main>
+        <SplitWorkspace
+          leftPane={leftCanvasPane}
+          rightPane={<SkirtViewport canvases={pbrCanvases} pbrVersion={pbrVersion} />}
+        />
 
         {/* Right Inspector Sidebar */}
         <aside className="flex h-full w-76 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/95">
@@ -181,7 +215,7 @@ export function AppShell() {
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Layers & Node
+              Layers
             </button>
             <button
               type="button"
@@ -192,20 +226,37 @@ export function AppShell() {
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              Symmetry & Tile
+              Symmetry
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('pbr')}
+              className={`flex-1 py-2 transition ${
+                rightTab === 'pbr'
+                  ? 'border-b-2 border-sky-400 text-sky-200'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              PBR & 3D
             </button>
           </div>
 
-          {rightTab === 'design' ? (
+          {rightTab === 'design' && (
             <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
               <LayerPanel />
               <div className="border-t border-zinc-800 pt-3">
                 <NodeInspector />
               </div>
             </div>
-          ) : (
+          )}
+          {rightTab === 'symmetry' && (
             <div className="min-h-0 flex-1 overflow-y-auto">
               <SymmetryInspector />
+            </div>
+          )}
+          {rightTab === 'pbr' && (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <PBRSkirtInspector />
             </div>
           )}
         </aside>
