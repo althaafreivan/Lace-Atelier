@@ -17,30 +17,23 @@ export function SymmetryInspector() {
   const symmetry = useAppStore((s) => s.doc.symmetry);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
-  const nodes = useAppStore((s) => s.doc.nodes);
-  const rootIds = useAppStore((s) => s.doc.rootIds);
   const setSymmetryMode = useAppStore((s) => s.setSymmetryMode);
   const updateSymmetry = useAppStore((s) => s.updateSymmetry);
   const setTileSize = useAppStore((s) => s.setTileSize);
-  const setSelectedIds = useAppStore((s) => s.setSelectedIds);
 
   const isOneD = symmetry.mode === 'none' || isFriezeMode(symmetry.mode);
 
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-3 text-xs">
+    <div className="flex flex-col gap-3 text-xs">
       <div>
-        <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Symmetry & Tiling
-        </h2>
-        <label className="mb-1 block text-zinc-300" htmlFor="symmetry-mode-select">
+        <label className="mb-1 block text-[11px] text-zinc-300" htmlFor="symmetry-mode-select">
           Mode
         </label>
         <select
           id="symmetry-mode-select"
           value={symmetry.mode}
           onChange={(e) => setSymmetryMode(e.target.value as SymmetryMode)}
-          className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-zinc-100 focus:border-violet-500 focus:outline-none"
+          className="w-full rounded border border-zinc-700 bg-zinc-950 px-2 py-1.5 text-[11px] text-zinc-100 focus:border-violet-500 focus:outline-none"
         >
           {SYMMETRY_OPTIONS.map((opt) => (
             <option key={opt.value} value={opt.value}>
@@ -49,7 +42,7 @@ export function SymmetryInspector() {
           ))}
         </select>
 
-        <div className="mt-3 flex items-center justify-between">
+        <div className="mt-2.5 flex items-center justify-between text-[11px]">
           <span className="text-zinc-300">Show Symmetry Axes</span>
           <input
             type="checkbox"
@@ -59,7 +52,7 @@ export function SymmetryInspector() {
           />
         </div>
 
-        <div className="mt-3">
+        <div className="mt-2.5 text-[11px]">
           <div className="mb-1 flex justify-between text-zinc-300">
             <span>Ghost Tile Opacity</span>
             <span className="tabular-nums text-zinc-400">
@@ -77,7 +70,7 @@ export function SymmetryInspector() {
           />
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className="mt-2.5 grid grid-cols-2 gap-2 text-[11px]">
           <div>
             <label className="mb-1 block text-zinc-400">Preview X</label>
             <input
@@ -110,10 +103,8 @@ export function SymmetryInspector() {
         </div>
       </div>
 
-      <div className="border-t border-zinc-800 pt-3">
-        <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Master Tile Size
-        </h2>
+      <div className="border-t border-zinc-800 pt-2.5 text-[11px]">
+        <div className="mb-1.5 font-semibold text-zinc-400">Master Tile Size</div>
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="mb-1 block text-zinc-400">Width (px)</label>
@@ -144,47 +135,17 @@ export function SymmetryInspector() {
           <button
             type="button"
             onClick={() => setTileSize(1024, 512)}
-            className="flex-1 rounded border border-zinc-700 bg-zinc-800/80 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
+            className="flex-1 rounded border border-zinc-700 bg-zinc-800/80 py-1 text-[10px] text-zinc-200 hover:bg-zinc-700"
           >
             1024×512 (2:1)
           </button>
           <button
             type="button"
             onClick={() => setTileSize(1024, 1024)}
-            className="flex-1 rounded border border-zinc-700 bg-zinc-800/80 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700"
+            className="flex-1 rounded border border-zinc-700 bg-zinc-800/80 py-1 text-[10px] text-zinc-200 hover:bg-zinc-700"
           >
             1024×1024 (1:1)
           </button>
-        </div>
-      </div>
-
-      <div className="border-t border-zinc-800 pt-3">
-        <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Scene Layers ({rootIds.length})
-        </h2>
-        <div className="flex flex-col gap-1">
-          {[...rootIds].reverse().map((id) => {
-            const node = nodes[id];
-            if (!node) return null;
-            const selected = selectedIds.includes(id);
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setSelectedIds([id])}
-                className={`flex items-center justify-between rounded px-2 py-1.5 text-left transition ${
-                  selected
-                    ? 'border border-sky-500/70 bg-sky-950/50 text-sky-100'
-                    : 'border border-zinc-800 bg-zinc-950/70 text-zinc-300 hover:border-zinc-700'
-                }`}
-              >
-                <span className="truncate">{node.name}</span>
-                <span className="ml-2 shrink-0 text-[10px] uppercase text-zinc-500">
-                  {node.booleanOp}
-                </span>
-              </button>
-            );
-          })}
         </div>
       </div>
     </div>

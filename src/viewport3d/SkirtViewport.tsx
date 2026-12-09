@@ -487,7 +487,7 @@ export function SkirtViewport({
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur">
+      <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate rounded border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur">
         Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
       </div>
     </div>

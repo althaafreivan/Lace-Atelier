@@ -15,9 +15,9 @@ import {
   createNodeId,
   createSampleMotifNode,
   type ActiveTool,
+  type AppMode,
   type BooleanOp,
   type Camera2D,
-  type DocumentState,
   type EphemeralState,
   type GroupNode,
   type HandleMode,
@@ -27,6 +27,7 @@ import {
   type PBRConfig,
   type SampleMotifKind,
   type ScallopNode,
+  type SceneNode,
   type SkirtParams,
   type SnapConfig,
   type SnapGuide,
@@ -44,17 +45,50 @@ import {
   createDefaultScallopNode,
   createDefaultTulleNode,
 } from '../engine/geometry/procedural';
+import { getBBoxForNodes } from '../engine/geometry/spatialIndex';
 import { importSvgString } from '../engine/geometry/svgImporter';
+import { isEmptyBBox } from '../engine/geometry/transform';
+import {
+  applyRecipeToDocument,
+  composeProceduralLace,
+  getPresetRecipe,
+  mutateRecipe,
+  randomizeRecipe,
+  type ProceduralLaceRecipe,
+  type ProceduralLayerKey,
+  type ProceduralPresetId,
+} from '../engine/procedural/laceComposer';
 
-export const documentStore = new DocumentStore();
+const initialRecipe = getPresetRecipe('victorian-rose');
+export const documentStore = new DocumentStore(
+  applyRecipeToDocument(createDefaultDocument(initialRecipe.name), initialRecipe),
+);
+
+function cloneSceneNodeFresh(orig: SceneNode): SceneNode {
+  const cloned = JSON.parse(JSON.stringify(orig)) as SceneNode;
+  cloned.id = createNodeId(orig.type === 'group' ? 'grp' : 'node');
+  cloned.name = `${orig.name} Copy`;
+  if (cloned.type === 'path') {
+    cloned.anchors = cloned.anchors.map((a) => ({ ...a, id: createNodeId('anc') }));
+    if (cloned.subPaths) {
+      cloned.subPaths = cloned.subPaths.map((sp) => ({
+        ...sp,
+        anchors: sp.anchors.map((a) => ({ ...a, id: createNodeId('anc') })),
+      }));
+    }
+  }
+  return cloned;
+}
 
 interface AppStoreState extends DocumentStoreSnapshot {
   viewport: ViewportState;
   ephemeral: EphemeralState;
+  proceduralRecipe: ProceduralLaceRecipe;
   persistenceStatus: PersistenceStatus;
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
 
+  setAppMode: (mode: AppMode) => void;
   setCamera2D: (camera: Camera2D) => void;
   setActiveTool: (tool: ActiveTool) => void;
   updateSnapConfig: (partial: Partial<SnapConfig>) => void;
@@ -65,6 +99,15 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
 
+  // Procedural Studio actions
+  selectProceduralPreset: (presetId: ProceduralPresetId) => void;
+  updateProceduralRecipe: (partial: Partial<ProceduralLaceRecipe>) => void;
+  randomizeProcedural: () => void;
+  mutateProcedural: () => void;
+  toggleProceduralLock: (key: ProceduralLayerKey) => void;
+  bakeProceduralToVector: () => void;
+
+  // Document & Vector editing actions
   undo: () => void;
   redo: () => void;
   addSampleMotif: (kind: SampleMotifKind) => void;
@@ -72,6 +115,12 @@ interface AppStoreState extends DocumentStoreSnapshot {
   addTulleLayer: () => void;
   addStampLayer: () => void;
   importSvgText: (svgText: string, name?: string) => void;
+  clearCanvasToEmpty: () => void;
+
+  duplicateSelectedNodes: () => void;
+  flipSelectedNodes: (axis: 'h' | 'v') => void;
+  alignSelectedCenter: () => void;
+  toggleSelectedSubtract: () => void;
 
   updateSymmetry: (partial: Partial<SymmetryConfig>) => void;
   setSymmetryMode: (mode: SymmetryMode) => void;
@@ -96,13 +145,53 @@ interface AppStoreState extends DocumentStoreSnapshot {
   hydrateRecoveredDocument: () => Promise<void>;
 }
 
+function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKey?: string) {
+  const composed = composeProceduralLace(recipe);
+  const defaults = createDefaultSymmetryConfig(composed.symmetryMode);
+  const sel = useAppStore.getState().ephemeral.selectedIds;
+  documentStore.execute(
+    label,
+    sel,
+    (draft) => {
+      draft.name = recipe.name;
+      draft.tileWidth = composed.tileWidth;
+      draft.tileHeight = composed.tileHeight;
+      draft.rootIds = composed.rootIds;
+      draft.nodes = composed.nodes;
+      draft.symmetry.mode = composed.symmetryMode;
+      draft.symmetry.previewTilesX = defaults.previewTilesX;
+      draft.symmetry.previewTilesY = defaults.previewTilesY;
+    },
+    [],
+    coalesceKey,
+  );
+}
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...documentStore.getSnapshot(),
   viewport: createDefaultViewportState(),
   ephemeral: createDefaultEphemeralState(),
+  proceduralRecipe: initialRecipe,
   persistenceStatus: 'idle',
   lastSavedAt: null,
   recoveredFromStorage: false,
+
+  setAppMode: (mode) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        appMode: mode,
+        activeTool: mode === 'procedural' ? 'select' : state.viewport.activeTool,
+      },
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: mode === 'procedural' ? [] : state.ephemeral.selectedIds,
+        selectedAnchorIds: [],
+        snapGuides: [],
+        marqueeRect: null,
+      },
+    }));
+  },
 
   setCamera2D: (camera) => {
     set((state) => ({
@@ -117,6 +206,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       viewport: {
         ...state.viewport,
+        appMode: 'vector',
         activeTool: tool,
       },
       ephemeral: {
@@ -190,6 +280,79 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       ephemeral: {
         ...state.ephemeral,
         snapGuides: guides,
+      },
+    }));
+  },
+
+  selectProceduralPreset: (presetId) => {
+    const next = getPresetRecipe(presetId);
+    set({ proceduralRecipe: next });
+    applyRecipeLive(next, `Preset: ${next.name}`);
+  },
+
+  updateProceduralRecipe: (partial) => {
+    const next = { ...get().proceduralRecipe, ...partial };
+    set({ proceduralRecipe: next });
+    applyRecipeLive(next, 'Update Procedural Lace', 'procedural:sliders');
+  },
+
+  randomizeProcedural: () => {
+    const next = randomizeRecipe(get().proceduralRecipe);
+    set({ proceduralRecipe: next });
+    applyRecipeLive(next, `Randomize Lace #${next.seed}`);
+  },
+
+  mutateProcedural: () => {
+    const next = mutateRecipe(get().proceduralRecipe, 0.2);
+    set({ proceduralRecipe: next });
+    applyRecipeLive(next, `Mutate Lace #${next.seed}`);
+  },
+
+  toggleProceduralLock: (key) => {
+    const prev = get().proceduralRecipe;
+    set({
+      proceduralRecipe: {
+        ...prev,
+        locks: {
+          ...prev.locks,
+          [key]: !prev.locks[key],
+        },
+      },
+    });
+  },
+
+  bakeProceduralToVector: () => {
+    const recipe = get().proceduralRecipe;
+    const composed = composeProceduralLace(recipe);
+    const defaults = createDefaultSymmetryConfig(composed.symmetryMode);
+    const selBefore = get().ephemeral.selectedIds;
+
+    documentStore.execute(
+      'Bake Procedural Lace to Vector',
+      selBefore,
+      (draft) => {
+        draft.name = `${recipe.name} (Baked)`;
+        draft.tileWidth = composed.tileWidth;
+        draft.tileHeight = composed.tileHeight;
+        draft.rootIds = composed.rootIds;
+        draft.nodes = composed.nodes;
+        draft.symmetry.mode = composed.symmetryMode;
+        draft.symmetry.previewTilesX = defaults.previewTilesX;
+        draft.symmetry.previewTilesY = defaults.previewTilesY;
+      },
+      composed.rootIds.slice(0, 1),
+    );
+
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        appMode: 'vector',
+        activeTool: 'select',
+      },
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: composed.rootIds.slice(0, 1),
+        selectedAnchorIds: [],
       },
     }));
   },
@@ -332,11 +495,126 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       [group.id],
     );
     set((state) => ({
+      viewport: { ...state.viewport, appMode: 'vector' },
       ephemeral: {
         ...state.ephemeral,
         selectedIds: [group.id],
       },
     }));
+  },
+
+  clearCanvasToEmpty: () => {
+    const selBefore = get().ephemeral.selectedIds;
+    documentStore.execute(
+      'Clear Canvas',
+      selBefore,
+      (draft) => {
+        draft.rootIds = [];
+        draft.nodes = {};
+      },
+      [],
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: [], selectedAnchorIds: [] },
+    }));
+  },
+
+  duplicateSelectedNodes: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+
+    const clones: SceneNode[] = [];
+    const newIds: NodeId[] = [];
+    for (const id of sel) {
+      const n = doc.nodes[id];
+      if (!n || n.type === 'group') continue;
+      const cloned = cloneSceneNodeFresh(n);
+      cloned.transform.x += 24;
+      cloned.transform.y += 24;
+      clones.push(cloned);
+      newIds.push(cloned.id);
+    }
+    if (clones.length === 0) return;
+
+    documentStore.execute(
+      `Duplicate ${clones.length} Layer(s)`,
+      sel,
+      (draft) => {
+        for (const c of clones) {
+          draft.nodes[c.id] = c;
+          draft.rootIds.push(c.id);
+        }
+      },
+      newIds,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: newIds },
+    }));
+  },
+
+  flipSelectedNodes: (axis) => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    documentStore.execute(
+      axis === 'h' ? 'Flip Horizontal' : 'Flip Vertical',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.locked) continue;
+          if (axis === 'h') n.transform.scaleX *= -1;
+          else n.transform.scaleY *= -1;
+        }
+      },
+      sel,
+    );
+  },
+
+  alignSelectedCenter: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    const box = getBBoxForNodes(doc, sel);
+    if (isEmptyBBox(box)) return;
+
+    const boxCx = (box.minX + box.maxX) * 0.5;
+    const boxCy = (box.minY + box.maxY) * 0.5;
+    const dx = doc.tileWidth * 0.5 - boxCx;
+    const dy = doc.tileHeight * 0.5 - boxCy;
+
+    documentStore.execute(
+      'Align Center to Tile',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (n && !n.locked) {
+            n.transform.x += dx;
+            n.transform.y += dy;
+          }
+        }
+      },
+      sel,
+    );
+  },
+
+  toggleSelectedSubtract: () => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    documentStore.execute(
+      'Toggle Subtract Hole',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (n) {
+            n.booleanOp = n.booleanOp === 'subtract' ? 'add' : 'subtract';
+          }
+        }
+      },
+      sel,
+    );
   },
 
   updateSymmetry: (partial) => {
@@ -389,9 +667,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   resetDocument: () => {
-    const fresh: DocumentState = createDefaultDocument();
+    const preset = getPresetRecipe('victorian-rose');
+    const fresh = applyRecipeToDocument(createDefaultDocument(preset.name), preset);
     documentStore.replaceDocument(fresh, true);
     set((state) => ({
+      proceduralRecipe: preset,
       ephemeral: {
         ...state.ephemeral,
         selectedIds: [],
@@ -767,3 +1047,12 @@ export const persistenceManager = new PersistenceManager(
     useAppStore.setState({ persistenceStatus: status, lastSavedAt });
   },
 );
+
+if (typeof window !== 'undefined') {
+  window.__LACE_ATELIER__ = {
+    getDoc: () => documentStore.getDocument(),
+    getCamera: () => useAppStore.getState().viewport.camera2D,
+    getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
+    getRecipe: () => useAppStore.getState().proceduralRecipe,
+  };
+}

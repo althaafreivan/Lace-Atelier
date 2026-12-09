@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Viewport2D } from '../engine/renderer/viewport2d';
 import {
   copySelectionToSystemClipboard,
   LACE_CLIPBOARD_MIME,
   parseClipboardContent,
 } from '../export/clipboardInterop';
+import { sanitizeProjectFilename, triggerBrowserDownload } from '../export/exportManager';
 import { downloadProjectFile } from '../export/projectIO';
 import { exportCleanClippedSvg } from '../export/svgExporter';
-import { sanitizeProjectFilename, triggerBrowserDownload } from '../export/exportManager';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { CanvasZoomHud } from './CanvasZoomHud';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ExportModal } from './ExportModal';
+import { FloatingContextBar } from './FloatingContextBar';
 import { HistoryDebugBar } from './HistoryDebugBar';
 import { LayerPanel } from './LayerPanel';
 import { NodeInspector } from './NodeInspector';
 import { PBRSkirtInspector } from './PBRSkirtInspector';
+import { ProceduralStudioPanel } from './ProceduralStudioPanel';
 import { SplitWorkspace } from './SplitWorkspace';
 import { StatusBar } from './StatusBar';
 import { SymmetryInspector } from './SymmetryInspector';
@@ -27,7 +31,7 @@ export function AppShell() {
   const viewportRef = useRef<Viewport2D | null>(null);
   const pbrRef = useRef<PBRPipeline | null>(null);
 
-  const [rightTab, setRightTab] = useState<'design' | 'symmetry' | 'pbr'>('design');
+  const [symmetryOpen, setSymmetryOpen] = useState(false);
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
   const [pbrVersion, setPbrVersion] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
@@ -36,6 +40,7 @@ export function AppShell() {
   const [fps, setFps] = useState(60);
   const [floatFboActive, setFloatFboActive] = useState(true);
 
+  const appMode = useAppStore((s) => s.viewport.appMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
@@ -112,19 +117,22 @@ export function AppShell() {
 
   useEffect(() => {
     viewportRef.current?.requestRender();
-  }, [selectedIds, selectedAnchorIds, showGrid, snapEnabled]);
+  }, [selectedIds, selectedAnchorIds, showGrid, snapEnabled, appMode]);
 
   const handleFpsUpdate = useCallback((nextFps: number) => {
     setFps(nextFps);
   }, []);
 
-  // Global keyboard shortcuts (Ctrl+K, Ctrl+Z/Y, Ctrl+C, Ctrl+0, tool hotkeys)
+  // Global keyboard shortcuts with strict text-input focus guard
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
       const isInput =
         target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
 
       const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'k') {
@@ -170,9 +178,24 @@ export function AppShell() {
 
       if (!mod && !e.altKey) {
         const k = e.key.toLowerCase();
+        const mode = useAppStore.getState().viewport.appMode;
+
+        if (k === 'f') {
+          viewportRef.current?.fitMasterTile();
+          return;
+        }
+
+        if (mode === 'procedural' && k === 'r') {
+          useAppStore.getState().randomizeProcedural();
+          return;
+        }
+
         if (k === 'v') useAppStore.getState().setActiveTool('select');
         else if (k === 'a') useAppStore.getState().setActiveTool('node-edit');
         else if (k === 'p') useAppStore.getState().setActiveTool('pen');
+        else if (k === 'l') useAppStore.getState().setActiveTool('line');
+        else if (k === 'r') useAppStore.getState().setActiveTool('rect');
+        else if (k === 'o') useAppStore.getState().setActiveTool('ellipse');
         else if (k === 'c') useAppStore.getState().setActiveTool('curvature');
         else if (k === 'b') useAppStore.getState().setActiveTool('brush');
         else if (k === 's') useAppStore.getState().setActiveTool('stamp');
@@ -235,10 +258,34 @@ export function AppShell() {
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
       {
+        id: 'mode-procedural',
+        category: 'Mode',
+        label: 'Switch to Procedural Studio',
+        run: () => useAppStore.getState().setAppMode('procedural'),
+      },
+      {
+        id: 'mode-vector',
+        category: 'Mode',
+        label: 'Switch to Vector Editor',
+        run: () => useAppStore.getState().setAppMode('vector'),
+      },
+      {
+        id: 'bake-procedural',
+        category: 'Procedural',
+        label: 'Bake Procedural Lace to Vector Editor',
+        run: () => useAppStore.getState().bakeProceduralToVector(),
+      },
+      {
+        id: 'randomize-procedural',
+        category: 'Procedural',
+        label: 'Randomize Procedural Lace',
+        shortcut: 'R',
+        run: () => useAppStore.getState().randomizeProcedural(),
+      },
+      {
         id: 'export-modal',
         category: 'Export',
         label: 'Export 4K PBR ZIP / SVG / .laceproj',
-        shortcut: 'Ctrl+E',
         run: () => setExportOpen(true),
       },
       {
@@ -276,34 +323,10 @@ export function AppShell() {
         run: () => useAppStore.getState().convertSelectedProceduralToPath(),
       },
       {
-        id: 'group-layers',
-        category: 'Layers',
-        label: 'Group Selected Layers',
-        run: () => useAppStore.getState().groupSelectedNodes(),
-      },
-      {
-        id: 'add-scallop',
-        category: 'Create',
-        label: 'Add Procedural Scallop Arch',
-        run: () => useAppStore.getState().addScallopLayer(),
-      },
-      {
-        id: 'add-tulle',
-        category: 'Create',
-        label: 'Add Procedural Tulle Netting',
-        run: () => useAppStore.getState().addTulleLayer(),
-      },
-      {
-        id: 'add-stamp',
-        category: 'Create',
-        label: 'Attach Picot Stamp to Selected Curve',
-        run: () => useAppStore.getState().addStampLayer(),
-      },
-      {
         id: 'fit-2d',
         category: 'View',
         label: 'Fit Master Tile in 2D Viewport',
-        shortcut: 'Ctrl+0',
+        shortcut: 'F / Ctrl+0',
         run: () => viewportRef.current?.fitMasterTile(),
       },
       {
@@ -333,6 +356,13 @@ export function AppShell() {
   const leftCanvasPane = (
     <div className="relative h-full w-full overflow-hidden bg-zinc-950">
       <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+      <FloatingContextBar />
+      <CanvasZoomHud
+        onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
+        onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
+        onZoom100={() => viewportRef.current?.setZoom100()}
+        onFitView={() => viewportRef.current?.fitMasterTile()}
+      />
     </div>
   );
 
@@ -344,7 +374,7 @@ export function AppShell() {
       />
 
       <div className="flex min-h-0 flex-1">
-        <ToolbarLeft onFitView={() => viewportRef.current?.fitMasterTile()} />
+        {appMode === 'procedural' ? <ProceduralStudioPanel /> : <ToolbarLeft />}
 
         <SplitWorkspace
           leftPane={leftCanvasPane}
@@ -358,62 +388,38 @@ export function AppShell() {
           }
         />
 
-        {/* Right Inspector Sidebar */}
-        <aside className="flex h-full w-76 shrink-0 flex-col border-l border-zinc-800 bg-zinc-900/95">
-          <div className="flex border-b border-zinc-800 text-[11px] font-semibold">
-            <button
-              type="button"
-              onClick={() => setRightTab('design')}
-              className={`flex-1 py-2 transition ${
-                rightTab === 'design'
-                  ? 'border-b-2 border-violet-400 text-violet-200'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Layers
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('symmetry')}
-              className={`flex-1 py-2 transition ${
-                rightTab === 'symmetry'
-                  ? 'border-b-2 border-violet-400 text-violet-200'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Symmetry
-            </button>
-            <button
-              type="button"
-              onClick={() => setRightTab('pbr')}
-              className={`flex-1 py-2 transition ${
-                rightTab === 'pbr'
-                  ? 'border-b-2 border-sky-400 text-sky-200'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              PBR & 3D
-            </button>
-          </div>
-
-          {rightTab === 'design' && (
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
+        {/* Right Progressive Disclosure Inspector Sidebar */}
+        <aside className="flex h-full w-72 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900/95 p-3">
+          {appMode === 'vector' && (
+            <div className="mb-3 flex flex-col gap-3 border-b border-zinc-800 pb-3">
               <LayerPanel />
-              <div className="border-t border-zinc-800 pt-3">
+              <div className="border-t border-zinc-800 pt-2.5">
                 <NodeInspector />
               </div>
             </div>
           )}
-          {rightTab === 'symmetry' && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <SymmetryInspector />
-            </div>
-          )}
-          {rightTab === 'pbr' && (
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <PBRSkirtInspector />
-            </div>
-          )}
+
+          <PBRSkirtInspector />
+
+          <div className="mt-3 border-t border-zinc-800 pt-2">
+            <button
+              type="button"
+              onClick={() => setSymmetryOpen((v) => !v)}
+              className="flex w-full items-center justify-between py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
+            >
+              <span>Symmetry & Master Tile</span>
+              {symmetryOpen ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {symmetryOpen && (
+              <div className="mt-1">
+                <SymmetryInspector />
+              </div>
+            )}
+          </div>
         </aside>
       </div>
 
