@@ -452,10 +452,163 @@ export function createSampleMotifNode(
 export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentState {
   const tileWidth = 1024;
   const tileHeight = 512;
-  const arch = createSampleMotifNode('arch', tileWidth, tileHeight);
+
+  // 1. Upper lace canopy clip shape (invisible helper for Hex Tulle Netting above scalloped hem)
+  const canopyClip: PathNode = {
+    id: createNodeId('path'),
+    type: 'path',
+    name: 'Tulle Canopy Clip',
+    parentId: null,
+    visible: false,
+    locked: true,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({ fillEnabled: false, strokeEnabled: false }),
+    closed: true,
+    anchors: [
+      { id: createNodeId('anc'), pos: { x: -32, y: 12 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth + 32, y: 12 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth + 32, y: 295 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth * 0.75, y: 408 }, handleIn: { x: 90, y: 0 }, handleOut: { x: -90, y: 0 }, mode: 'mirrored' },
+      { id: createNodeId('anc'), pos: { x: tileWidth * 0.5, y: 295 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth * 0.25, y: 408 }, handleIn: { x: 90, y: 0 }, handleOut: { x: -90, y: 0 }, mode: 'mirrored' },
+      { id: createNodeId('anc'), pos: { x: -32, y: 295 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+    ],
+  };
+
+  // 2. Delicate Hex Tulle Netting across the upper lace band
+  const tulle: TulleNode = {
+    id: createNodeId('tulle'),
+    type: 'procedural-tulle',
+    name: 'Hex Tulle Netting',
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({
+      fillEnabled: false,
+      strokeEnabled: true,
+      strokeColor: '#EFE9DC',
+      strokeWidth: 2.2,
+      opacity: 0.9,
+      elevation: 0.35,
+      threadRoundness: 0.9,
+    }),
+    params: {
+      pattern: 'hex',
+      cellSize: 32,
+      threadWidth: 2.2,
+      rotationDeg: 0,
+      clipPathId: canopyClip.id,
+    },
+  };
+
+  // 3. Top satin/corded heading border ribbon (y = 20..36)
+  const topRibbon: PathNode = {
+    id: createNodeId('path'),
+    type: 'path',
+    name: 'Top Heading Band',
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({
+      fillEnabled: true,
+      fillColor: '#F5F0E6',
+      strokeEnabled: false,
+      elevation: 0.72,
+      threadRoundness: 0.7,
+    }),
+    closed: true,
+    anchors: [
+      { id: createNodeId('anc'), pos: { x: -16, y: 10 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth + 16, y: 10 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: tileWidth + 16, y: 34 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+      { id: createNodeId('anc'), pos: { x: -16, y: 34 }, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
+    ],
+  };
+
+  // 4. Primary Symmetrical Floral Medallion (mirrored across x = W/2 by frieze-p1m1)
   const petal = createSampleMotifNode('petal', tileWidth, tileHeight);
-  petal.transform.x = 240;
-  petal.transform.y = 220;
+  petal.name = 'Floral Lace Medallion';
+  petal.transform.x = 256;
+  petal.transform.y = 186;
+  petal.transform.scaleX = 0.92;
+  petal.transform.scaleY = 0.92;
+  petal.style.elevation = 0.92;
+  petal.style.strokeWidth = 6;
+
+  // 5. Cutout Eyelet inside the medallion (demonstrates live Subtract right away)
+  const eyelet = createSampleMotifNode('eyelet', tileWidth, tileHeight);
+  eyelet.name = 'Medallion Eyelet Cutout';
+  eyelet.transform.x = 256;
+  eyelet.transform.y = 192;
+  eyelet.transform.scaleX = 0.58;
+  eyelet.transform.scaleY = 0.58;
+  eyelet.booleanOp = 'subtract';
+
+  // 6. Double-border Scallop Trim Arch
+  const scallop: ScallopNode = {
+    id: createNodeId('scallop'),
+    type: 'procedural-scallop',
+    name: 'Scallop Trim Arch',
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({
+      fillEnabled: false,
+      strokeEnabled: true,
+      strokeColor: '#F5F0E6',
+      strokeWidth: 11,
+      elevation: 0.9,
+      threadRoundness: 0.95,
+    }),
+    params: {
+      archCount: 2,
+      yBaseline: 292,
+      archDepth: 118,
+      cuspSharpness: 0.7,
+      borderWidth: 11,
+      doubleBorder: true,
+      doubleBorderGap: 20,
+      fillBodyAbove: false,
+    },
+  };
+
+  // 7. Delicate Picot loops along the Scallop Arch
+  const picot: PathStampNode = {
+    id: createNodeId('stamp'),
+    type: 'procedural-stamp',
+    name: 'Picot Edge Trim',
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({
+      fillEnabled: true,
+      fillColor: '#F5F0E6',
+      strokeEnabled: true,
+      strokeColor: '#FFFFFF',
+      strokeWidth: 2,
+      elevation: 0.85,
+      threadRoundness: 0.9,
+    }),
+    params: {
+      targetPathId: scallop.id,
+      stampKind: 'picot',
+      spacing: 30,
+      stampSize: 15,
+      normalOffset: 4,
+      alignToTangent: true,
+      scaleTaperEnds: 0,
+      alternateFlip: false,
+    },
+  };
 
   return {
     schemaVersion: 1,
@@ -463,10 +616,23 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     name,
     tileWidth,
     tileHeight,
-    rootIds: [petal.id, arch.id],
+    rootIds: [
+      canopyClip.id,
+      tulle.id,
+      topRibbon.id,
+      petal.id,
+      eyelet.id,
+      scallop.id,
+      picot.id,
+    ],
     nodes: {
+      [canopyClip.id]: canopyClip,
+      [tulle.id]: tulle,
+      [topRibbon.id]: topRibbon,
       [petal.id]: petal,
-      [arch.id]: arch,
+      [eyelet.id]: eyelet,
+      [scallop.id]: scallop,
+      [picot.id]: picot,
     },
     symmetry: createDefaultSymmetryConfig('frieze-p1m1'),
     pbr: createDefaultPBRConfig(),

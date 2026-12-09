@@ -87,21 +87,21 @@ export function applyCameraPreset(
   rig: StudioRig,
 ): void {
   if (preset === 'front-full') {
-    camera.position.set(0, 1.05, 3.35);
-    target.set(0, 0.72, 0);
+    camera.position.set(0, 0.9, 4.15);
+    target.set(0, 0.62, 0);
     rig.keyLight.intensity = 1.85;
     rig.rimLight.intensity = 0.95;
     rig.sheerBackLight.intensity = 1.2;
   } else if (preset === 'hem-closeup') {
-    camera.position.set(0.45, 0.25, 1.78);
-    target.set(0.12, 0.05, 0.95);
+    camera.position.set(0.45, 0.22, 1.88);
+    target.set(0.12, 0.0, 0.98);
     rig.keyLight.intensity = 2.15;
     rig.rimLight.intensity = 1.1;
     rig.sheerBackLight.intensity = 1.4;
   } else {
     // 'backlight-sheer'
-    camera.position.set(0, 0.22, 1.95);
-    target.set(0, 0.0, 0.9);
+    camera.position.set(0, 0.2, 2.05);
+    target.set(0, -0.02, 0.95);
     rig.keyLight.intensity = 0.75;
     rig.rimLight.intensity = 2.8;
     rig.sheerBackLight.intensity = 5.5;

@@ -409,40 +409,41 @@ export function SkirtViewport({
     >
       <div ref={mountRef} className="h-full w-full" />
 
-      {/* Camera Presets */}
-      <div className="absolute top-3 left-3 flex flex-wrap gap-1 rounded border border-zinc-800/80 bg-zinc-900/85 p-1 text-[10px] backdrop-blur">
-        {CAMERA_PRESETS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            onClick={() => handleCameraPreset(p.id)}
-            className={`rounded px-2 py-1 font-medium transition ${
-              cameraPreset === p.id
-                ? 'bg-violet-600 text-white'
-                : 'text-zinc-300 hover:bg-zinc-800'
-            }`}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
+      {/* Responsive Top HUD Bar (Camera Presets + Channel Inspector, never collides) */}
+      <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5">
+        <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
+          {CAMERA_PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => handleCameraPreset(p.id)}
+              className={`rounded px-2 py-1 font-medium transition ${
+                cameraPreset === p.id
+                  ? 'bg-violet-600 text-white'
+                  : 'text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
 
-      {/* Channel Inspector */}
-      <div className="absolute top-3 right-3 flex flex-wrap gap-1 rounded border border-zinc-800/80 bg-zinc-900/85 p-1 text-[10px] backdrop-blur">
-        {CHANNEL_BUTTONS.map((ch) => (
-          <button
-            key={ch.id}
-            type="button"
-            onClick={() => setViewport3DChannel(ch.id)}
-            className={`rounded px-2 py-1 font-medium transition ${
-              channel === ch.id
-                ? 'bg-sky-600 text-white'
-                : 'text-zinc-300 hover:bg-zinc-800'
-            }`}
-          >
-            {ch.label}
-          </button>
-        ))}
+        <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
+          {CHANNEL_BUTTONS.map((ch) => (
+            <button
+              key={ch.id}
+              type="button"
+              onClick={() => setViewport3DChannel(ch.id)}
+              className={`rounded px-2 py-1 font-medium transition ${
+                channel === ch.id
+                  ? 'bg-sky-600 text-white'
+                  : 'text-zinc-300 hover:bg-zinc-800'
+              }`}
+            >
+              {ch.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Custom Model Material Slot Picker */}

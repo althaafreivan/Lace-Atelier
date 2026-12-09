@@ -409,7 +409,8 @@ export function generatePathStampGeometry(
   if (target.type === 'path') {
     targetSubPaths = [{ closed: target.closed, anchors: target.anchors }, ...(target.subPaths ?? [])];
   } else if (target.type === 'procedural-scallop') {
-    targetSubPaths = generateScallopGeometry(target, tileWidth).subPaths;
+    const outer = generateScallopGeometry(target, tileWidth).subPaths[0];
+    targetSubPaths = outer ? [outer] : [];
   } else {
     return { subPaths: [] };
   }
