@@ -161,6 +161,7 @@ export class Viewport2D {
   private rafId: number | null = null;
   private unsubscribeStore: (() => void) | null = null;
   private dirty = true;
+  private hasFittedInitial = false;
   private dpr = 1;
   private cssWidth = 800;
   private cssHeight = 600;
@@ -231,7 +232,10 @@ export class Viewport2D {
 
     this.attachEvents();
     this.updateCanvasSize();
-    this.fitMasterTile();
+    if (this.cssWidth > 10 && this.cssHeight > 10) {
+      this.fitMasterTile();
+      this.hasFittedInitial = true;
+    }
     this.unsubscribeStore = this.store.subscribe(() => {
       if (this.store.consumeDirtyFlag('spatialIndex')) {
         this.spatialIndex.markDirty();
@@ -283,8 +287,24 @@ export class Viewport2D {
 
   private attachEvents(): void {
     this.resizeObserver = new ResizeObserver(() => {
+      const prevW = this.cssWidth;
+      const prevH = this.cssHeight;
       this.updateCanvasSize();
-      this.requestRender();
+      if (!this.hasFittedInitial && this.cssWidth > 10 && this.cssHeight > 10) {
+        this.fitMasterTile();
+        this.hasFittedInitial = true;
+      } else if (prevW !== this.cssWidth || prevH !== this.cssHeight) {
+        // Re-center smoothly only if size changed from collapsed/zero
+        if (prevW <= 10 || prevH <= 10) {
+          this.fitMasterTile();
+        }
+      }
+      if (this.cssWidth > 10 && this.cssHeight > 10) {
+        this.dirty = false;
+        this.render();
+      } else {
+        this.requestRender();
+      }
     });
     if (this.canvas.parentElement) {
       this.resizeObserver.observe(this.canvas.parentElement);
@@ -327,6 +347,11 @@ export class Viewport2D {
     if (this.canvas.width !== pixelW || this.canvas.height !== pixelH) {
       this.canvas.width = pixelW;
       this.canvas.height = pixelH;
+    }
+    if (
+      this.masterOverlayBuffer.width !== pixelW ||
+      this.masterOverlayBuffer.height !== pixelH
+    ) {
       this.masterOverlayBuffer.width = pixelW;
       this.masterOverlayBuffer.height = pixelH;
     }
@@ -605,8 +630,12 @@ export class Viewport2D {
     const ctx = this.ctx;
     const pixelW = this.canvas.width;
     const pixelH = this.canvas.height;
+    if (pixelW <= 1 || pixelH <= 1) return;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.setLineDash([]);
     ctx.fillStyle = '#0c0c10';
     ctx.fillRect(0, 0, pixelW, pixelH);
 
@@ -621,9 +650,26 @@ export class Viewport2D {
     const previewTiles = getPreviewTileOffsets(doc.symmetry, doc.tileWidth, doc.tileHeight);
     for (const tile of previewTiles) {
       ctx.save();
-      ctx.fillStyle = tile.isMaster ? '#14151c' : '#101116';
-      ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-      if (!tile.isMaster) {
+      if (tile.isMaster) {
+        ctx.fillStyle = '#171923';
+        ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
+        // Subtle transparency checkerboard inside Master Tile
+        const cell = 32;
+        ctx.fillStyle = '#1d202c';
+        for (let cy = 0; cy < doc.tileHeight; cy += cell) {
+          const rowOdd = Math.floor(cy / cell) % 2;
+          for (let cx = rowOdd * cell; cx < doc.tileWidth; cx += cell * 2) {
+            ctx.fillRect(
+              cx,
+              cy,
+              Math.min(cell, doc.tileWidth - cx),
+              Math.min(cell, doc.tileHeight - cy),
+            );
+          }
+        }
+      } else {
+        ctx.fillStyle = '#101117';
+        ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
         ctx.globalAlpha = doc.symmetry.ghostOpacity;
         ctx.drawImage(this.tileBuffer, tile.x, tile.y, doc.tileWidth, doc.tileHeight);
       }
@@ -692,9 +738,32 @@ export class Viewport2D {
       ctx.restore();
     }
 
-    ctx.strokeStyle = 'rgba(167, 139, 250, 0.85)';
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.9)';
     ctx.lineWidth = 2 / cam.zoom;
     ctx.strokeRect(0, 0, doc.tileWidth, doc.tileHeight);
+
+    // Master Tile crisp label pill above top-left corner
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const labelAnchor = worldToScreen({ x: 0, y: 0 }, cam);
+    const labelText = `Master Tile ${doc.tileWidth}×${doc.tileHeight} · ${doc.symmetry.mode}`;
+    ctx.font = '600 10px Inter, ui-sans-serif, system-ui, sans-serif';
+    const textW = ctx.measureText(labelText).width;
+    const pillW = textW + 14;
+    const pillH = 20;
+    const pillX = Math.max(8, labelAnchor.x);
+    const pillY = Math.max(8, labelAnchor.y - pillH - 6);
+    ctx.fillStyle = 'rgba(30, 27, 46, 0.92)';
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.75)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ddd6fe';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, pillX + 7, pillY + pillH * 0.5);
+    ctx.restore();
 
     const snapGuides = this.callbacks.getSnapGuides();
     if (snapGuides.length > 0) {
