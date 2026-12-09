@@ -11,8 +11,10 @@
   },
   "dependencies": {
     "clipper2-ts": "^3.0.0",
+    "fast-png": "^8.0.0",
     "idb-keyval": "^6.2.2",
     "immer": "^11.0.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.0.0",
     "rbush": "^4.0.1",
     "react": "^19.0.0",

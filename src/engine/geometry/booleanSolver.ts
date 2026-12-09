@@ -34,28 +34,32 @@ const CLIPPER_PRECISION = 3;
 export class Clipper2BooleanSolver implements IBooleanSolver {
   public unionAll(paths: PathsD): PathsD {
     if (paths.length === 0) return [];
-    return unionD(paths, FillRule.NonZero, CLIPPER_PRECISION);
+    let acc: PathsD = [];
+    for (const p of paths) {
+      acc = unionD(acc, [p], FillRule.EvenOdd, CLIPPER_PRECISION);
+    }
+    return acc;
   }
 
   public booleanOp(subject: PathsD, clip: PathsD, op: BooleanOp): PathsD {
     if (op === 'add') {
       if (subject.length === 0) return this.unionAll(clip);
       if (clip.length === 0) return this.unionAll(subject);
-      return unionD(subject, clip, FillRule.NonZero, CLIPPER_PRECISION);
+      return unionD(subject, this.unionAll(clip), FillRule.EvenOdd, CLIPPER_PRECISION);
     }
     if (op === 'subtract') {
       if (subject.length === 0) return [];
       if (clip.length === 0) return subject;
-      return differenceD(subject, clip, FillRule.NonZero, CLIPPER_PRECISION);
+      return differenceD(subject, this.unionAll(clip), FillRule.EvenOdd, CLIPPER_PRECISION);
     }
     if (op === 'intersect') {
       if (subject.length === 0 || clip.length === 0) return [];
-      return intersectD(subject, clip, FillRule.NonZero, CLIPPER_PRECISION);
+      return intersectD(subject, this.unionAll(clip), FillRule.EvenOdd, CLIPPER_PRECISION);
     }
     // 'exclude' -> XOR
     if (subject.length === 0) return this.unionAll(clip);
     if (clip.length === 0) return this.unionAll(subject);
-    return xorD(subject, clip, FillRule.NonZero, CLIPPER_PRECISION);
+    return xorD(subject, this.unionAll(clip), FillRule.EvenOdd, CLIPPER_PRECISION);
   }
 
   public clipToRect(paths: PathsD, rect: BBox): PathsD {

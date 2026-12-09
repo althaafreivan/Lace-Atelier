@@ -1,13 +1,24 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Viewport2D } from '../engine/renderer/viewport2d';
+import {
+  copySelectionToSystemClipboard,
+  LACE_CLIPBOARD_MIME,
+  parseClipboardContent,
+} from '../export/clipboardInterop';
+import { downloadProjectFile } from '../export/projectIO';
+import { exportCleanClippedSvg } from '../export/svgExporter';
+import { sanitizeProjectFilename, triggerBrowserDownload } from '../export/exportManager';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { ExportModal } from './ExportModal';
 import { HistoryDebugBar } from './HistoryDebugBar';
 import { LayerPanel } from './LayerPanel';
 import { NodeInspector } from './NodeInspector';
 import { PBRSkirtInspector } from './PBRSkirtInspector';
 import { SplitWorkspace } from './SplitWorkspace';
+import { StatusBar } from './StatusBar';
 import { SymmetryInspector } from './SymmetryInspector';
 import { ToolbarLeft } from './ToolbarLeft';
 
@@ -19,10 +30,13 @@ export function AppShell() {
   const [rightTab, setRightTab] = useState<'design' | 'symmetry' | 'pbr'>('design');
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
   const [pbrVersion, setPbrVersion] = useState(0);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [reset3DSignal, setReset3DSignal] = useState(0);
+  const [fps, setFps] = useState(60);
+  const [floatFboActive, setFloatFboActive] = useState(true);
 
-  const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
   const showGrid = useAppStore((s) => s.viewport.showGrid);
@@ -37,11 +51,11 @@ export function AppShell() {
     };
   }, [hydrateRecoveredDocument]);
 
-  // Initialize WebGL2 5-Pass PBR Pipeline & subscribe to DocumentStore dirty flag
   useEffect(() => {
     const pipeline = new PBRPipeline();
     pbrRef.current = pipeline;
     setPbrCanvases(pipeline.getCanvases());
+    setFloatFboActive(pipeline.isFloatFboActive());
 
     pipeline.runLive(documentStore.getDocument());
     setPbrVersion((v) => v + 1);
@@ -100,17 +114,27 @@ export function AppShell() {
     viewportRef.current?.requestRender();
   }, [selectedIds, selectedAnchorIds, showGrid, snapEnabled]);
 
+  const handleFpsUpdate = useCallback((nextFps: number) => {
+    setFps(nextFps);
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl+K, Ctrl+Z/Y, Ctrl+C, Ctrl+0, tool hotkeys)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target;
-      if (
+      const isInput =
         target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
-      ) {
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
         return;
       }
 
-      const mod = e.ctrlKey || e.metaKey;
+      if (isInput) return;
+
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -130,6 +154,14 @@ export function AppShell() {
         viewportRef.current?.fitMasterTile();
         return;
       }
+      if (mod && e.key.toLowerCase() === 'c') {
+        const sel = useAppStore.getState().ephemeral.selectedIds;
+        if (sel.length > 0) {
+          e.preventDefault();
+          void copySelectionToSystemClipboard(documentStore.getDocument(), sel);
+        }
+        return;
+      }
 
       if (viewportRef.current?.handleToolKeyDown(e)) {
         e.preventDefault();
@@ -138,30 +170,12 @@ export function AppShell() {
 
       if (!mod && !e.altKey) {
         const k = e.key.toLowerCase();
-        if (k === 'v') {
-          useAppStore.getState().setActiveTool('select');
-          return;
-        }
-        if (k === 'a') {
-          useAppStore.getState().setActiveTool('node-edit');
-          return;
-        }
-        if (k === 'p') {
-          useAppStore.getState().setActiveTool('pen');
-          return;
-        }
-        if (k === 'c') {
-          useAppStore.getState().setActiveTool('curvature');
-          return;
-        }
-        if (k === 'b') {
-          useAppStore.getState().setActiveTool('brush');
-          return;
-        }
-        if (k === 's') {
-          useAppStore.getState().setActiveTool('stamp');
-          return;
-        }
+        if (k === 'v') useAppStore.getState().setActiveTool('select');
+        else if (k === 'a') useAppStore.getState().setActiveTool('node-edit');
+        else if (k === 'p') useAppStore.getState().setActiveTool('pen');
+        else if (k === 'c') useAppStore.getState().setActiveTool('curvature');
+        else if (k === 'b') useAppStore.getState().setActiveTool('brush');
+        else if (k === 's') useAppStore.getState().setActiveTool('stamp');
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -172,35 +186,176 @@ export function AppShell() {
       }
     };
 
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+      ) {
+        return;
+      }
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const doc = documentStore.getDocument();
+      const parsed = parseClipboardContent(
+        {
+          laceJson: cd.getData(LACE_CLIPBOARD_MIME),
+          svgText: cd.getData('image/svg+xml'),
+          plainText: cd.getData('text/plain'),
+        },
+        doc.tileWidth,
+        doc.tileHeight,
+      );
+      if (!parsed) return;
+      e.preventDefault();
+
+      const selBefore = useAppStore.getState().ephemeral.selectedIds;
+      documentStore.execute(
+        parsed.label,
+        selBefore,
+        (draft) => {
+          for (const n of parsed.nodes) {
+            draft.nodes[n.id] = n;
+          }
+          draft.rootIds.push(...parsed.rootIds);
+        },
+        parsed.rootIds,
+      );
+      useAppStore.getState().setSelectedIds(parsed.rootIds);
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste);
+    };
   }, []);
+
+  const paletteCommands: PaletteCommand[] = useMemo(
+    () => [
+      {
+        id: 'export-modal',
+        category: 'Export',
+        label: 'Export 4K PBR ZIP / SVG / .laceproj',
+        shortcut: 'Ctrl+E',
+        run: () => setExportOpen(true),
+      },
+      {
+        id: 'export-svg',
+        category: 'Export',
+        label: 'Export Clean Clipped SVG',
+        run: () => {
+          const doc = documentStore.getDocument();
+          const svg = exportCleanClippedSvg(doc);
+          triggerBrowserDownload(
+            svg,
+            `${sanitizeProjectFilename(doc.name)}_Seamless.svg`,
+            'image/svg+xml',
+          );
+        },
+      },
+      {
+        id: 'save-laceproj',
+        category: 'File',
+        label: 'Save .laceproj Project',
+        run: () => {
+          void downloadProjectFile(documentStore.getDocument());
+        },
+      },
+      {
+        id: 'flatten-boolean',
+        category: 'Geometry',
+        label: 'Flatten Boolean (Clipper2 Bake)',
+        run: () => useAppStore.getState().flattenSelectedBoolean(),
+      },
+      {
+        id: 'convert-procedural',
+        category: 'Geometry',
+        label: 'Convert Procedural to Editable Path',
+        run: () => useAppStore.getState().convertSelectedProceduralToPath(),
+      },
+      {
+        id: 'group-layers',
+        category: 'Layers',
+        label: 'Group Selected Layers',
+        run: () => useAppStore.getState().groupSelectedNodes(),
+      },
+      {
+        id: 'add-scallop',
+        category: 'Create',
+        label: 'Add Procedural Scallop Arch',
+        run: () => useAppStore.getState().addScallopLayer(),
+      },
+      {
+        id: 'add-tulle',
+        category: 'Create',
+        label: 'Add Procedural Tulle Netting',
+        run: () => useAppStore.getState().addTulleLayer(),
+      },
+      {
+        id: 'add-stamp',
+        category: 'Create',
+        label: 'Attach Picot Stamp to Selected Curve',
+        run: () => useAppStore.getState().addStampLayer(),
+      },
+      {
+        id: 'fit-2d',
+        category: 'View',
+        label: 'Fit Master Tile in 2D Viewport',
+        shortcut: 'Ctrl+0',
+        run: () => viewportRef.current?.fitMasterTile(),
+      },
+      {
+        id: 'reset-3d-cam',
+        category: 'View',
+        label: 'Reset 3D Camera (Front Full)',
+        run: () => setReset3DSignal((n) => n + 1),
+      },
+      {
+        id: 'undo',
+        category: 'History',
+        label: 'Undo',
+        shortcut: 'Ctrl+Z',
+        run: () => useAppStore.getState().undo(),
+      },
+      {
+        id: 'redo',
+        category: 'History',
+        label: 'Redo',
+        shortcut: 'Ctrl+Y',
+        run: () => useAppStore.getState().redo(),
+      },
+    ],
+    [],
+  );
 
   const leftCanvasPane = (
     <div className="relative h-full w-full overflow-hidden bg-zinc-950">
       <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-      <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-3 rounded border border-zinc-800/80 bg-zinc-900/85 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur">
-        <span className="font-semibold uppercase text-violet-300">{activeTool}</span>
-        <span>Zoom: {Math.round(zoom * 100)}%</span>
-        {cursorTilePos && (
-          <span className="tabular-nums text-zinc-400">
-            Tile: ({Math.round(cursorTilePos.x)}, {Math.round(cursorTilePos.y)})
-          </span>
-        )}
-      </div>
     </div>
   );
 
   return (
     <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
-      <HistoryDebugBar />
+      <HistoryDebugBar
+        onOpenExport={() => setExportOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
+      />
 
       <div className="flex min-h-0 flex-1">
         <ToolbarLeft onFitView={() => viewportRef.current?.fitMasterTile()} />
 
         <SplitWorkspace
           leftPane={leftCanvasPane}
-          rightPane={<SkirtViewport canvases={pbrCanvases} pbrVersion={pbrVersion} />}
+          rightPane={
+            <SkirtViewport
+              canvases={pbrCanvases}
+              pbrVersion={pbrVersion}
+              resetSignal={reset3DSignal}
+              onFpsUpdate={handleFpsUpdate}
+            />
+          }
         />
 
         {/* Right Inspector Sidebar */}
@@ -261,6 +416,19 @@ export function AppShell() {
           )}
         </aside>
       </div>
+
+      <StatusBar fps={fps} floatFboActive={floatFboActive} />
+
+      <ExportModal
+        open={exportOpen}
+        pipeline={pbrRef.current}
+        onClose={() => setExportOpen(false)}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+      />
     </div>
   );
 }
