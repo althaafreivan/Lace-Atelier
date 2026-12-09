@@ -35,8 +35,10 @@ import {
   type Mat2D,
 } from '../geometry/transform';
 import { BrushTool } from '../tools/brushTool';
+import { createEmptyModifiers, type ModifierState } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
 import { PenTool } from '../tools/penTool';
+import { EllipseTool, LineTool, RectTool } from '../tools/primitiveTools';
 import { SelectTool } from '../tools/selectTool';
 import { StampTool } from '../tools/stampTool';
 import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
@@ -166,10 +168,11 @@ export class Viewport2D {
   private cssWidth = 800;
   private cssHeight = 600;
 
-  private spaceDown = false;
+  private modifiers: ModifierState = createEmptyModifiers();
   private panning = false;
   private panPointerId: number | null = null;
   private lastScreenPos: Vec2 = { x: 0, y: 0 };
+  private lastWorldPos: Vec2 | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -201,6 +204,7 @@ export class Viewport2D {
         spatialIndex: this.spatialIndex,
         getCamera: this.callbacks.getCamera,
         getSnapConfig: this.callbacks.getSnapConfig,
+        getModifiers: () => ({ ...this.modifiers }),
         getSelectedIds: this.callbacks.getSelectedIds,
         setSelectedIds: this.callbacks.setSelectedIds,
         getSelectedAnchorIds: this.callbacks.getSelectedAnchorIds,
@@ -224,6 +228,9 @@ export class Viewport2D {
         new SelectTool('select'),
         new SelectTool('node-edit'),
         new PenTool(),
+        new LineTool(),
+        new RectTool(),
+        new EllipseTool(),
         new CurvatureTool(),
         new BrushTool(),
         new StampTool(),
@@ -249,10 +256,56 @@ export class Viewport2D {
 
   public syncActiveTool(tool: ActiveTool): void {
     this.toolManager.setActiveTool(tool);
+    this.updateCursorStyle();
+  }
+
+  private updateCursorStyle(): void {
+    if (this.panning) {
+      this.canvas.style.cursor = 'grabbing';
+      return;
+    }
+    const active = this.callbacks.getActiveTool();
+    if (this.modifiers.space && active !== 'pen') {
+      this.canvas.style.cursor = 'grab';
+      return;
+    }
+    if (
+      active === 'pen' ||
+      active === 'line' ||
+      active === 'rect' ||
+      active === 'ellipse' ||
+      active === 'curvature' ||
+      active === 'brush'
+    ) {
+      this.canvas.style.cursor = 'crosshair';
+      return;
+    }
+    this.canvas.style.cursor = 'default';
   }
 
   public requestRender(): void {
     this.dirty = true;
+  }
+
+  public zoomByFactor(factor: number): void {
+    const cam = this.callbacks.getCamera();
+    const center = { x: this.cssWidth * 0.5, y: this.cssHeight * 0.5 };
+    const worldCenter = screenToWorld(center, cam);
+    const nextZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.zoom * factor));
+    this.callbacks.setCamera({
+      panX: center.x - worldCenter.x * nextZoom,
+      panY: center.y - worldCenter.y * nextZoom,
+      zoom: nextZoom,
+    });
+    this.requestRender();
+  }
+
+  public setZoom100(): void {
+    const doc = this.store.getDocument();
+    const panX = (this.cssWidth - doc.tileWidth) * 0.5;
+    const panY = (this.cssHeight - doc.tileHeight) * 0.5;
+    this.callbacks.setCamera({ panX, panY, zoom: 1 });
+    this.requestRender();
   }
 
   public fitMasterTile(paddingPx = 48): void {
@@ -318,10 +371,12 @@ export class Viewport2D {
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('dragover', this.onDragOver);
     this.canvas.addEventListener('drop', this.onDrop);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
   }
 
   private detachEvents(): void {
@@ -331,10 +386,12 @@ export class Viewport2D {
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('dragover', this.onDragOver);
     this.canvas.removeEventListener('drop', this.onDrop);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
   }
 
   private updateCanvasSize(): void {
@@ -398,12 +455,54 @@ export class Viewport2D {
     });
   };
 
+  private onContextMenu = (e: MouseEvent): void => {
+    e.preventDefault();
+  };
+
+  private onWindowBlur = (): void => {
+    const changed =
+      this.modifiers.shift ||
+      this.modifiers.alt ||
+      this.modifiers.ctrl ||
+      this.modifiers.meta ||
+      this.modifiers.space;
+    this.modifiers = createEmptyModifiers();
+    this.updateCursorStyle();
+    if (changed) {
+      this.toolManager.handleModifiersChange({ ...this.modifiers }, this.lastWorldPos);
+    }
+  };
+
+  private syncModifiersFromEvent(e: KeyboardEvent | PointerEvent | MouseEvent): boolean {
+    const prev = this.modifiers;
+    const nextShift = e.shiftKey;
+    const nextAlt = e.altKey;
+    const nextCtrl = e.ctrlKey;
+    const nextMeta = e.metaKey;
+    const changed =
+      prev.shift !== nextShift ||
+      prev.alt !== nextAlt ||
+      prev.ctrl !== nextCtrl ||
+      prev.meta !== nextMeta;
+    this.modifiers = {
+      ...prev,
+      shift: nextShift,
+      alt: nextAlt,
+      ctrl: nextCtrl,
+      meta: nextMeta,
+    };
+    return changed;
+  }
+
   private onKeyDown = (e: KeyboardEvent): void => {
+    let changed = this.syncModifiersFromEvent(e);
     if (e.code === 'Space' && !this.isTextInputFocused(e.target)) {
-      this.spaceDown = true;
-      if (this.callbacks.getActiveTool() !== 'pen') {
-        this.canvas.style.cursor = 'grab';
-      }
+      if (!this.modifiers.space) changed = true;
+      this.modifiers.space = true;
+      this.updateCursorStyle();
+    }
+    if (changed) {
+      this.toolManager.handleModifiersChange({ ...this.modifiers }, this.lastWorldPos);
     }
     if (!this.isTextInputFocused(e.target)) {
       this.toolManager.handleKeyDown(e);
@@ -411,11 +510,14 @@ export class Viewport2D {
   };
 
   private onKeyUp = (e: KeyboardEvent): void => {
+    let changed = this.syncModifiersFromEvent(e);
     if (e.code === 'Space') {
-      this.spaceDown = false;
-      if (!this.panning) {
-        this.canvas.style.cursor = 'default';
-      }
+      if (this.modifiers.space) changed = true;
+      this.modifiers.space = false;
+      this.updateCursorStyle();
+    }
+    if (changed) {
+      this.toolManager.handleModifiersChange({ ...this.modifiers }, this.lastWorldPos);
     }
     this.toolManager.handleKeyUp(e);
   };
@@ -440,17 +542,21 @@ export class Viewport2D {
   };
 
   private onPointerDown = (e: PointerEvent): void => {
+    this.syncModifiersFromEvent(e);
     const local = this.getCanvasLocalPos(e);
     this.lastScreenPos = local;
+    const cam = this.callbacks.getCamera();
+    this.lastWorldPos = screenToWorld(local, cam);
 
     const shouldPan =
       e.button === 1 ||
-      (e.button === 0 && this.spaceDown && this.callbacks.getActiveTool() !== 'pen');
+      e.button === 2 ||
+      (e.button === 0 && this.modifiers.space && this.callbacks.getActiveTool() !== 'pen');
     if (shouldPan) {
       this.panning = true;
       this.panPointerId = e.pointerId;
       this.canvas.setPointerCapture(e.pointerId);
-      this.canvas.style.cursor = 'grabbing';
+      this.updateCursorStyle();
       return;
     }
 
@@ -458,9 +564,12 @@ export class Viewport2D {
   };
 
   private onPointerMove = (e: PointerEvent): void => {
+    this.syncModifiersFromEvent(e);
     const local = this.getCanvasLocalPos(e);
     const cam = this.callbacks.getCamera();
-    this.callbacks.onCursorMove?.(screenToWorld(local, cam));
+    const worldPos = screenToWorld(local, cam);
+    this.lastWorldPos = worldPos;
+    this.callbacks.onCursorMove?.(worldPos);
 
     if (this.panning && e.pointerId === this.panPointerId) {
       const dx = local.x - this.lastScreenPos.x;
@@ -479,13 +588,14 @@ export class Viewport2D {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    this.syncModifiersFromEvent(e);
     if (this.panning && e.pointerId === this.panPointerId) {
       if (this.canvas.hasPointerCapture(e.pointerId)) {
         this.canvas.releasePointerCapture(e.pointerId);
       }
       this.panning = false;
       this.panPointerId = null;
-      this.canvas.style.cursor = this.spaceDown ? 'grab' : 'default';
+      this.updateCursorStyle();
       return;
     }
 

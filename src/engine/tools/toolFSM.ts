@@ -8,6 +8,7 @@ import type {
   Vec2,
 } from '../document/schema';
 import type { SpatialIndex } from '../geometry/spatialIndex';
+import type { ModifierState } from './constraints';
 
 export interface ToolPointerEvent {
   worldPos: Vec2;
@@ -25,6 +26,7 @@ export interface ToolContext {
   spatialIndex: SpatialIndex;
   getCamera: () => Camera2D;
   getSnapConfig: () => SnapConfig;
+  getModifiers: () => ModifierState;
   getSelectedIds: () => NodeId[];
   setSelectedIds: (ids: NodeId[]) => void;
   getSelectedAnchorIds: () => string[];
@@ -47,6 +49,11 @@ export interface ITool {
   onDoubleClick?(e: ToolPointerEvent, ctx: ToolContext): void;
   onKeyDown?(e: KeyboardEvent, ctx: ToolContext): boolean;
   onKeyUp?(e: KeyboardEvent, ctx: ToolContext): void;
+  onModifiersChange?(
+    mods: ModifierState,
+    lastWorldPos: Vec2 | null,
+    ctx: ToolContext,
+  ): void;
   renderOverlay?(
     renderCtx: CanvasRenderingContext2D,
     camera: Camera2D,
@@ -108,6 +115,10 @@ export class ToolManager {
 
   public handleKeyUp(e: KeyboardEvent): void {
     this.getActiveTool()?.onKeyUp?.(e, this.ctx);
+  }
+
+  public handleModifiersChange(mods: ModifierState, lastWorldPos: Vec2 | null): void {
+    this.getActiveTool()?.onModifiersChange?.(mods, lastWorldPos, this.ctx);
   }
 
   public renderOverlay(renderCtx: CanvasRenderingContext2D, camera: Camera2D): void {

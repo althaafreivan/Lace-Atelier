@@ -161,10 +161,15 @@ export interface Camera2D {
   zoom: number;
 }
 
+export type AppMode = 'procedural' | 'vector';
+
 export type ActiveTool =
   | 'select'
   | 'node-edit'
   | 'pen'
+  | 'line'
+  | 'rect'
+  | 'ellipse'
   | 'curvature'
   | 'brush'
   | 'stamp';
@@ -192,6 +197,7 @@ export interface SkirtParams {
 }
 
 export interface ViewportState {
+  appMode: AppMode;
   camera2D: Camera2D;
   activeTool: ActiveTool;
   snapConfig: SnapConfig;
@@ -641,6 +647,7 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
 
 export function createDefaultViewportState(): ViewportState {
   return {
+    appMode: 'procedural',
     camera2D: { panX: 64, panY: 64, zoom: 0.65 },
     activeTool: 'select',
     snapConfig: {

@@ -1,4 +1,13 @@
-import type { ActiveTool, Camera2D, NodeId, PathNode, Transform2D, Vec2 } from '../document/schema';
+import {
+  createNodeId,
+  type ActiveTool,
+  type Camera2D,
+  type NodeId,
+  type PathNode,
+  type SceneNode,
+  type Transform2D,
+  type Vec2,
+} from '../document/schema';
 import {
   applyAnchorHandleMode,
   directSegmentDrag,
@@ -16,7 +25,10 @@ import {
   isEmptyBBox,
   type BBox,
 } from '../geometry/transform';
+import { constrainAngle45, constrainAxisMove, type ModifierState } from './constraints';
 import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
+
+type ScaleHandleKey = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 type SelectDragState =
   | { kind: 'none' }
@@ -31,13 +43,15 @@ type SelectDragState =
       startWorld: Vec2;
       pointerId: number;
       initialTransforms: Record<NodeId, { x: number; y: number }>;
+      shiftDeselectOnClickId?: NodeId;
+      didMove?: boolean;
     }
   | {
       kind: 'scale';
       pointerId: number;
-      anchorCorner: Vec2;
+      anchorPoint: Vec2;
       startBox: BBox;
-      handleCorner: 'nw' | 'ne' | 'se' | 'sw';
+      handleKey: ScaleHandleKey;
       initialTransforms: Record<NodeId, Transform2D>;
     }
   | {
@@ -52,9 +66,8 @@ type SelectDragState =
       pointerId: number;
       nodeId: NodeId;
       subPathIndex: number;
-      anchorIndex: number;
       startWorld: Vec2;
-      origPos: Vec2;
+      origPositions: Record<string, Vec2>;
     }
   | {
       kind: 'handle';
@@ -85,9 +98,26 @@ function getSubPathRef(
   return node.subPaths?.[subPathIndex - 1] ?? null;
 }
 
+function cloneNodeWithFreshIds(orig: SceneNode): SceneNode {
+  const cloned = JSON.parse(JSON.stringify(orig)) as SceneNode;
+  cloned.id = createNodeId(orig.type === 'group' ? 'grp' : 'node');
+  cloned.name = `${orig.name} Copy`;
+  if (cloned.type === 'path') {
+    cloned.anchors = cloned.anchors.map((a) => ({ ...a, id: createNodeId('anc') }));
+    if (cloned.subPaths) {
+      cloned.subPaths = cloned.subPaths.map((sp) => ({
+        ...sp,
+        anchors: sp.anchors.map((a) => ({ ...a, id: createNodeId('anc') })),
+      }));
+    }
+  }
+  return cloned;
+}
+
 export class SelectTool implements ITool {
   public readonly id: ActiveTool;
   private drag: SelectDragState = { kind: 'none' };
+  private lastDragWorld: Vec2 | null = null;
 
   constructor(mode: 'select' | 'node-edit' = 'select') {
     this.id = mode;
@@ -98,6 +128,7 @@ export class SelectTool implements ITool {
       ctx.store.abortTransaction();
     }
     this.drag = { kind: 'none' };
+    this.lastDragWorld = null;
     ctx.setMarqueeRect(null);
     ctx.setSnapGuides([]);
   }
@@ -108,9 +139,9 @@ export class SelectTool implements ITool {
     const hitRadius = 9 / cam.zoom;
     const doc = ctx.store.getDocument();
     const selectedIds = ctx.getSelectedIds();
+    this.lastDragWorld = e.worldPos;
 
     if (this.id === 'node-edit') {
-      // 1. Check anchor or handle hit on currently selected nodes
       const anchorHit = ctx.spatialIndex.hitTestAnchorOrHandle(
         doc,
         selectedIds,
@@ -125,21 +156,40 @@ export class SelectTool implements ITool {
         const anchor = sp.anchors[anchorHit.anchorIndex];
         if (!anchor) return;
 
-        ctx.setSelectedAnchorIds([anchor.id]);
         ctx.capturePointer(e.pointerId);
 
         if (anchorHit.part === 'anchor') {
+          let nextAnchorIds = ctx.getSelectedAnchorIds();
+          if (e.shiftKey) {
+            nextAnchorIds = nextAnchorIds.includes(anchor.id)
+              ? nextAnchorIds.filter((id) => id !== anchor.id)
+              : [...nextAnchorIds, anchor.id];
+          } else if (!nextAnchorIds.includes(anchor.id)) {
+            nextAnchorIds = [anchor.id];
+          }
+          ctx.setSelectedAnchorIds(nextAnchorIds);
+
+          const origPositions: Record<string, Vec2> = {};
+          for (const a of sp.anchors) {
+            if (nextAnchorIds.includes(a.id)) {
+              origPositions[a.id] = { ...a.pos };
+            }
+          }
+          if (Object.keys(origPositions).length === 0) {
+            origPositions[anchor.id] = { ...anchor.pos };
+          }
+
           ctx.store.beginTransaction('Move Anchor', selectedIds, `anc:${anchor.id}`);
           this.drag = {
             kind: 'anchor',
             pointerId: e.pointerId,
             nodeId: node.id,
             subPathIndex: anchorHit.subPathIndex,
-            anchorIndex: anchorHit.anchorIndex,
             startWorld: e.worldPos,
-            origPos: { ...anchor.pos },
+            origPositions,
           };
         } else {
+          ctx.setSelectedAnchorIds([anchor.id]);
           ctx.store.beginTransaction('Adjust Handle', selectedIds, `hdl:${anchor.id}:${anchorHit.part}`);
           this.drag = {
             kind: 'handle',
@@ -155,7 +205,7 @@ export class SelectTool implements ITool {
         return;
       }
 
-      // 2. Check segment hit for Direct Segment Dragging (SPEC.md §3.3)
+      // Check segment hit for Direct Segment Dragging (SPEC.md §3.3)
       for (const selId of selectedIds) {
         const node = doc.nodes[selId];
         if (!node || node.type !== 'path' || node.locked) continue;
@@ -163,13 +213,11 @@ export class SelectTool implements ITool {
         if (segHit) {
           const sp = getSubPathRef(node, segHit.subPathIndex);
           if (!sp) continue;
-          const [p0, p1, p2, p3] = getSegmentControlPoints(
+          const [, p1, p2] = getSegmentControlPoints(
             sp.anchors,
             segHit.segmentIndex,
             sp.closed,
           );
-          void p0;
-          void p3;
           ctx.capturePointer(e.pointerId);
           ctx.store.beginTransaction(
             'Drag Curve Segment',
@@ -191,17 +239,37 @@ export class SelectTool implements ITool {
           return;
         }
       }
+
+      // Click another path in node-edit to switch selection, or marquee-select anchors
+      const hitNode = ctx.spatialIndex.hitTestPath(doc, e.worldPos, hitRadius);
+      if (hitNode && !selectedIds.includes(hitNode) && doc.nodes[hitNode]?.type === 'path') {
+        ctx.setSelectedIds([hitNode]);
+        ctx.setSelectedAnchorIds([]);
+        ctx.requestRender();
+        return;
+      }
+
+      ctx.capturePointer(e.pointerId);
+      this.drag = {
+        kind: 'marquee',
+        startWorld: e.worldPos,
+        pointerId: e.pointerId,
+        additive: e.shiftKey,
+      };
+      ctx.setMarqueeRect({ x: e.worldPos.x, y: e.worldPos.y, width: 0, height: 0 });
+      ctx.requestRender();
+      return;
     }
 
-    // Check bounding box transform handles in Select mode
-    if (this.id === 'select' && selectedIds.length > 0) {
+    // Select Mode: check bounding box 8 scale handles + 1 rotation handle
+    if (selectedIds.length > 0) {
       const box = getBBoxForNodes(doc, selectedIds);
       if (!isEmptyBBox(box)) {
-        const handleRadius = 8 / cam.zoom;
+        const handleRadius = 9 / cam.zoom;
         const cx = (box.minX + box.maxX) * 0.5;
+        const cy = (box.minY + box.maxY) * 0.5;
         const rotHandle = { x: cx, y: box.minY - 24 / cam.zoom };
         if (Math.hypot(e.worldPos.x - rotHandle.x, e.worldPos.y - rotHandle.y) <= handleRadius) {
-          const center = { x: cx, y: (box.minY + box.maxY) * 0.5 };
           const initialTransforms: Record<NodeId, Transform2D> = {};
           for (const id of selectedIds) {
             const n = doc.nodes[id];
@@ -213,26 +281,26 @@ export class SelectTool implements ITool {
             this.drag = {
               kind: 'rotate',
               pointerId: e.pointerId,
-              center,
-              startAngle: Math.atan2(e.worldPos.y - center.y, e.worldPos.x - center.x),
+              center: { x: cx, y: cy },
+              startAngle: Math.atan2(e.worldPos.y - cy, e.worldPos.x - cx),
               initialTransforms,
             };
             return;
           }
         }
 
-        const corners: Array<{
-          key: 'nw' | 'ne' | 'se' | 'sw';
-          pos: Vec2;
-          opp: Vec2;
-        }> = [
+        const scaleHandles: Array<{ key: ScaleHandleKey; pos: Vec2; opp: Vec2 }> = [
           { key: 'nw', pos: { x: box.minX, y: box.minY }, opp: { x: box.maxX, y: box.maxY } },
+          { key: 'n', pos: { x: cx, y: box.minY }, opp: { x: cx, y: box.maxY } },
           { key: 'ne', pos: { x: box.maxX, y: box.minY }, opp: { x: box.minX, y: box.maxY } },
+          { key: 'e', pos: { x: box.maxX, y: cy }, opp: { x: box.minX, y: cy } },
           { key: 'se', pos: { x: box.maxX, y: box.maxY }, opp: { x: box.minX, y: box.minY } },
+          { key: 's', pos: { x: cx, y: box.maxY }, opp: { x: cx, y: box.minY } },
           { key: 'sw', pos: { x: box.minX, y: box.maxY }, opp: { x: box.maxX, y: box.minY } },
+          { key: 'w', pos: { x: box.minX, y: cy }, opp: { x: box.maxX, y: cy } },
         ];
-        for (const c of corners) {
-          if (Math.hypot(e.worldPos.x - c.pos.x, e.worldPos.y - c.pos.y) <= handleRadius) {
+        for (const h of scaleHandles) {
+          if (Math.hypot(e.worldPos.x - h.pos.x, e.worldPos.y - h.pos.y) <= handleRadius) {
             const initialTransforms: Record<NodeId, Transform2D> = {};
             for (const id of selectedIds) {
               const n = doc.nodes[id];
@@ -244,9 +312,9 @@ export class SelectTool implements ITool {
               this.drag = {
                 kind: 'scale',
                 pointerId: e.pointerId,
-                anchorCorner: c.opp,
+                anchorPoint: h.opp,
                 startBox: box,
-                handleCorner: c.key,
+                handleKey: h.key,
                 initialTransforms,
               };
               return;
@@ -256,14 +324,22 @@ export class SelectTool implements ITool {
       }
     }
 
+    const altPressed = e.altKey || ctx.getModifiers().alt;
+    const shiftPressed = e.shiftKey || ctx.getModifiers().shift;
+
     // Hit test any node via RBush R-Tree
     const hitId = ctx.spatialIndex.hitTestPath(doc, e.worldPos, hitRadius);
     if (hitId) {
       let nextSel = selectedIds;
-      if (e.shiftKey) {
-        nextSel = selectedIds.includes(hitId)
-          ? selectedIds.filter((id) => id !== hitId)
-          : [...selectedIds, hitId];
+      let shiftDeselectOnClickId: NodeId | undefined;
+      if (shiftPressed && !altPressed) {
+        if (!selectedIds.includes(hitId)) {
+          nextSel = [...selectedIds, hitId];
+        } else {
+          // Defer Shift+click deselection until pointerUp without drag,
+          // so Shift+Drag can still axis-constrain the selected node.
+          shiftDeselectOnClickId = hitId;
+        }
       } else if (!selectedIds.includes(hitId)) {
         nextSel = [hitId];
       }
@@ -274,15 +350,53 @@ export class SelectTool implements ITool {
         const n = doc.nodes[id];
         return n !== undefined && !n.locked;
       });
-      if (movableIds.length > 0 && this.id === 'select') {
+      if (movableIds.length > 0) {
+        ctx.capturePointer(e.pointerId);
+
+        // Alt + Drag -> Duplicate in place & move duplicates (Figma/Illustrator standard)
+        if (altPressed) {
+          const clones: SceneNode[] = [];
+          const cloneIds: NodeId[] = [];
+          const initialTransforms: Record<NodeId, { x: number; y: number }> = {};
+
+          for (const id of movableIds) {
+            const orig = doc.nodes[id];
+            if (!orig || orig.type === 'group') continue;
+            const clone = cloneNodeWithFreshIds(orig);
+            clones.push(clone);
+            cloneIds.push(clone.id);
+            initialTransforms[clone.id] = { x: clone.transform.x, y: clone.transform.y };
+          }
+
+          if (clones.length > 0) {
+            ctx.store.beginTransaction('Duplicate & Move', nextSel);
+            ctx.store.updateDraft((draft) => {
+              for (const c of clones) {
+                draft.nodes[c.id] = c;
+                draft.rootIds.push(c.id);
+              }
+            });
+            ctx.setSelectedIds(cloneIds);
+            this.drag = {
+              kind: 'move',
+              startWorld: e.worldPos,
+              pointerId: e.pointerId,
+              initialTransforms,
+            };
+            ctx.requestRender();
+            return;
+          }
+        }
+
         const initialTransforms: Record<NodeId, { x: number; y: number }> = {};
         for (const id of movableIds) {
           const n = doc.nodes[id];
           if (n) initialTransforms[id] = { x: n.transform.x, y: n.transform.y };
         }
-        ctx.capturePointer(e.pointerId);
         ctx.store.beginTransaction(
-          movableIds.length > 1 ? `Move ${movableIds.length} Layers` : `Move ${doc.nodes[movableIds[0]]?.name ?? 'Layer'}`,
+          movableIds.length > 1
+            ? `Move ${movableIds.length} Layers`
+            : `Move ${doc.nodes[movableIds[0]]?.name ?? 'Layer'}`,
           selectedIds,
           `move:${movableIds.join(',')}`,
         );
@@ -291,13 +405,15 @@ export class SelectTool implements ITool {
           startWorld: e.worldPos,
           pointerId: e.pointerId,
           initialTransforms,
+          shiftDeselectOnClickId,
+          didMove: false,
         };
       }
       ctx.requestRender();
       return;
     }
 
-    // Empty space -> start marquee selection
+    // Empty space -> marquee selection
     if (!e.shiftKey) {
       ctx.setSelectedIds([]);
       ctx.setSelectedAnchorIds([]);
@@ -313,42 +429,56 @@ export class SelectTool implements ITool {
     ctx.requestRender();
   }
 
-  public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
-    if (this.drag.kind === 'none' || e.pointerId !== this.drag.pointerId) return;
+  private applyDragAt(
+    worldPos: Vec2,
+    shiftKey: boolean,
+    altKey: boolean,
+    ctx: ToolContext,
+  ): void {
+    if (this.drag.kind === 'none') return;
     const cam = ctx.getCamera();
     const doc = ctx.store.getDocument();
     const snapThresh = 8 / cam.zoom;
 
     if (this.drag.kind === 'marquee') {
-      const x = Math.min(this.drag.startWorld.x, e.worldPos.x);
-      const y = Math.min(this.drag.startWorld.y, e.worldPos.y);
-      const width = Math.abs(e.worldPos.x - this.drag.startWorld.x);
-      const height = Math.abs(e.worldPos.y - this.drag.startWorld.y);
+      const x = Math.min(this.drag.startWorld.x, worldPos.x);
+      const y = Math.min(this.drag.startWorld.y, worldPos.y);
+      const width = Math.abs(worldPos.x - this.drag.startWorld.x);
+      const height = Math.abs(worldPos.y - this.drag.startWorld.y);
       ctx.setMarqueeRect({ x, y, width, height });
       ctx.requestRender();
       return;
     }
 
     if (this.drag.kind === 'move') {
-      const exclude = new Set(Object.keys(this.drag.initialTransforms));
-      const snap = ctx.spatialIndex.findSnapTargets(
-        e.worldPos,
-        doc,
-        ctx.getSnapConfig(),
-        snapThresh,
-        exclude,
-      );
-      ctx.setSnapGuides(snap.guides);
-      const dx = snap.snappedPos.x - this.drag.startWorld.x;
-      const dy = snap.snappedPos.y - this.drag.startWorld.y;
-      const dragInit = this.drag.initialTransforms;
+      let delta = vecSub(worldPos, this.drag.startWorld);
+      if (shiftKey) {
+        delta = constrainAxisMove(delta);
+        ctx.setSnapGuides([]);
+      } else {
+        const exclude = new Set(Object.keys(this.drag.initialTransforms));
+        const snap = ctx.spatialIndex.findSnapTargets(
+          worldPos,
+          doc,
+          ctx.getSnapConfig(),
+          snapThresh,
+          exclude,
+        );
+        ctx.setSnapGuides(snap.guides);
+        delta = vecSub(snap.snappedPos, this.drag.startWorld);
+      }
 
+      if (Math.hypot(delta.x, delta.y) > 2) {
+        this.drag.didMove = true;
+      }
+
+      const dragInit = this.drag.initialTransforms;
       ctx.store.updateDraft((draft) => {
         for (const [id, orig] of Object.entries(dragInit)) {
           const n = draft.nodes[id];
           if (n) {
-            n.transform.x = orig.x + dx;
-            n.transform.y = orig.y + dy;
+            n.transform.x = orig.x + delta.x;
+            n.transform.y = orig.y + delta.y;
           }
         }
       });
@@ -357,17 +487,37 @@ export class SelectTool implements ITool {
     }
 
     if (this.drag.kind === 'scale') {
-      const { anchorCorner, startBox, initialTransforms } = this.drag;
+      const { anchorPoint, startBox, handleKey, initialTransforms } = this.drag;
       const origW = Math.max(4, startBox.maxX - startBox.minX);
       const origH = Math.max(4, startBox.maxY - startBox.minY);
-      let sx = (e.worldPos.x - anchorCorner.x) / (this.drag.handleCorner.includes('e') ? origW : -origW);
-      let sy = (e.worldPos.y - anchorCorner.y) / (this.drag.handleCorner.includes('s') ? origH : -origH);
+      const cx = (startBox.minX + startBox.maxX) * 0.5;
+      const cy = (startBox.minY + startBox.maxY) * 0.5;
+      const pivot = altKey ? { x: cx, y: cy } : anchorPoint;
+
+      let sx = 1;
+      let sy = 1;
+      const mul = altKey ? 2 : 1;
+      if (handleKey.includes('e')) {
+        sx = ((worldPos.x - pivot.x) * mul) / origW;
+      } else if (handleKey.includes('w')) {
+        sx = ((pivot.x - worldPos.x) * mul) / origW;
+      }
+      if (handleKey.includes('s')) {
+        sy = ((worldPos.y - pivot.y) * mul) / origH;
+      } else if (handleKey.includes('n')) {
+        sy = ((pivot.y - worldPos.y) * mul) / origH;
+      }
+
       sx = Math.max(0.05, Math.min(20, sx));
       sy = Math.max(0.05, Math.min(20, sy));
-      if (e.shiftKey) {
-        const uniform = Math.max(sx, sy);
-        sx = uniform;
-        sy = uniform;
+      if (shiftKey && (handleKey.length === 2 || handleKey === 'e' || handleKey === 'w' || handleKey === 'n' || handleKey === 's')) {
+        if (handleKey === 'e' || handleKey === 'w') sy = sx;
+        else if (handleKey === 'n' || handleKey === 's') sx = sy;
+        else {
+          const uniform = Math.max(sx, sy);
+          sx = uniform;
+          sy = uniform;
+        }
       }
 
       ctx.store.updateDraft((draft) => {
@@ -376,8 +526,8 @@ export class SelectTool implements ITool {
           if (!n) continue;
           n.transform.scaleX = orig.scaleX * sx;
           n.transform.scaleY = orig.scaleY * sy;
-          n.transform.x = anchorCorner.x + (orig.x - anchorCorner.x) * sx;
-          n.transform.y = anchorCorner.y + (orig.y - anchorCorner.y) * sy;
+          n.transform.x = pivot.x + (orig.x - pivot.x) * sx;
+          n.transform.y = pivot.y + (orig.y - pivot.y) * sy;
         }
       });
       ctx.requestRender();
@@ -387,8 +537,8 @@ export class SelectTool implements ITool {
     if (this.drag.kind === 'rotate') {
       const { center, startAngle, initialTransforms } = this.drag;
       let deltaAngle =
-        Math.atan2(e.worldPos.y - center.y, e.worldPos.x - center.x) - startAngle;
-      if (e.shiftKey) {
+        Math.atan2(worldPos.y - center.y, worldPos.x - center.x) - startAngle;
+      if (shiftKey) {
         const snapRad = (15 * Math.PI) / 180;
         deltaAngle = Math.round(deltaAngle / snapRad) * snapRad;
       }
@@ -414,18 +564,25 @@ export class SelectTool implements ITool {
       const d = this.drag;
       const node = doc.nodes[d.nodeId];
       if (!node || node.type !== 'path') return;
-      const snap = ctx.spatialIndex.findSnapTargets(
-        e.worldPos,
-        doc,
-        ctx.getSnapConfig(),
-        snapThresh,
-        new Set([d.nodeId]),
-      );
-      ctx.setSnapGuides(snap.guides);
+      let targetWorld = worldPos;
+      if (shiftKey) {
+        targetWorld = constrainAngle45(d.startWorld, worldPos).point;
+        ctx.setSnapGuides([]);
+      } else {
+        const snap = ctx.spatialIndex.findSnapTargets(
+          worldPos,
+          doc,
+          ctx.getSnapConfig(),
+          snapThresh,
+          new Set([d.nodeId]),
+        );
+        ctx.setSnapGuides(snap.guides);
+        targetWorld = snap.snappedPos;
+      }
       const inv = invertMatrix(getNodeWorldMatrix(node, doc.nodes));
       if (!inv) return;
       const startLocal = applyMatrixToPoint(inv, d.startWorld);
-      const curLocal = applyMatrixToPoint(inv, snap.snappedPos);
+      const curLocal = applyMatrixToPoint(inv, targetWorld);
       const deltaLocal = vecSub(curLocal, startLocal);
 
       ctx.store.updateDraft((draft) => {
@@ -433,10 +590,12 @@ export class SelectTool implements ITool {
         if (!dn || dn.type !== 'path') return;
         const sp = getSubPathRef(dn, d.subPathIndex);
         if (!sp) return;
-        const anc = sp.anchors[d.anchorIndex];
-        if (anc) {
-          anc.pos.x = d.origPos.x + deltaLocal.x;
-          anc.pos.y = d.origPos.y + deltaLocal.y;
+        for (const anc of sp.anchors) {
+          const orig = d.origPositions[anc.id];
+          if (orig) {
+            anc.pos.x = orig.x + deltaLocal.x;
+            anc.pos.y = orig.y + deltaLocal.y;
+          }
         }
       });
       ctx.requestRender();
@@ -449,7 +608,10 @@ export class SelectTool implements ITool {
       if (!node || node.type !== 'path') return;
       const inv = invertMatrix(getNodeWorldMatrix(node, doc.nodes));
       if (!inv) return;
-      const curLocal = applyMatrixToPoint(inv, e.worldPos);
+      let curLocal = applyMatrixToPoint(inv, worldPos);
+      if (shiftKey) {
+        curLocal = constrainAngle45(d.origAnchorPos, curLocal).point;
+      }
       const rel = vecSub(curLocal, d.origAnchorPos);
       const movedSide = d.part === 'handleIn' ? 'in' : 'out';
 
@@ -460,7 +622,7 @@ export class SelectTool implements ITool {
         if (!sp) return;
         const anc = sp.anchors[d.anchorIndex];
         if (!anc) return;
-        if (e.altKey) {
+        if (altKey) {
           anc.mode = 'corner';
         }
         if (d.part === 'handleIn') {
@@ -483,7 +645,7 @@ export class SelectTool implements ITool {
       const inv = invertMatrix(getNodeWorldMatrix(node, doc.nodes));
       if (!inv) return;
       const startLocal = applyMatrixToPoint(inv, d.startWorld);
-      const curLocal = applyMatrixToPoint(inv, e.worldPos);
+      const curLocal = applyMatrixToPoint(inv, worldPos);
       const deltaLocal = vecSub(curLocal, startLocal);
       const { p1New, p2New } = directSegmentDrag(
         d.p1OrigLocal,
@@ -509,6 +671,24 @@ export class SelectTool implements ITool {
     }
   }
 
+  public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
+    this.lastDragWorld = e.worldPos;
+    if (this.drag.kind === 'none' || e.pointerId !== this.drag.pointerId) return;
+    const mods = ctx.getModifiers();
+    this.applyDragAt(e.worldPos, e.shiftKey || mods.shift, e.altKey || mods.alt, ctx);
+  }
+
+  public onModifiersChange(
+    mods: ModifierState,
+    lastWorldPos: Vec2 | null,
+    ctx: ToolContext,
+  ): void {
+    if (this.drag.kind === 'none') return;
+    const pos = lastWorldPos ?? this.lastDragWorld;
+    if (!pos) return;
+    this.applyDragAt(pos, mods.shift, mods.alt, ctx);
+  }
+
   public onPointerUp(e: ToolPointerEvent, ctx: ToolContext): void {
     if (this.drag.kind === 'none' || e.pointerId !== this.drag.pointerId) return;
     ctx.releasePointer(e.pointerId);
@@ -519,14 +699,26 @@ export class SelectTool implements ITool {
       const y = Math.min(this.drag.startWorld.y, e.worldPos.y);
       const w = Math.abs(e.worldPos.x - this.drag.startWorld.x);
       const h = Math.abs(e.worldPos.y - this.drag.startWorld.y);
+      const rect: BBox = { minX: x, minY: y, maxX: x + w, maxY: y + h };
       ctx.setMarqueeRect(null);
-      if (w > 2 || h > 2) {
-        const hits = ctx.spatialIndex.queryRect(ctx.store.getDocument(), {
-          minX: x,
-          minY: y,
-          maxX: x + w,
-          maxY: y + h,
-        });
+
+      if (this.id === 'node-edit') {
+        const doc = ctx.store.getDocument();
+        const foundAnchors: string[] = this.drag.additive ? [...ctx.getSelectedAnchorIds()] : [];
+        for (const id of ctx.getSelectedIds()) {
+          const n = doc.nodes[id];
+          if (!n || n.type !== 'path') continue;
+          const m = getNodeWorldMatrix(n, doc.nodes);
+          for (const a of n.anchors) {
+            const wp = applyMatrixToPoint(m, a.pos);
+            if (wp.x >= rect.minX && wp.x <= rect.maxX && wp.y >= rect.minY && wp.y <= rect.maxY) {
+              if (!foundAnchors.includes(a.id)) foundAnchors.push(a.id);
+            }
+          }
+        }
+        ctx.setSelectedAnchorIds(foundAnchors);
+      } else if (w > 2 || h > 2) {
+        const hits = ctx.spatialIndex.queryRect(ctx.store.getDocument(), rect);
         if (this.drag.additive) {
           const merged = new Set([...ctx.getSelectedIds(), ...hits]);
           ctx.setSelectedIds([...merged]);
@@ -541,6 +733,14 @@ export class SelectTool implements ITool {
 
     if (ctx.store.getHistoryManager().isTransactionActive()) {
       ctx.store.commitTransaction(ctx.getSelectedIds());
+    }
+    if (
+      this.drag.kind === 'move' &&
+      this.drag.shiftDeselectOnClickId &&
+      !this.drag.didMove
+    ) {
+      const targetId = this.drag.shiftDeselectOnClickId;
+      ctx.setSelectedIds(ctx.getSelectedIds().filter((id) => id !== targetId));
     }
     this.drag = { kind: 'none' };
     ctx.requestRender();
@@ -560,8 +760,51 @@ export class SelectTool implements ITool {
       return;
     }
 
-    // Node-Edit: double-click segment -> De Casteljau insert anchor
     const selectedIds = ctx.getSelectedIds();
+
+    // Node-Edit: double-click anchor -> toggle corner <-> mirrored smooth
+    const anchorHit = ctx.spatialIndex.hitTestAnchorOrHandle(
+      doc,
+      selectedIds,
+      e.worldPos,
+      hitRadius,
+    );
+    if (anchorHit && anchorHit.part === 'anchor') {
+      ctx.store.execute(
+        'Toggle Anchor Smooth/Corner',
+        selectedIds,
+        (draft) => {
+          const dn = draft.nodes[anchorHit.nodeId];
+          if (!dn || dn.type !== 'path') return;
+          const sp = getSubPathRef(dn, anchorHit.subPathIndex);
+          if (!sp) return;
+          const idx = anchorHit.anchorIndex;
+          const anc = sp.anchors[idx];
+          if (!anc) return;
+          if (anc.mode !== 'corner') {
+            anc.mode = 'corner';
+            anc.handleIn = { x: 0, y: 0 };
+            anc.handleOut = { x: 0, y: 0 };
+          } else {
+            anc.mode = 'mirrored';
+            const prev = sp.anchors[(idx - 1 + sp.anchors.length) % sp.anchors.length];
+            const next = sp.anchors[(idx + 1) % sp.anchors.length];
+            const dir = vecSub(next.pos, prev.pos);
+            const len = Math.hypot(dir.x, dir.y);
+            if (len > 1e-4) {
+              const handleLen = Math.min(48, len * 0.2);
+              anc.handleOut = { x: (dir.x / len) * handleLen, y: (dir.y / len) * handleLen };
+              anc.handleIn = { x: -anc.handleOut.x, y: -anc.handleOut.y };
+            }
+          }
+        },
+        selectedIds,
+      );
+      ctx.requestRender();
+      return;
+    }
+
+    // Double-click segment -> De Casteljau insert anchor
     for (const selId of selectedIds) {
       const node = doc.nodes[selId];
       if (!node || node.type !== 'path' || node.locked) continue;
@@ -597,6 +840,38 @@ export class SelectTool implements ITool {
   }
 
   public onKeyDown(e: KeyboardEvent, ctx: ToolContext): boolean {
+    if (this.id === 'select') {
+      const arrows: Record<string, Vec2> = {
+        ArrowLeft: { x: -1, y: 0 },
+        ArrowRight: { x: 1, y: 0 },
+        ArrowUp: { x: 0, y: -1 },
+        ArrowDown: { x: 0, y: 1 },
+      };
+      const dir = arrows[e.key];
+      if (dir) {
+        const selectedIds = ctx.getSelectedIds();
+        if (selectedIds.length === 0) return false;
+        const step = e.shiftKey ? 10 : 1;
+        ctx.store.execute(
+          'Nudge Selection',
+          selectedIds,
+          (draft) => {
+            for (const id of selectedIds) {
+              const n = draft.nodes[id];
+              if (n && !n.locked) {
+                n.transform.x += dir.x * step;
+                n.transform.y += dir.y * step;
+              }
+            }
+          },
+          selectedIds,
+          `nudge:${selectedIds.join(',')}`,
+        );
+        ctx.requestRender();
+        return true;
+      }
+    }
+
     if (this.id !== 'node-edit') return false;
     if (e.key !== 'Backspace' && e.key !== 'Delete') return false;
 
@@ -609,10 +884,8 @@ export class SelectTool implements ITool {
     let healedAny = false;
     for (const id of selectedIds) {
       const node = doc.nodes[id];
-      if (node && node.type === 'path') {
-        if (node.anchors.some((a) => anchorSet.has(a.id))) {
-          healedAny = true;
-        }
+      if (node && node.type === 'path' && node.anchors.some((a) => anchorSet.has(a.id))) {
+        healedAny = true;
       }
     }
     if (!healedAny) return false;
@@ -628,7 +901,6 @@ export class SelectTool implements ITool {
           dn.anchors.forEach((a, idx) => {
             if (anchorSet.has(a.id)) removeIndices.push(idx);
           });
-          // Remove from highest index downward
           for (let k = removeIndices.length - 1; k >= 0; k--) {
             dn.anchors = healDeletedAnchor(dn.anchors, dn.closed, removeIndices[k]);
           }
@@ -654,6 +926,8 @@ export class SelectTool implements ITool {
       const box = getBBoxForNodes(doc, selectedIds);
       if (!isEmptyBBox(box)) {
         const invZoom = 1 / camera.zoom;
+        const cx = (box.minX + box.maxX) * 0.5;
+        const cy = (box.minY + box.maxY) * 0.5;
         renderCtx.save();
         renderCtx.strokeStyle = '#38bdf8';
         renderCtx.lineWidth = 1.5 * invZoom;
@@ -664,7 +938,6 @@ export class SelectTool implements ITool {
           box.maxY - box.minY,
         );
 
-        const cx = (box.minX + box.maxX) * 0.5;
         const rotY = box.minY - 24 * invZoom;
         renderCtx.beginPath();
         renderCtx.moveTo(cx, box.minY);
@@ -677,17 +950,22 @@ export class SelectTool implements ITool {
         renderCtx.fill();
         renderCtx.stroke();
 
-        const hs = 4.5 * invZoom;
-        const corners = [
+        // 8 scale handles (4 corners + 4 side midpoints)
+        const hs = 4.2 * invZoom;
+        const handles = [
           { x: box.minX, y: box.minY },
+          { x: cx, y: box.minY },
           { x: box.maxX, y: box.minY },
+          { x: box.maxX, y: cy },
           { x: box.maxX, y: box.maxY },
+          { x: cx, y: box.maxY },
           { x: box.minX, y: box.maxY },
+          { x: box.minX, y: cy },
         ];
-        for (const c of corners) {
+        for (const h of handles) {
           renderCtx.fillStyle = '#f8fafc';
-          renderCtx.fillRect(c.x - hs, c.y - hs, hs * 2, hs * 2);
-          renderCtx.strokeRect(c.x - hs, c.y - hs, hs * 2, hs * 2);
+          renderCtx.fillRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
+          renderCtx.strokeRect(h.x - hs, h.y - hs, hs * 2, hs * 2);
         }
         renderCtx.restore();
       }
@@ -711,8 +989,7 @@ export class SelectTool implements ITool {
             const hIn = applyMatrixToPoint(m, vecAdd(a.pos, a.handleIn));
             const hOut = applyMatrixToPoint(m, vecAdd(a.pos, a.handleOut));
 
-            // Control arm lines
-            renderCtx.strokeStyle = 'rgba(167, 139, 250, 0.8)';
+            renderCtx.strokeStyle = 'rgba(167, 139, 250, 0.85)';
             renderCtx.lineWidth = 1 * invZoom;
             if (Math.hypot(a.handleIn.x, a.handleIn.y) > 0.5) {
               renderCtx.beginPath();

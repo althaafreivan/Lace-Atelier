@@ -11,12 +11,15 @@ import {
   PulledStringStabilizer,
   simplifyRDP,
 } from '../geometry/stabilizer';
+import { buildLineAnchors, constrainAngle15, type ModifierState } from './constraints';
 import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
 
 export class BrushTool implements ITool {
   public readonly id = 'brush' as const;
   private stabilizer = new PulledStringStabilizer(18);
   private strokePoints: Vec2[] = [];
+  private straightStart: Vec2 | null = null;
+  private straightEnd: Vec2 | null = null;
   private cursorPos: Vec2 | null = null;
   private activePointerId: number | null = null;
 
@@ -30,6 +33,8 @@ export class BrushTool implements ITool {
 
   public onDeactivate(ctx: ToolContext): void {
     this.strokePoints = [];
+    this.straightStart = null;
+    this.straightEnd = null;
     this.activePointerId = null;
     this.cursorPos = null;
     ctx.requestRender();
@@ -40,7 +45,16 @@ export class BrushTool implements ITool {
     this.activePointerId = e.pointerId;
     this.cursorPos = e.worldPos;
     this.stabilizer.reset(e.worldPos);
-    this.strokePoints = [{ ...e.worldPos }];
+    const shift = e.shiftKey || ctx.getModifiers().shift;
+    if (shift) {
+      this.straightStart = { ...e.worldPos };
+      this.straightEnd = { ...e.worldPos };
+      this.strokePoints = [];
+    } else {
+      this.straightStart = null;
+      this.straightEnd = null;
+      this.strokePoints = [{ ...e.worldPos }];
+    }
     ctx.capturePointer(e.pointerId);
     ctx.requestRender();
   }
@@ -48,13 +62,36 @@ export class BrushTool implements ITool {
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
     this.cursorPos = e.worldPos;
     if (this.activePointerId === e.pointerId) {
-      const nextPt = this.stabilizer.step(e.worldPos);
-      const last = this.strokePoints[this.strokePoints.length - 1];
-      if (!last || Math.hypot(nextPt.x - last.x, nextPt.y - last.y) >= 1.5) {
-        this.strokePoints.push(nextPt);
+      const shift = e.shiftKey || ctx.getModifiers().shift;
+      if (this.straightStart && shift) {
+        this.straightEnd = constrainAngle15(this.straightStart, e.worldPos).point;
+      } else {
+        if (this.straightStart) {
+          // Switched out of Shift mid-stroke: seed freehand from straightEnd
+          this.strokePoints = [this.straightStart, this.straightEnd ?? e.worldPos];
+          this.stabilizer.reset(this.straightEnd ?? e.worldPos);
+          this.straightStart = null;
+          this.straightEnd = null;
+        }
+        const nextPt = this.stabilizer.step(e.worldPos);
+        const last = this.strokePoints[this.strokePoints.length - 1];
+        if (!last || Math.hypot(nextPt.x - last.x, nextPt.y - last.y) >= 1.5) {
+          this.strokePoints.push(nextPt);
+        }
       }
-      ctx.requestRender();
-    } else {
+    }
+    ctx.requestRender();
+  }
+
+  public onModifiersChange(
+    mods: ModifierState,
+    lastWorldPos: Vec2 | null,
+    ctx: ToolContext,
+  ): void {
+    if (this.activePointerId === null || !this.straightStart) return;
+    const pos = lastWorldPos ?? this.cursorPos;
+    if (mods.shift && pos) {
+      this.straightEnd = constrainAngle15(this.straightStart, pos).point;
       ctx.requestRender();
     }
   }
@@ -63,6 +100,43 @@ export class BrushTool implements ITool {
     if (this.activePointerId !== e.pointerId) return;
     ctx.releasePointer(e.pointerId);
     this.activePointerId = null;
+
+    if (this.straightStart && this.straightEnd) {
+      if (Math.hypot(this.straightEnd.x - this.straightStart.x, this.straightEnd.y - this.straightStart.y) >= 3) {
+        const selBefore = ctx.getSelectedIds();
+        const node: PathNode = {
+          id: createNodeId('path'),
+          type: 'path',
+          name: 'Brush Line',
+          parentId: null,
+          visible: true,
+          locked: false,
+          booleanOp: 'add',
+          transform: createIdentityTransform(0, 0),
+          style: createDefaultStyle({
+            fillEnabled: false,
+            strokeEnabled: true,
+            strokeWidth: 7,
+          }),
+          closed: false,
+          anchors: buildLineAnchors(this.straightStart, this.straightEnd),
+        };
+        ctx.store.execute(
+          'Draw Brush Line',
+          selBefore,
+          (draft) => {
+            draft.nodes[node.id] = node;
+            draft.rootIds.push(node.id);
+          },
+          [node.id],
+        );
+        ctx.setSelectedIds([node.id]);
+      }
+      this.straightStart = null;
+      this.straightEnd = null;
+      ctx.requestRender();
+      return;
+    }
 
     if (this.strokePoints.length >= 2) {
       const simplified = simplifyRDP(this.strokePoints, 1.5);
@@ -107,7 +181,15 @@ export class BrushTool implements ITool {
     const invZoom = 1 / camera.zoom;
     renderCtx.save();
 
-    if (this.strokePoints.length >= 2) {
+    if (this.straightStart && this.straightEnd) {
+      renderCtx.strokeStyle = '#22d3ee';
+      renderCtx.lineWidth = 3 * invZoom;
+      renderCtx.lineCap = 'round';
+      renderCtx.beginPath();
+      renderCtx.moveTo(this.straightStart.x, this.straightStart.y);
+      renderCtx.lineTo(this.straightEnd.x, this.straightEnd.y);
+      renderCtx.stroke();
+    } else if (this.strokePoints.length >= 2) {
       renderCtx.strokeStyle = '#f5f0e6';
       renderCtx.lineWidth = 3 * invZoom;
       renderCtx.lineCap = 'round';
@@ -120,7 +202,6 @@ export class BrushTool implements ITool {
       renderCtx.stroke();
     }
 
-    // Visual Lazy Mouse ring + tether string
     if (this.cursorPos) {
       const r = this.stabilizer.getRadius();
       renderCtx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
@@ -130,7 +211,7 @@ export class BrushTool implements ITool {
       renderCtx.stroke();
 
       const brushPos = this.stabilizer.getBrushPos();
-      if (this.activePointerId !== null && brushPos) {
+      if (this.activePointerId !== null && !this.straightStart && brushPos) {
         renderCtx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
         renderCtx.beginPath();
         renderCtx.moveTo(this.cursorPos.x, this.cursorPos.y);

@@ -7,56 +7,80 @@ import {
   type Vec2,
 } from '../document/schema';
 import { computeCatmullRomAnchors, vecDist } from '../geometry/bezierMath';
+import { constrainAngle45, type ModifierState } from './constraints';
 import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
+
+interface CurvePoint {
+  pos: Vec2;
+  isCorner: boolean;
+}
 
 export class CurvatureTool implements ITool {
   public readonly id = 'curvature' as const;
-  private points: Vec2[] = [];
+  private points: CurvePoint[] = [];
+  private rawHoverWorld: Vec2 | null = null;
   private hoverPos: Vec2 | null = null;
 
   public onDeactivate(ctx: ToolContext): void {
     this.points = [];
+    this.rawHoverWorld = null;
     this.hoverPos = null;
     ctx.setSnapGuides([]);
     ctx.requestRender();
   }
 
-  public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
-    if (e.button !== 0) return;
+  private resolvePos(worldPos: Vec2, shift: boolean, ctx: ToolContext): Vec2 {
+    if (shift && this.points.length > 0) {
+      ctx.setSnapGuides([]);
+      return constrainAngle45(this.points[this.points.length - 1].pos, worldPos).point;
+    }
     const cam = ctx.getCamera();
-    const doc = ctx.store.getDocument();
     const snap = ctx.spatialIndex.findSnapTargets(
-      e.worldPos,
-      doc,
+      worldPos,
+      ctx.store.getDocument(),
       ctx.getSnapConfig(),
       8 / cam.zoom,
     );
     ctx.setSnapGuides(snap.guides);
-    const pt = snap.snappedPos;
+    return snap.snappedPos;
+  }
 
-    if (this.points.length >= 3 && vecDist(pt, this.points[0]) <= 10 / cam.zoom) {
+  public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
+    if (e.button !== 0) return;
+    const cam = ctx.getCamera();
+    const mods = ctx.getModifiers();
+    const shift = e.shiftKey || mods.shift;
+    const alt = e.altKey || mods.alt;
+    const pt = this.resolvePos(e.worldPos, shift, ctx);
+
+    if (this.points.length >= 3 && vecDist(pt, this.points[0].pos) <= 10 / cam.zoom) {
       this.commitCurve(ctx, true);
       return;
     }
 
-    this.points.push(pt);
+    // Alt+Click creates a sharp corner point
+    this.points.push({ pos: pt, isCorner: alt });
     ctx.requestRender();
   }
 
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
-    const cam = ctx.getCamera();
-    const doc = ctx.store.getDocument();
-    const snap = ctx.spatialIndex.findSnapTargets(
-      e.worldPos,
-      doc,
-      ctx.getSnapConfig(),
-      8 / cam.zoom,
-    );
-    ctx.setSnapGuides(snap.guides);
-    this.hoverPos = snap.snappedPos;
+    this.rawHoverWorld = e.worldPos;
+    const shift = e.shiftKey || ctx.getModifiers().shift;
+    this.hoverPos = this.resolvePos(e.worldPos, shift, ctx);
     if (this.points.length > 0) {
       ctx.requestRender();
     }
+  }
+
+  public onModifiersChange(
+    mods: ModifierState,
+    lastWorldPos: Vec2 | null,
+    ctx: ToolContext,
+  ): void {
+    const world = lastWorldPos ?? this.rawHoverWorld;
+    if (!world || this.points.length === 0) return;
+    this.hoverPos = this.resolvePos(world, mods.shift, ctx);
+    ctx.requestRender();
   }
 
   public onPointerUp(): void {
@@ -84,12 +108,31 @@ export class CurvatureTool implements ITool {
     return false;
   }
 
+  private buildAnchors(pts: CurvePoint[], closed: boolean) {
+    const anchors = computeCatmullRomAnchors(
+      pts.map((p) => p.pos),
+      closed,
+    );
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].isCorner && anchors[i]) {
+        anchors[i].mode = 'corner';
+        anchors[i].handleIn = { x: 0, y: 0 };
+        anchors[i].handleOut = { x: 0, y: 0 };
+        const prevIdx = i - 1;
+        if (prevIdx >= 0 && anchors[prevIdx] && pts[prevIdx].isCorner) {
+          anchors[prevIdx].handleOut = { x: 0, y: 0 };
+        }
+      }
+    }
+    return anchors;
+  }
+
   private commitCurve(ctx: ToolContext, closed: boolean): void {
     if (this.points.length < 2) {
       this.points = [];
       return;
     }
-    const anchors = computeCatmullRomAnchors(this.points, closed);
+    const anchors = this.buildAnchors(this.points, closed);
     const selBefore = ctx.getSelectedIds();
     const node: PathNode = {
       id: createNodeId('path'),
@@ -120,6 +163,7 @@ export class CurvatureTool implements ITool {
     );
     ctx.setSelectedIds([node.id]);
     this.points = [];
+    this.rawHoverWorld = null;
     this.hoverPos = null;
     ctx.setSnapGuides([]);
     ctx.requestRender();
@@ -128,8 +172,10 @@ export class CurvatureTool implements ITool {
   public renderOverlay(renderCtx: CanvasRenderingContext2D, camera: Camera2D): void {
     if (this.points.length === 0) return;
     const invZoom = 1 / camera.zoom;
-    const previewPts = this.hoverPos ? [...this.points, this.hoverPos] : this.points;
-    const anchors = computeCatmullRomAnchors(previewPts, false);
+    const previewPts = this.hoverPos
+      ? [...this.points, { pos: this.hoverPos, isCorner: false }]
+      : this.points;
+    const anchors = this.buildAnchors(previewPts, false);
 
     renderCtx.save();
     renderCtx.strokeStyle = '#f472b6';
@@ -156,10 +202,16 @@ export class CurvatureTool implements ITool {
       const p = this.points[i];
       renderCtx.fillStyle = i === 0 ? '#f472b6' : '#ffffff';
       renderCtx.strokeStyle = '#0f172a';
-      renderCtx.beginPath();
-      renderCtx.arc(p.x, p.y, 4 * invZoom, 0, Math.PI * 2);
-      renderCtx.fill();
-      renderCtx.stroke();
+      if (p.isCorner) {
+        const s = 4 * invZoom;
+        renderCtx.fillRect(p.pos.x - s, p.pos.y - s, s * 2, s * 2);
+        renderCtx.strokeRect(p.pos.x - s, p.pos.y - s, s * 2, s * 2);
+      } else {
+        renderCtx.beginPath();
+        renderCtx.arc(p.pos.x, p.pos.y, 4 * invZoom, 0, Math.PI * 2);
+        renderCtx.fill();
+        renderCtx.stroke();
+      }
     }
     renderCtx.restore();
   }
