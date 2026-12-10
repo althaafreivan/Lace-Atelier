@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Brush,
   Circle,
@@ -25,6 +26,7 @@ type FlyoutGroup = 'pen' | 'shapes' | 'generators' | null;
 export function ToolbarLeft() {
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
+  const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
 
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
@@ -33,11 +35,54 @@ export function ToolbarLeft() {
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
 
   const [openFlyout, setOpenFlyout] = useState<FlyoutGroup>(null);
+  const [flyoutPos, setFlyoutPos] = useState<{ top: number; left: number }>({ top: 48, left: 50 });
   const [lastPenTool, setLastPenTool] = useState<'pen' | 'curvature'>('pen');
   const [lastShapeTool, setLastShapeTool] = useState<'line' | 'ellipse' | 'rect' | 'petal'>(
     'line',
   );
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const penTriggerRef = useRef<HTMLDivElement | null>(null);
+  const shapesTriggerRef = useRef<HTMLDivElement | null>(null);
+  const generatorsTriggerRef = useRef<HTMLDivElement | null>(null);
+  const portalMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!openFlyout) return;
+    const triggerEl =
+      openFlyout === 'pen'
+        ? penTriggerRef.current
+        : openFlyout === 'shapes'
+          ? shapesTriggerRef.current
+          : generatorsTriggerRef.current;
+    if (!triggerEl) return;
+    const rect = triggerEl.getBoundingClientRect();
+    setFlyoutPos({
+      top: Math.max(8, Math.min(window.innerHeight - 170, rect.top)),
+      left: rect.right + 6,
+    });
+  }, [openFlyout]);
+
+  useEffect(() => {
+    if (!openFlyout) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (portalMenuRef.current?.contains(target)) return;
+      if (penTriggerRef.current?.contains(target)) return;
+      if (shapesTriggerRef.current?.contains(target)) return;
+      if (generatorsTriggerRef.current?.contains(target)) return;
+      setOpenFlyout(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenFlyout(null);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openFlyout]);
 
   const selectPenVariant = (tool: 'pen' | 'curvature') => {
     setLastPenTool(tool);
@@ -134,10 +179,172 @@ export function ToolbarLeft() {
   );
 
   const flyoutStyle = {
+    position: 'fixed' as const,
+    top: `${flyoutPos.top}px`,
+    left: `${flyoutPos.left}px`,
     zIndex: 'var(--z-popover)',
     backgroundColor: 'var(--bg-elevated)',
     border: '1px solid var(--border-default)',
     borderRadius: 'var(--radius-md)',
+  };
+
+  const renderFlyoutPortal = () => {
+    if (!openFlyout || typeof document === 'undefined') return null;
+
+    if (openFlyout === 'pen') {
+      return createPortal(
+        <div
+          ref={portalMenuRef}
+          data-testid="flyout-menu-pen"
+          style={flyoutStyle}
+          className="ui-popover flex w-44 flex-col p-1 text-[11px]"
+        >
+          <button
+            type="button"
+            onClick={() => selectPenVariant('pen')}
+            style={{
+              backgroundColor: activeTool === 'pen' ? 'var(--accent-subtle)' : 'transparent',
+              color: activeTool === 'pen' ? 'var(--accent)' : 'var(--text-primary)',
+              borderRadius: 'var(--radius-sm)',
+            }}
+            className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+          >
+            <span className="flex items-center gap-2">
+              <PenTool size={14} strokeWidth={1.5} /> Classic Pen
+            </span>
+            <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+              P
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => selectPenVariant('curvature')}
+            style={{
+              backgroundColor: activeTool === 'curvature' ? 'var(--accent-subtle)' : 'transparent',
+              color: activeTool === 'curvature' ? 'var(--accent)' : 'var(--text-primary)',
+              borderRadius: 'var(--radius-sm)',
+            }}
+            className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+          >
+            <span className="flex items-center gap-2">
+              <Spline size={14} strokeWidth={1.5} /> Curvature Tool
+            </span>
+            <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+              C
+            </span>
+          </button>
+        </div>,
+        document.body,
+      );
+    }
+
+    if (openFlyout === 'shapes') {
+      return createPortal(
+        <div
+          ref={portalMenuRef}
+          data-testid="flyout-menu-shapes"
+          style={flyoutStyle}
+          className="ui-popover flex w-44 flex-col p-1 text-[11px]"
+        >
+          {(
+            [
+              ['line', 'Line', 'L', Minus],
+              ['ellipse', 'Ellipse / Eyelet', 'O', Circle],
+              ['rect', 'Rectangle', 'R', Square],
+              ['petal', 'Petal / Teardrop', 'S', Flower2],
+            ] as const
+          ).map(([toolId, label, key, SubIcon]) => (
+            <button
+              key={toolId}
+              type="button"
+              onClick={() => selectShapeVariant(toolId)}
+              style={{
+                backgroundColor: activeTool === toolId ? 'var(--accent-subtle)' : 'transparent',
+                color: activeTool === toolId ? 'var(--accent)' : 'var(--text-primary)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+            >
+              <span className="flex items-center gap-2">
+                <SubIcon size={14} strokeWidth={1.5} /> {label}
+              </span>
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                {key}
+              </span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      );
+    }
+
+    return createPortal(
+      <div
+        ref={portalMenuRef}
+        data-testid="flyout-menu-generators"
+        style={flyoutStyle}
+        className="ui-popover flex w-48 flex-col p-1 text-[11px]"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setLaceShuiOpen(true);
+            setOpenFlyout(null);
+          }}
+          style={{ color: 'var(--accent)', borderRadius: 'var(--radius-sm)' }}
+          className="ui-control flex items-center gap-2 px-2 py-1.5 text-left font-medium hover:bg-[var(--bg-control-hover)]"
+        >
+          <Sparkles size={14} strokeWidth={1.5} />
+          <span>Lace-Shui Studio...</span>
+        </button>
+        <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+        <button
+          type="button"
+          onClick={() => {
+            addScallopLayer();
+            setOpenFlyout(null);
+          }}
+          style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+          className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+        >
+          <Waves size={14} strokeWidth={1.5} />
+          <span>Add Scallop Arch</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            addTulleLayer();
+            setOpenFlyout(null);
+          }}
+          style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+          className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+        >
+          <Grid3x3 size={14} strokeWidth={1.5} />
+          <span>Add Tulle Netting</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTool('stamp');
+            setOpenFlyout(null);
+          }}
+          style={{
+            backgroundColor: activeTool === 'stamp' ? 'var(--accent-subtle)' : 'transparent',
+            color: activeTool === 'stamp' ? 'var(--accent)' : 'var(--text-primary)',
+            borderRadius: 'var(--radius-sm)',
+          }}
+          className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+        >
+          <span className="flex items-center gap-2">
+            <Stamp size={14} strokeWidth={1.5} /> Path Stamp / Picot
+          </span>
+          <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+            G
+          </span>
+        </button>
+      </div>,
+      document.body,
+    );
   };
 
   return (
@@ -175,7 +382,7 @@ export function ToolbarLeft() {
       )}
 
       {/* 3. Pen / Curvature Flyout */}
-      <div className="relative">
+      <div ref={penTriggerRef} className="relative">
         {slotButton(
           isPenActive,
           lastPenTool === 'curvature' ? 'Curvature Spline' : 'Bezier Pen',
@@ -190,48 +397,10 @@ export function ToolbarLeft() {
           PenIcon,
           'pen',
         )}
-        {openFlyout === 'pen' && (
-          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-44 flex-col p-1 text-[11px]">
-            <button
-              type="button"
-              onClick={() => selectPenVariant('pen')}
-              style={{
-                backgroundColor: activeTool === 'pen' ? 'var(--accent-subtle)' : 'transparent',
-                color: activeTool === 'pen' ? 'var(--accent)' : 'var(--text-primary)',
-                borderRadius: 'var(--radius-sm)',
-              }}
-              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-            >
-              <span className="flex items-center gap-2">
-                <PenTool size={14} strokeWidth={1.5} /> Classic Pen
-              </span>
-              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
-                P
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => selectPenVariant('curvature')}
-              style={{
-                backgroundColor: activeTool === 'curvature' ? 'var(--accent-subtle)' : 'transparent',
-                color: activeTool === 'curvature' ? 'var(--accent)' : 'var(--text-primary)',
-                borderRadius: 'var(--radius-sm)',
-              }}
-              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-            >
-              <span className="flex items-center gap-2">
-                <Spline size={14} strokeWidth={1.5} /> Curvature Tool
-              </span>
-              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
-                C
-              </span>
-            </button>
-          </div>
-        )}
       </div>
 
       {/* 4. Shapes Flyout */}
-      <div className="relative">
+      <div ref={shapesTriggerRef} className="relative">
         {slotButton(
           isShapeActive,
           lastShapeTool === 'ellipse'
@@ -257,37 +426,6 @@ export function ToolbarLeft() {
           },
           ShapeIcon,
           'shapes',
-        )}
-        {openFlyout === 'shapes' && (
-          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-44 flex-col p-1 text-[11px]">
-            {(
-              [
-                ['line', 'Line', 'L', Minus],
-                ['ellipse', 'Ellipse / Eyelet', 'O', Circle],
-                ['rect', 'Rectangle', 'R', Square],
-                ['petal', 'Petal / Teardrop', 'S', Flower2],
-              ] as const
-            ).map(([toolId, label, key, SubIcon]) => (
-              <button
-                key={toolId}
-                type="button"
-                onClick={() => selectShapeVariant(toolId)}
-                style={{
-                  backgroundColor: activeTool === toolId ? 'var(--accent-subtle)' : 'transparent',
-                  color: activeTool === toolId ? 'var(--accent)' : 'var(--text-primary)',
-                  borderRadius: 'var(--radius-sm)',
-                }}
-                className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-              >
-                <span className="flex items-center gap-2">
-                  <SubIcon size={14} strokeWidth={1.5} /> {label}
-                </span>
-                <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
-                  {key}
-                </span>
-              </button>
-            ))}
-          </div>
         )}
       </div>
 
@@ -328,7 +466,7 @@ export function ToolbarLeft() {
       )}
 
       {/* 8. Generators Flyout (Lace-Shui, Scallop, Tulle, Stamp) */}
-      <div className="relative">
+      <div ref={generatorsTriggerRef} className="relative">
         {slotButton(
           activeTool === 'stamp',
           'Lace Generators & Picot Stamp',
@@ -337,67 +475,6 @@ export function ToolbarLeft() {
           Sparkles,
           'generators',
         )}
-        {openFlyout === 'generators' && (
-          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-48 flex-col p-1 text-[11px]">
-            <button
-              type="button"
-              onClick={() => {
-                setLaceShuiOpen(true);
-                setOpenFlyout(null);
-              }}
-              style={{ color: 'var(--accent)', borderRadius: 'var(--radius-sm)' }}
-              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left font-medium hover:bg-[var(--bg-control-hover)]"
-            >
-              <Sparkles size={14} strokeWidth={1.5} />
-              <span>Lace-Shui Studio...</span>
-            </button>
-            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-            <button
-              type="button"
-              onClick={() => {
-                addScallopLayer();
-                setOpenFlyout(null);
-              }}
-              style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
-              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-            >
-              <Waves size={14} strokeWidth={1.5} />
-              <span>Add Scallop Arch</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                addTulleLayer();
-                setOpenFlyout(null);
-              }}
-              style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
-              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-            >
-              <Grid3x3 size={14} strokeWidth={1.5} />
-              <span>Add Tulle Netting</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTool('stamp');
-                setOpenFlyout(null);
-              }}
-              style={{
-                backgroundColor: activeTool === 'stamp' ? 'var(--accent-subtle)' : 'transparent',
-                color: activeTool === 'stamp' ? 'var(--accent)' : 'var(--text-primary)',
-                borderRadius: 'var(--radius-sm)',
-              }}
-              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
-            >
-              <span className="flex items-center gap-2">
-                <Stamp size={14} strokeWidth={1.5} /> Path Stamp / Picot
-              </span>
-              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
-                G
-              </span>
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Bottom: Toggle Layer Drawer */}
@@ -405,14 +482,21 @@ export function ToolbarLeft() {
         <ProTooltip label="Toggle Layer Drawer" side="right">
           <button
             type="button"
-            onClick={() => setLayerDrawerOpen(!layerDrawerOpen)}
+            onClick={() => {
+              if (laceShuiOpen) {
+                setLaceShuiOpen(false);
+                setLayerDrawerOpen(true);
+              } else {
+                setLayerDrawerOpen(!layerDrawerOpen);
+              }
+            }}
             aria-label="Toggle Layers Drawer"
             style={{
               width: '32px',
               height: '32px',
               borderRadius: 'var(--radius-sm)',
-              backgroundColor: layerDrawerOpen ? 'var(--bg-control-active)' : 'transparent',
-              color: layerDrawerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+              backgroundColor: layerDrawerOpen && !laceShuiOpen ? 'var(--bg-control-active)' : 'transparent',
+              color: layerDrawerOpen && !laceShuiOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
             className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
           >
@@ -420,6 +504,8 @@ export function ToolbarLeft() {
           </button>
         </ProTooltip>
       </div>
+
+      {renderFlyoutPortal()}
     </aside>
   );
 }

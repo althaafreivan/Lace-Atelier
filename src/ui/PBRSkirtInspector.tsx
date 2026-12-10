@@ -2,6 +2,7 @@ import type {
   Camera3DPresetId,
   SkirtDisplayMode,
   SkirtPresetId,
+  StudioThemeId,
   Viewport3DChannel,
 } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
@@ -15,8 +16,15 @@ import {
 const PRESET_LIST = Object.values(SKIRT_PRESETS);
 
 const DISPLAY_MODES: ReadonlyArray<{ id: SkirtDisplayMode; label: string }> = [
-  { id: 'hem-trim', label: 'Hem Trim' },
-  { id: 'full-skirt', label: 'Full Skirt' },
+  { id: 'ruffle-petticoat', label: 'Petticoat' },
+  { id: 'single-strip', label: 'Strip' },
+  { id: 'hem-trim', label: 'Hem' },
+  { id: 'full-skirt', label: 'Full' },
+];
+
+const STUDIO_THEMES: ReadonlyArray<{ id: StudioThemeId; label: string }> = [
+  { id: 'bright', label: 'Bright Daylight' },
+  { id: 'dark', label: 'Dark Studio' },
 ];
 
 const CAMERA_PRESETS: ReadonlyArray<{ id: Camera3DPresetId; label: string }> = [
@@ -48,6 +56,7 @@ export function PBRSkirtInspector() {
   const pbr = useAppStore((s) => s.doc.pbr);
   const skirt = useAppStore((s) => s.viewport.skirtParams);
   const cameraPreset = useAppStore((s) => s.viewport.camera3DPreset ?? 'front-full');
+  const studioTheme = useAppStore((s) => s.viewport.studioTheme ?? 'bright');
   const channel = useAppStore((s) => s.viewport.viewport3DChannel);
 
   const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
@@ -57,6 +66,7 @@ export function PBRSkirtInspector() {
   const updateSkirtParams = useAppStore((s) => s.updateSkirtParams);
   const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
   const setCamera3DPreset = useAppStore((s) => s.setCamera3DPreset);
+  const setStudioTheme = useAppStore((s) => s.setStudioTheme);
   const setViewport3DChannel = useAppStore((s) => s.setViewport3DChannel);
 
   const pbrDefaultOpen = workspaceMode === '3d-lookdev';
@@ -67,7 +77,7 @@ export function PBRSkirtInspector() {
         <SegmentedControl
           ariaLabel="3D Lace Mapping Mode"
           options={DISPLAY_MODES}
-          value={skirt.displayMode ?? 'hem-trim'}
+          value={skirt.displayMode ?? 'ruffle-petticoat'}
           onChange={setSkirtDisplayMode}
           size="sm"
           fullWidth
@@ -296,6 +306,15 @@ export function PBRSkirtInspector() {
       </CollapsibleSection>
 
       <CollapsibleSection title="Viewport & Lighting" defaultOpen>
+        <SegmentedControl
+          ariaLabel="Studio Light"
+          options={STUDIO_THEMES}
+          value={studioTheme}
+          onChange={setStudioTheme}
+          size="sm"
+          fullWidth
+        />
+
         <SegmentedControl
           ariaLabel="Camera Preset"
           options={CAMERA_PRESETS}

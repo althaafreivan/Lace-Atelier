@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import { Box, RotateCcw } from 'lucide-react';
+import { Box, Moon, RotateCcw, Sun } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type {
   Camera3DPresetId,
   SkirtDisplayMode,
+  StudioThemeId,
   Viewport3DChannel,
 } from '../engine/document/schema';
 import type {
@@ -35,7 +36,7 @@ export interface SkirtViewportProps {
 }
 
 const CHANNEL_BUTTONS: Array<{ id: Viewport3DChannel; label: string }> = [
-  { id: 'final', label: 'Final PBR' },
+  { id: 'final', label: 'PBR' },
   { id: 'alpha', label: 'Alpha' },
   { id: 'normal', label: 'Normal' },
   { id: 'height', label: 'Height' },
@@ -43,10 +44,17 @@ const CHANNEL_BUTTONS: Array<{ id: Viewport3DChannel; label: string }> = [
   { id: 'wireframe', label: 'Wire' },
 ];
 
+const MODEL_PRESETS: Array<{ id: SkirtDisplayMode; label: string }> = [
+  { id: 'ruffle-petticoat', label: 'Ruffle Petticoat' },
+  { id: 'single-strip', label: 'Single Lace Strip' },
+  { id: 'hem-trim', label: 'Skirt Hem' },
+  { id: 'full-skirt', label: 'Full Skirt' },
+];
+
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
-  { id: 'front-full', label: 'Front Full' },
-  { id: 'hem-closeup', label: 'Hem Close-up' },
-  { id: 'backlight-sheer', label: 'Backlight Sheer' },
+  { id: 'front-full', label: 'Front' },
+  { id: 'hem-closeup', label: 'Macro' },
+  { id: 'backlight-sheer', label: 'Sheer Backlight' },
 ];
 
 export function SkirtViewport({
@@ -69,6 +77,7 @@ export function SkirtViewport({
 
   const channel = useAppStore((s) => s.viewport.viewport3DChannel);
   const cameraPreset = useAppStore((s) => s.viewport.camera3DPreset ?? 'front-full');
+  const studioTheme: StudioThemeId = useAppStore((s) => s.viewport.studioTheme ?? 'bright');
   const skirtParams = useAppStore((s) => s.viewport.skirtParams);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
@@ -78,6 +87,7 @@ export function SkirtViewport({
   const setViewport3DChannel = useAppStore((s) => s.setViewport3DChannel);
   const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
   const setCamera3DPreset = useAppStore((s) => s.setCamera3DPreset);
+  const setStudioTheme = useAppStore((s) => s.setStudioTheme);
 
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -193,7 +203,8 @@ export function SkirtViewport({
     const state = useAppStore.getState();
     const scene = new THREE.Scene();
     const presetCfg = SKIRT_PRESETS[state.viewport.skirtParams.presetId];
-    scene.background = new THREE.Color(presetCfg.backdropColor);
+    const initTheme = state.viewport.studioTheme ?? 'bright';
+    scene.background = new THREE.Color(initTheme === 'bright' ? '#D8DBE0' : presetCfg.backdropColor);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
@@ -363,7 +374,9 @@ export function SkirtViewport({
     ctx.laceMesh.geometry = laceGeometry;
 
     const preset = SKIRT_PRESETS[skirtParams.presetId];
-    ctx.scene.background = new THREE.Color(preset.backdropColor);
+    ctx.scene.background = new THREE.Color(
+      studioTheme === 'bright' ? '#D8DBE0' : preset.backdropColor,
+    );
     ctx.skirtBodyMat.color.set(preset.skirtColor);
     ctx.skirtBodyMat.roughness = preset.skirtRoughness;
     ctx.skirtSatinMat.color.set(preset.satinColor);
@@ -374,7 +387,7 @@ export function SkirtViewport({
     } else {
       ctx.renderer.render(ctx.scene, ctx.camera);
     }
-  }, [skirtParams, tileWidth, tileHeight, canvases, syncTexturesToThree]);
+  }, [skirtParams, tileWidth, tileHeight, studioTheme, canvases, syncTexturesToThree]);
 
   // Direct pipeline subscription (SPEC_V3 §1.1.4): ensures both Main 3D & Floating PiP stay synchronized on resize & edit
   useEffect(() => {
@@ -509,12 +522,12 @@ export function SkirtViewport({
       });
   };
 
-  const displayMode: SkirtDisplayMode = skirtParams.displayMode ?? 'hem-trim';
+  const displayMode: SkirtDisplayMode = skirtParams.displayMode ?? 'ruffle-petticoat';
   const isSquareTile = tileWidth === tileHeight;
 
   return (
     <div
-      className="relative h-full w-full overflow-hidden"
+      className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-well)' }}
       onDragOver={(e) => {
         if (e.dataTransfer?.types.includes('Files')) {
@@ -523,206 +536,212 @@ export function SkirtViewport({
       }}
       onDrop={handleDropModel}
     >
-      <div ref={mountRef} className="h-full w-full" />
-
-      {/* Responsive Top HUD Bar (Camera Presets + Display Mode + Channel Inspector) */}
+      {/* Single-Row 32px Viewport Header (SPEC_V4 §3.3) */}
       {!compact && (
-        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
-            <div
-              className="flex flex-wrap gap-0.5 p-0.5 text-[10px]"
+        <div
+          data-testid="viewport-3d-header"
+          style={{
+            height: '32px',
+            backgroundColor: 'var(--bg-panel)',
+            borderBottom: '1px solid var(--border-subtle)',
+          }}
+          className="flex shrink-0 items-center justify-between gap-1.5 overflow-hidden px-2 text-[11px]"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <select
+              aria-label="3D Model"
+              data-testid="3d-model-select"
+              value={displayMode}
+              onChange={(e) => setSkirtDisplayMode(e.target.value as SkirtDisplayMode)}
               style={{
-                backgroundColor: 'var(--bg-elevated)',
-                border: '1px solid var(--border-default)',
-                borderRadius: 'var(--radius-md)',
+                height: '22px',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
               }}
+              className="px-1.5 text-[10px] font-medium outline-none focus:border-[var(--accent)]"
             >
-              {CAMERA_PRESETS.map((p) => {
-                const active = cameraPreset === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleCameraPreset(p.id)}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'var(--bg-control-active)',
-                            color: 'var(--text-primary)',
-                            borderRadius: 'var(--radius-sm)',
-                          }
-                        : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
-                    }
-                    className="ui-control px-2 py-1 font-medium"
-                  >
-                    {p.label}
-                  </button>
-                );
-              })}
-            </div>
+              {MODEL_PRESETS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
 
-            <div
-              className="flex items-center gap-0.5 p-0.5 text-[10px]"
+            <select
+              aria-label="3D Camera"
+              data-testid="3d-camera-select"
+              value={cameraPreset}
+              onChange={(e) => handleCameraPreset(e.target.value as Camera3DPresetId)}
               style={{
-                backgroundColor: 'var(--bg-elevated)',
-                border: '1px solid var(--border-default)',
-                borderRadius: 'var(--radius-md)',
+                height: '22px',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
               }}
+              className="px-1.5 text-[10px] font-medium outline-none focus:border-[var(--accent)]"
             >
-              {(
-                [
-                  { id: 'hem-trim', label: 'Hem Trim' },
-                  { id: 'full-skirt', label: 'Full Skirt' },
-                ] as const
-              ).map((m) => {
-                const active = displayMode === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSkirtDisplayMode(m.id)}
-                    style={
-                      active
-                        ? {
-                            backgroundColor: 'var(--accent-subtle)',
-                            color: 'var(--accent)',
-                            borderRadius: 'var(--radius-sm)',
-                          }
-                        : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
-                    }
-                    className="ui-control px-2 py-1 font-medium"
-                  >
-                    {m.label}
-                  </button>
-                );
-              })}
-              {isSquareTile && (
-                <span
-                  title="Square 1:1 pattern tile active"
-                  style={{ color: 'var(--semantic-seam)' }}
-                  className="px-1.5 font-mono text-[10px] font-semibold"
-                >
-                  1:1
-                </span>
-              )}
-            </div>
+              {CAMERA_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+
+            {isSquareTile && (
+              <span
+                title="Square 1:1 pattern tile active"
+                style={{ color: 'var(--semantic-seam)' }}
+                className="shrink-0 font-mono text-[10px] font-semibold"
+              >
+                1:1
+              </span>
+            )}
           </div>
 
+          <div className="flex shrink-0 items-center gap-1.5">
+            <select
+              aria-label="3D Channel"
+              data-testid="3d-channel-select"
+              value={channel}
+              onChange={(e) => setViewport3DChannel(e.target.value as Viewport3DChannel)}
+              style={{
+                height: '22px',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="px-1.5 text-[10px] font-medium outline-none focus:border-[var(--accent)]"
+            >
+              {CHANNEL_BUTTONS.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              data-testid="studio-light-toggle"
+              aria-label="Toggle Studio Lighting"
+              onClick={() => setStudioTheme(studioTheme === 'bright' ? 'dark' : 'bright')}
+              style={{
+                height: '22px',
+                backgroundColor:
+                  studioTheme === 'bright' ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                border:
+                  studioTheme === 'bright'
+                    ? '1px solid var(--accent-border)'
+                    : '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: studioTheme === 'bright' ? 'var(--accent)' : 'var(--text-secondary)',
+              }}
+              className="ui-control ui-btn-press flex items-center gap-1 px-2 text-[10px] font-medium hover:text-[var(--text-primary)]"
+            >
+              {studioTheme === 'bright' ? (
+                <>
+                  <Sun size={11} strokeWidth={1.75} />
+                  <span>Bright</span>
+                </>
+              ) : (
+                <>
+                  <Moon size={11} strokeWidth={1.75} />
+                  <span>Dark</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div ref={mountRef} className="h-full w-full" />
+
+        {/* Custom Model Material Slot Picker */}
+        {customModelInfo && (
           <div
-            className="pointer-events-auto flex flex-wrap gap-0.5 p-0.5 text-[10px]"
+            className="absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 text-[11px]"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               border: '1px solid var(--border-default)',
               borderRadius: 'var(--radius-md)',
             }}
           >
-            {CHANNEL_BUTTONS.map((ch) => {
-              const active = channel === ch.id;
-              return (
-                <button
-                  key={ch.id}
-                  type="button"
-                  onClick={() => setViewport3DChannel(ch.id)}
-                  style={
-                    active
-                      ? {
-                          backgroundColor: 'var(--accent)',
-                          color: '#FFFFFF',
-                          borderRadius: 'var(--radius-sm)',
-                        }
-                      : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
-                  }
-                  className="ui-control px-2 py-1 font-medium"
-                >
-                  {ch.label}
-                </button>
-              );
-            })}
+            <Box className="h-3.5 w-3.5" style={{ color: 'var(--semantic-hem)' }} />
+            <span className="max-w-[130px] truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+              {customModelInfo.fileName}
+            </span>
+            <select
+              value={customModelInfo.selectedSlotId}
+              onChange={(e) => {
+                const slotId = e.target.value;
+                setCustomModelInfo((prev) =>
+                  prev ? { ...prev, selectedSlotId: slotId } : null,
+                );
+              }}
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="max-w-[180px] px-1.5 py-0.5 text-[10px]"
+            >
+              {customModelInfo.slots.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={handleClearCustomModel}
+              title="Restore Procedural Skirt"
+              style={{
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="flex items-center gap-1 px-1.5 py-0.5 text-[10px]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Skirt</span>
+            </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Custom Model Material Slot Picker */}
-      {customModelInfo && (
-        <div
-          className="absolute top-12 left-3 flex items-center gap-2 px-2.5 py-1.5 text-[11px]"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--border-default)',
-            borderRadius: 'var(--radius-md)',
-          }}
-        >
-          <Box className="h-3.5 w-3.5" style={{ color: 'var(--semantic-hem)' }} />
-          <span className="max-w-[130px] truncate font-medium" style={{ color: 'var(--text-primary)' }}>
-            {customModelInfo.fileName}
-          </span>
-          <select
-            value={customModelInfo.selectedSlotId}
-            onChange={(e) => {
-              const slotId = e.target.value;
-              setCustomModelInfo((prev) =>
-                prev ? { ...prev, selectedSlotId: slotId } : null,
-              );
-            }}
+        {modelError && (
+          <div
+            className="absolute top-3 left-3 px-2.5 py-1 text-[11px]"
             style={{
-              backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-default)',
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--semantic-danger)',
               borderRadius: 'var(--radius-sm)',
-              color: 'var(--text-primary)',
+              color: 'var(--semantic-danger)',
             }}
-            className="max-w-[180px] px-1.5 py-0.5 text-[10px]"
           >
-            {customModelInfo.slots.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={handleClearCustomModel}
-            title="Restore Procedural Skirt"
+            {modelError}
+          </div>
+        )}
+
+        {!compact && (
+          <div
+            className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate px-2.5 py-1 text-[10px]"
             style={{
-              backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-default)',
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-subtle)',
               borderRadius: 'var(--radius-sm)',
-              color: 'var(--text-primary)',
+              color: 'var(--text-secondary)',
             }}
-            className="flex items-center gap-1 px-1.5 py-0.5 text-[10px]"
           >
-            <RotateCcw className="h-3 w-3" />
-            <span>Skirt</span>
-          </button>
-        </div>
-      )}
-
-      {modelError && (
-        <div
-          className="absolute top-12 left-3 px-2.5 py-1 text-[11px]"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--semantic-danger)',
-            borderRadius: 'var(--radius-sm)',
-            color: 'var(--semantic-danger)',
-          }}
-        >
-          {modelError}
-        </div>
-      )}
-
-      {!compact && (
-        <div
-          className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate px-2.5 py-1 text-[10px]"
-          style={{
-            backgroundColor: 'var(--bg-elevated)',
-            border: '1px solid var(--border-subtle)',
-            borderRadius: 'var(--radius-sm)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
-        </div>
-      )}
+            Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
+          </div>
+        )}
+      </div>
     </div>
   );
 }

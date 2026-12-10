@@ -29,19 +29,16 @@ export function LaceShuiDrawer() {
   if (!laceShuiOpen) return null;
 
   return (
-    <section
+    <aside
       aria-label="Lace-Shui Procedural Studio"
+      data-testid="lace-shui-dock"
       style={{
-        top: '50px',
-        left: '12px',
-        width: '292px',
-        maxHeight: 'calc(100% - 62px)',
-        zIndex: 'var(--z-popover)',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border-default)',
-        borderRadius: 'var(--radius-lg)',
+        width: '260px',
+        backgroundColor: 'var(--bg-panel)',
+        borderRight: '1px solid var(--border-subtle)',
+        zIndex: 'var(--z-panels)',
       }}
-      className="ui-popover absolute flex flex-col overflow-hidden"
+      className="flex h-full shrink-0 flex-col overflow-hidden"
     >
       {/* Header */}
       <div
@@ -295,6 +292,6 @@ export function LaceShuiDrawer() {
           <span>Keep Live Procedural</span>
         </button>
       </div>
-    </section>
+    </aside>
   );
 }

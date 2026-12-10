@@ -29,9 +29,11 @@ import {
   type SampleMotifKind,
   type ScallopNode,
   type SceneNode,
+  type SkirtDisplayMode,
   type SkirtParams,
   type SnapConfig,
   type SnapGuide,
+  type StudioThemeId,
   type SymmetryConfig,
   type SymmetryMode,
   type TaperPresetId,
@@ -202,8 +204,9 @@ interface AppStoreState extends DocumentStoreSnapshot {
   updateStampParams: (id: NodeId, partial: Partial<PathStampNode['params']>) => void;
   updatePBR: (partial: Partial<PBRConfig>) => void;
   updateSkirtParams: (partial: Partial<SkirtParams>) => void;
-  setSkirtDisplayMode: (mode: 'hem-trim' | 'full-skirt') => void;
+  setSkirtDisplayMode: (mode: SkirtDisplayMode) => void;
   setCamera3DPreset: (preset: 'front-full' | 'hem-closeup' | 'backlight-sheer') => void;
+  setStudioTheme: (theme: StudioThemeId) => void;
   setViewport3DChannel: (channel: Viewport3DChannel) => void;
   hydrateRecoveredDocument: () => Promise<void>;
 }
@@ -243,9 +246,18 @@ function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKe
   );
 }
 
+const defaultVp = createDefaultViewportState();
+
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...documentStore.getSnapshot(),
-  viewport: createDefaultViewportState(),
+  viewport: {
+    ...defaultVp,
+    studioTheme: 'bright',
+    skirtParams: {
+      ...defaultVp.skirtParams,
+      displayMode: 'ruffle-petticoat',
+    },
+  },
   ephemeral: createDefaultEphemeralState(),
   proceduralRecipe: initialRecipe,
   laceShuiOpen: false,
@@ -1521,6 +1533,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       viewport: {
         ...state.viewport,
         camera3DPreset,
+      },
+    }));
+  },
+
+  setStudioTheme: (studioTheme) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        studioTheme,
       },
     }));
   },

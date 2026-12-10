@@ -235,7 +235,13 @@ export type Viewport3DChannel = 'final' | 'alpha' | 'normal' | 'height' | 'ao' |
 
 export type SkirtPresetId = 'aristocrat-porcelain' | 'twilight-velvet' | 'blush-rococo';
 
-export type SkirtDisplayMode = 'hem-trim' | 'full-skirt';
+export type SkirtDisplayMode =
+  | 'ruffle-petticoat'
+  | 'single-strip'
+  | 'hem-trim'
+  | 'full-skirt';
+
+export type StudioThemeId = 'dark' | 'bright';
 
 export type Camera3DPresetId = 'front-full' | 'hem-closeup' | 'backlight-sheer';
 
@@ -257,6 +263,7 @@ export interface ViewportState {
   inspectorOpen: boolean;
   camera2D: Camera2D;
   camera3DPreset?: Camera3DPresetId;
+  studioTheme?: StudioThemeId;
   activeTool: ActiveTool;
   snapConfig: SnapConfig;
   showGrid: boolean;

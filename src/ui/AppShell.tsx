@@ -56,7 +56,9 @@ export function AppShell() {
   const skirtParams = useAppStore((s) => s.viewport.skirtParams);
   const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
+  const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
+  const layoutMountedRef = useRef(false);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
   const showGrid = useAppStore((s) => s.viewport.showGrid);
@@ -137,6 +139,24 @@ export function AppShell() {
       viewportRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!layoutMountedRef.current) {
+      layoutMountedRef.current = true;
+      return;
+    }
+    if (workspaceMode === '3d-lookdev') return;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        viewportRef.current?.fitMasterTile();
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      if (raf2) cancelAnimationFrame(raf2);
+    };
+  }, [laceShuiOpen, layerDrawerOpen, inspectorOpen, workspaceMode]);
 
   useEffect(() => {
     viewportRef.current?.syncActiveTool(activeTool);
@@ -442,8 +462,16 @@ export function AppShell() {
 
   const is2DVisible = workspaceMode !== '3d-lookdev';
   const isPiP = workspaceMode === '2d-design';
-  const displayMode = skirtParams.displayMode ?? 'hem-trim';
+  const displayMode = skirtParams.displayMode ?? 'ruffle-petticoat';
   const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
+  const pipShortLabel =
+    displayMode === 'ruffle-petticoat'
+      ? 'Tier'
+      : displayMode === 'single-strip'
+        ? 'Strip'
+        : displayMode === 'full-skirt'
+          ? 'Full'
+          : 'Hem';
 
   return (
     <div
@@ -459,7 +487,8 @@ export function AppShell() {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {is2DVisible && <ToolbarLeft />}
-        {is2DVisible && layerDrawerOpen && <LayerPanel />}
+        {is2DVisible && laceShuiOpen && <LaceShuiDrawer />}
+        {is2DVisible && !laceShuiOpen && layerDrawerOpen && <LayerPanel />}
 
         {/* Main Center Workspace: keeps BOTH 2D Canvas and 3D WebGL SkirtViewport mounted! */}
         <main
@@ -467,10 +496,9 @@ export function AppShell() {
           style={{ backgroundColor: 'var(--bg-well)' }}
           className="relative flex min-w-0 flex-1 overflow-hidden"
         >
-          <LaceShuiDrawer />
-
           {/* 2D Canvas Pane */}
           <div
+            data-testid="canvas-2d-pane"
             style={
               workspaceMode === 'split' ? { width: `${splitPct}%` } : undefined
             }
@@ -559,18 +587,26 @@ export function AppShell() {
                   <button
                     type="button"
                     onClick={() =>
-                      setSkirtDisplayMode(displayMode === 'hem-trim' ? 'full-skirt' : 'hem-trim')
+                      setSkirtDisplayMode(
+                        displayMode === 'ruffle-petticoat'
+                          ? 'single-strip'
+                          : displayMode === 'single-strip'
+                            ? 'hem-trim'
+                            : displayMode === 'hem-trim'
+                              ? 'full-skirt'
+                              : 'ruffle-petticoat',
+                      )
                     }
-                    title="Toggle Hem Trim vs Full Skirt"
+                    title="Cycle 3D Model Preset (Petticoat / Strip / Hem / Full)"
                     style={{
                       backgroundColor:
-                        displayMode === 'full-skirt' ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                      color: displayMode === 'full-skirt' ? 'var(--accent)' : 'var(--text-secondary)',
+                        displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      color: displayMode !== 'hem-trim' ? 'var(--accent)' : 'var(--text-secondary)',
                       borderRadius: '3px',
                     }}
                     className="ui-control px-1.5 py-0.2 text-[9px] font-medium hover:text-[var(--text-primary)]"
                   >
-                    {displayMode === 'full-skirt' ? 'Full' : 'Hem'}
+                    {pipShortLabel}
                   </button>
                   <button
                     type="button"

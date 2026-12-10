@@ -1,4 +1,5 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   Command,
@@ -60,11 +61,40 @@ export function HistoryDebugBar({
   const redo = useAppStore((s) => s.redo);
 
   const [fileOpen, setFileOpen] = useState(false);
+  const [fileMenuPos, setFileMenuPos] = useState<{ top: number; left: number }>({ top: 40, left: 12 });
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(docName);
 
+  const fileBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
   const svgInputRef = useRef<HTMLInputElement | null>(null);
   const projInputRef = useRef<HTMLInputElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!fileOpen || !fileBtnRef.current) return;
+    const rect = fileBtnRef.current.getBoundingClientRect();
+    setFileMenuPos({ top: rect.bottom + 4, left: rect.left });
+  }, [fileOpen]);
+
+  useEffect(() => {
+    if (!fileOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (fileMenuRef.current?.contains(target)) return;
+      if (fileBtnRef.current?.contains(target)) return;
+      setFileOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFileOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [fileOpen]);
 
   const handleLoadProj = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -118,6 +148,7 @@ export function HistoryDebugBar({
       <div className="flex min-w-0 items-center gap-2">
         <div className="relative">
           <button
+            ref={fileBtnRef}
             type="button"
             onClick={() => setFileOpen((o) => !o)}
             style={{
@@ -133,74 +164,80 @@ export function HistoryDebugBar({
             <ChevronDown size={12} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
           </button>
 
-          {fileOpen && (
-            <div
-              onMouseLeave={() => setFileOpen(false)}
-              style={{
-                zIndex: 'var(--z-popover)',
-                backgroundColor: 'var(--bg-elevated)',
-                border: '1px solid var(--border-default)',
-                borderRadius: 'var(--radius-md)',
-              }}
-              className="ui-popover absolute top-full left-0 mt-1 flex w-48 flex-col py-1"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  clearCanvasToEmpty();
-                  setFileOpen(false);
+          {fileOpen &&
+            typeof document !== 'undefined' &&
+            createPortal(
+              <div
+                ref={fileMenuRef}
+                style={{
+                  position: 'fixed',
+                  top: `${fileMenuPos.top}px`,
+                  left: `${fileMenuPos.left}px`,
+                  zIndex: 'var(--z-popover)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  border: '1px solid var(--border-default)',
+                  borderRadius: 'var(--radius-md)',
                 }}
-                style={{ color: 'var(--text-primary)' }}
-                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                className="ui-popover flex w-48 flex-col py-1"
               >
-                <FilePlus2 size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>New Blank Canvas</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetDocument();
-                  setFileOpen(false);
-                }}
-                style={{ color: 'var(--text-primary)' }}
-                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
-              >
-                <RotateCcw size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>Reset Starter Pattern</span>
-              </button>
-              <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
-              <button
-                type="button"
-                onClick={() => projInputRef.current?.click()}
-                style={{ color: 'var(--text-primary)' }}
-                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
-              >
-                <FolderOpen size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>Open .laceproj</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void downloadProjectFile(documentStore.getDocument());
-                  setFileOpen(false);
-                }}
-                style={{ color: 'var(--text-primary)' }}
-                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
-              >
-                <Save size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>Save .laceproj</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => svgInputRef.current?.click()}
-                style={{ color: 'var(--text-primary)' }}
-                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
-              >
-                <FileUp size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>Import SVG</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearCanvasToEmpty();
+                    setFileOpen(false);
+                  }}
+                  style={{ color: 'var(--text-primary)' }}
+                  className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                >
+                  <FilePlus2 size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>New Blank Canvas</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetDocument();
+                    setFileOpen(false);
+                  }}
+                  style={{ color: 'var(--text-primary)' }}
+                  className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                >
+                  <RotateCcw size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>Reset Starter Pattern</span>
+                </button>
+                <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+                <button
+                  type="button"
+                  onClick={() => projInputRef.current?.click()}
+                  style={{ color: 'var(--text-primary)' }}
+                  className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                >
+                  <FolderOpen size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>Open .laceproj</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void downloadProjectFile(documentStore.getDocument());
+                    setFileOpen(false);
+                  }}
+                  style={{ color: 'var(--text-primary)' }}
+                  className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                >
+                  <Save size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>Save .laceproj</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => svgInputRef.current?.click()}
+                  style={{ color: 'var(--text-primary)' }}
+                  className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
+                >
+                  <FileUp size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>Import SVG</span>
+                </button>
+              </div>,
+              document.body,
+            )}
           <input
             ref={projInputRef}
             type="file"
