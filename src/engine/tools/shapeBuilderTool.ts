@@ -236,10 +236,49 @@ export class ShapeBuilderTool implements ITool {
   private participatingIds: NodeId[] = [];
   private hoveredFaceId: string | null = null;
   private visitedFaceIds = new Set<string>();
+  private visitOrder: string[] = [];
+  private redoFaceIds: string[] = [];
   private dragging = false;
   private pointerId: number | null = null;
   private altMode = false;
   private lastScreenPos: Vec2 = { x: 0, y: 0 };
+  private lastCtx: ToolContext | null = null;
+
+  public isDrafting(): boolean {
+    return this.dragging && this.visitOrder.length > 0;
+  }
+
+  public onUndo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (!this.dragging || this.visitOrder.length === 0) return false;
+    const popped = this.visitOrder.pop();
+    if (popped) {
+      this.visitedFaceIds.delete(popped);
+      this.redoFaceIds.push(popped);
+    }
+    if (this.visitOrder.length === 0) {
+      this.dragging = false;
+      this.pointerId = null;
+      activeCtx?.setTelemetry(null);
+      activeCtx?.notifyDraftStateChange?.(false);
+    } else {
+      activeCtx?.notifyDraftStateChange?.(true);
+    }
+    activeCtx?.requestRender();
+    return true;
+  }
+
+  public onRedo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (this.redoFaceIds.length === 0) return false;
+    const restored = this.redoFaceIds.pop();
+    if (!restored) return false;
+    this.visitOrder.push(restored);
+    this.visitedFaceIds.add(restored);
+    activeCtx?.notifyDraftStateChange?.(true);
+    activeCtx?.requestRender();
+    return true;
+  }
 
   private rebuildFaces(ctx: ToolContext): void {
     const doc = ctx.store.getDocument();
@@ -264,26 +303,35 @@ export class ShapeBuilderTool implements ITool {
   }
 
   public onDeactivate(ctx: ToolContext): void {
+    this.lastCtx = ctx;
     this.dragging = false;
     this.pointerId = null;
     this.visitedFaceIds.clear();
+    this.visitOrder = [];
+    this.redoFaceIds = [];
     this.hoveredFaceId = null;
+    ctx.notifyDraftStateChange?.(false);
     ctx.setTelemetry(null);
     ctx.requestRender();
   }
 
   public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
     if (e.button !== 0) return;
+    this.lastCtx = ctx;
     this.rebuildFaces(ctx);
     this.dragging = true;
     this.pointerId = e.pointerId;
     this.altMode = e.altKey || ctx.getModifiers().alt;
     this.lastScreenPos = e.screenPos;
     this.visitedFaceIds.clear();
+    this.visitOrder = [];
+    this.redoFaceIds = [];
     const hit = this.cachedFaces.find((f) => isPointInsidePathsD(e.worldPos, f.paths));
     if (hit) {
       this.visitedFaceIds.add(hit.id);
+      this.visitOrder.push(hit.id);
       this.hoveredFaceId = hit.id;
+      ctx.notifyDraftStateChange?.(true);
     }
     ctx.capturePointer(e.pointerId);
     ctx.setTelemetry(this.altMode ? 'Punch / Subtract' : 'Merge / Union', e.screenPos);
@@ -291,6 +339,7 @@ export class ShapeBuilderTool implements ITool {
   }
 
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
+    this.lastCtx = ctx;
     this.altMode = e.altKey || ctx.getModifiers().alt;
     this.lastScreenPos = e.screenPos;
     if (!this.dragging) {
@@ -299,7 +348,12 @@ export class ShapeBuilderTool implements ITool {
     const hit = this.cachedFaces.find((f) => isPointInsidePathsD(e.worldPos, f.paths));
     this.hoveredFaceId = hit?.id ?? null;
     if (this.dragging && e.pointerId === this.pointerId && hit) {
-      this.visitedFaceIds.add(hit.id);
+      if (!this.visitedFaceIds.has(hit.id)) {
+        this.visitedFaceIds.add(hit.id);
+        this.visitOrder.push(hit.id);
+        this.redoFaceIds = [];
+        ctx.notifyDraftStateChange?.(true);
+      }
       ctx.setTelemetry(
         `${this.altMode ? 'Punch' : 'Merge'}: ${this.visitedFaceIds.size} region(s)`,
         e.screenPos,
@@ -310,9 +364,13 @@ export class ShapeBuilderTool implements ITool {
 
   public onPointerUp(e: ToolPointerEvent, ctx: ToolContext): void {
     if (!this.dragging || e.pointerId !== this.pointerId) return;
+    this.lastCtx = ctx;
     ctx.releasePointer(e.pointerId);
     this.dragging = false;
     this.pointerId = null;
+    this.visitOrder = [];
+    this.redoFaceIds = [];
+    ctx.notifyDraftStateChange?.(false);
     ctx.setTelemetry(null);
 
     if (this.visitedFaceIds.size === 0 || this.participatingIds.length === 0) {

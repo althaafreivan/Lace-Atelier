@@ -18,9 +18,20 @@ import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
 
 const DRAG_DEADZONE_PX = 4;
 
+function cloneAnchor(a: BezierAnchor): BezierAnchor {
+  return {
+    ...a,
+    pos: { ...a.pos },
+    handleIn: { ...a.handleIn },
+    handleOut: { ...a.handleOut },
+  };
+}
+
 export class PenTool implements ITool {
   public readonly id = 'pen' as const;
   private anchors: BezierAnchor[] = [];
+  private redoAnchors: BezierAnchor[] = [];
+  private lastCtx: ToolContext | null = null;
   private isDraggingHandle = false;
   private hasExceededDeadzone = false;
   private activePointerId: number | null = null;
@@ -33,15 +44,70 @@ export class PenTool implements ITool {
   private tangentLockBadgePos: Vec2 | null = null;
   private lastAnchorDragWorld: Vec2 | null = null;
 
+  public onActivate(ctx: ToolContext): void {
+    this.lastCtx = ctx;
+  }
+
   public onDeactivate(ctx: ToolContext): void {
+    this.lastCtx = ctx;
     this.resetState();
     ctx.setSnapGuides([]);
     ctx.setTelemetry(null);
+    ctx.notifyDraftStateChange?.(false);
     ctx.requestRender();
+  }
+
+  public isDrafting(): boolean {
+    return this.anchors.length > 0;
+  }
+
+  public getDraftAnchorCount(): number {
+    return this.anchors.length;
+  }
+
+  public onUndo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (this.anchors.length === 0) return false;
+    this.isDraggingHandle = false;
+    this.hasExceededDeadzone = false;
+    this.activePointerId = null;
+    this.lastAnchorDragWorld = null;
+    this.tangentLockBadgePos = null;
+    this.angleGuideDeg = null;
+    const popped = this.anchors.pop();
+    if (popped) {
+      this.redoAnchors.push(cloneAnchor(popped));
+    }
+    if (this.anchors.length === 0) {
+      this.closeHover = false;
+      activeCtx?.setSnapGuides([]);
+      activeCtx?.setTelemetry(null);
+      activeCtx?.notifyDraftStateChange?.(false);
+    } else {
+      this.updateHoverTelemetry(this.hoverPos, activeCtx!);
+      activeCtx?.notifyDraftStateChange?.(true);
+    }
+    activeCtx?.requestRender();
+    return true;
+  }
+
+  public onRedo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (this.redoAnchors.length === 0) return false;
+    const restored = this.redoAnchors.pop();
+    if (!restored) return false;
+    this.anchors.push(cloneAnchor(restored));
+    if (activeCtx) {
+      this.updateHoverTelemetry(this.hoverPos, activeCtx);
+      activeCtx.notifyDraftStateChange?.(this.anchors.length > 0);
+      activeCtx.requestRender();
+    }
+    return true;
   }
 
   private resetState(): void {
     this.anchors = [];
+    this.redoAnchors = [];
     this.isDraggingHandle = false;
     this.hasExceededDeadzone = false;
     this.activePointerId = null;
@@ -51,6 +117,7 @@ export class PenTool implements ITool {
     this.closeHover = false;
     this.tangentLockBadgePos = null;
     this.lastAnchorDragWorld = null;
+    this.lastCtx?.notifyDraftStateChange?.(false);
   }
 
   private resolveTargetPos(
@@ -106,6 +173,7 @@ export class PenTool implements ITool {
 
   public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
     if (e.button !== 0) return;
+    this.lastCtx = ctx;
     const cam = ctx.getCamera();
     const mods = ctx.getModifiers();
     const shift = e.shiftKey || mods.shift;
@@ -143,6 +211,7 @@ export class PenTool implements ITool {
       mode: 'corner',
     };
     this.anchors.push(newAnchor);
+    this.redoAnchors = [];
     this.isDraggingHandle = true;
     this.hasExceededDeadzone = false;
     this.activePointerId = e.pointerId;
@@ -151,6 +220,7 @@ export class PenTool implements ITool {
     this.hoverPos = resolved.pos;
     this.angleGuideDeg = resolved.angleDeg;
     this.tangentLockBadgePos = null;
+    ctx.notifyDraftStateChange?.(true);
     ctx.capturePointer(e.pointerId);
     ctx.requestRender();
   }
@@ -208,6 +278,7 @@ export class PenTool implements ITool {
   }
 
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
+    this.lastCtx = ctx;
     this.rawHoverWorld = e.worldPos;
     this.lastScreenPos = e.screenPos;
     const mods = ctx.getModifiers();
@@ -280,6 +351,7 @@ export class PenTool implements ITool {
   }
 
   public onKeyDown(e: KeyboardEvent, ctx: ToolContext): boolean {
+    this.lastCtx = ctx;
     if (e.key === 'Enter' || e.key === 'Escape') {
       if (this.anchors.length >= 2) {
         this.commitPath(ctx, false);

@@ -125,6 +125,7 @@ export function AppShell() {
       onCursorMove: (pos) => useAppStore.getState().setCursorTilePos(pos),
       onDropSvg: (svgText, fileName) =>
         useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
+      onDraftStateChange: (isDrafting) => useAppStore.getState().setToolDrafting(isDrafting),
     });
     viewportRef.current = vp;
     if (window.__LACE_ATELIER__) {
@@ -156,6 +157,16 @@ export function AppShell() {
 
   const handleFpsUpdate = useCallback((nextFps: number) => {
     setFps(nextFps);
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    if (viewportRef.current?.handleToolUndo()) return;
+    useAppStore.getState().undo();
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    if (viewportRef.current?.handleToolRedo()) return;
+    useAppStore.getState().redo();
   }, []);
 
   // Global keyboard shortcuts with strict text-input focus guard
@@ -190,15 +201,15 @@ export function AppShell() {
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
-          useAppStore.getState().redo();
+          handleRedo();
         } else {
-          useAppStore.getState().undo();
+          handleUndo();
         }
         return;
       }
       if (mod && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        useAppStore.getState().redo();
+        handleRedo();
         return;
       }
       if (mod && e.key === '0') {
@@ -381,17 +392,17 @@ export function AppShell() {
         category: 'History',
         label: 'Undo',
         shortcut: 'Ctrl+Z',
-        run: () => useAppStore.getState().undo(),
+        run: handleUndo,
       },
       {
         id: 'redo',
         category: 'History',
         label: 'Redo',
         shortcut: 'Ctrl+Y',
-        run: () => useAppStore.getState().redo(),
+        run: handleRedo,
       },
     ],
-    [],
+    [handleUndo, handleRedo],
   );
 
   const startSplitResize = () => {
@@ -442,6 +453,8 @@ export function AppShell() {
       <HistoryDebugBar
         onOpenExport={() => setExportOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">

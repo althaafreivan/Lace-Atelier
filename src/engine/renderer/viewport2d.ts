@@ -190,6 +190,7 @@ export interface Viewport2DCallbacks {
   setSnapGuides: (guides: SnapGuide[]) => void;
   onCursorMove?: (tilePos: Vec2 | null) => void;
   onDropSvg?: (svgText: string, fileName: string) => void;
+  onDraftStateChange?: (isDrafting: boolean) => void;
 }
 
 export class Viewport2D {
@@ -268,6 +269,9 @@ export class Viewport2D {
           } else if (text === null) {
             this.telemetryScreenPos = null;
           }
+        },
+        notifyDraftStateChange: (isDrafting) => {
+          this.callbacks.onDraftStateChange?.(isDrafting);
         },
         requestRender: () => this.requestRender(),
         capturePointer: (pid) => {
@@ -396,6 +400,18 @@ export class Viewport2D {
 
   public handleToolKeyDown(e: KeyboardEvent): boolean {
     return this.toolManager.handleKeyDown(e);
+  }
+
+  public handleToolUndo(): boolean {
+    return this.toolManager.handleUndo();
+  }
+
+  public handleToolRedo(): boolean {
+    return this.toolManager.handleRedo();
+  }
+
+  public isToolDrafting(): boolean {
+    return this.toolManager.isDrafting();
   }
 
   public destroy(): void {

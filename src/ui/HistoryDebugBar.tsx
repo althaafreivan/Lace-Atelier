@@ -21,6 +21,8 @@ import { ProTooltip, SegmentedControl } from './primitives';
 interface HistoryDebugBarProps {
   onOpenExport?: () => void;
   onOpenPalette?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
 }
 
 const WORKSPACE_MODES: ReadonlyArray<{ id: WorkspaceMode; label: string }> = [
@@ -29,9 +31,15 @@ const WORKSPACE_MODES: ReadonlyArray<{ id: WorkspaceMode; label: string }> = [
   { id: '3d-lookdev', label: '3D LookDev' },
 ];
 
-export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBarProps) {
+export function HistoryDebugBar({
+  onOpenExport,
+  onOpenPalette,
+  onUndo,
+  onRedo,
+}: HistoryDebugBarProps) {
   const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const canUndo = useAppStore((s) => s.canUndo);
+  const isToolDrafting = useAppStore((s) => s.ephemeral.isToolDrafting ?? false);
   const canRedo = useAppStore((s) => s.canRedo);
   const undoLabel = useAppStore((s) => s.undoLabel);
   const redoLabel = useAppStore((s) => s.redoLabel);
@@ -254,11 +262,20 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
         <div className="h-4 w-px shrink-0" style={{ backgroundColor: 'var(--border-default)' }} />
 
         <div className="flex items-center gap-0.5">
-          <ProTooltip label={undoLabel ? `Undo: ${undoLabel}` : 'Undo'} shortcut="Ctrl+Z">
+          <ProTooltip
+            label={
+              isToolDrafting
+                ? 'Undo Last Draft Point'
+                : undoLabel
+                  ? `Undo: ${undoLabel}`
+                  : 'Undo'
+            }
+            shortcut="Ctrl+Z"
+          >
             <button
               type="button"
-              onClick={undo}
-              disabled={!canUndo}
+              onClick={onUndo ?? undo}
+              disabled={!canUndo && !isToolDrafting}
               aria-label="Undo"
               style={{
                 height: 'var(--control-h)',
@@ -275,8 +292,8 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
           <ProTooltip label={redoLabel ? `Redo: ${redoLabel}` : 'Redo'} shortcut="Ctrl+Y">
             <button
               type="button"
-              onClick={redo}
-              disabled={!canRedo}
+              onClick={onRedo ?? redo}
+              disabled={!canRedo && !isToolDrafting}
               aria-label="Redo"
               style={{
                 height: 'var(--control-h)',

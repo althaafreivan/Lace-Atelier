@@ -15,18 +15,71 @@ interface CurvePoint {
   isCorner: boolean;
 }
 
+function cloneCurvePoint(p: CurvePoint): CurvePoint {
+  return { pos: { ...p.pos }, isCorner: p.isCorner };
+}
+
 export class CurvatureTool implements ITool {
   public readonly id = 'curvature' as const;
   private points: CurvePoint[] = [];
+  private redoPoints: CurvePoint[] = [];
+  private lastCtx: ToolContext | null = null;
   private rawHoverWorld: Vec2 | null = null;
   private hoverPos: Vec2 | null = null;
 
+  public onActivate(ctx: ToolContext): void {
+    this.lastCtx = ctx;
+  }
+
   public onDeactivate(ctx: ToolContext): void {
-    this.points = [];
-    this.rawHoverWorld = null;
-    this.hoverPos = null;
+    this.lastCtx = ctx;
+    this.reset();
     ctx.setSnapGuides([]);
     ctx.requestRender();
+  }
+
+  private reset(): void {
+    this.points = [];
+    this.redoPoints = [];
+    this.rawHoverWorld = null;
+    this.hoverPos = null;
+    this.lastCtx?.notifyDraftStateChange?.(false);
+  }
+
+  public isDrafting(): boolean {
+    return this.points.length > 0;
+  }
+
+  public getDraftPointCount(): number {
+    return this.points.length;
+  }
+
+  public onUndo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (this.points.length === 0) return false;
+    const popped = this.points.pop();
+    if (popped) {
+      this.redoPoints.push(cloneCurvePoint(popped));
+    }
+    if (this.points.length === 0) {
+      activeCtx?.setSnapGuides([]);
+      activeCtx?.notifyDraftStateChange?.(false);
+    } else {
+      activeCtx?.notifyDraftStateChange?.(true);
+    }
+    activeCtx?.requestRender();
+    return true;
+  }
+
+  public onRedo(ctx?: ToolContext): boolean {
+    const activeCtx = ctx ?? this.lastCtx;
+    if (this.redoPoints.length === 0) return false;
+    const restored = this.redoPoints.pop();
+    if (!restored) return false;
+    this.points.push(cloneCurvePoint(restored));
+    activeCtx?.notifyDraftStateChange?.(true);
+    activeCtx?.requestRender();
+    return true;
   }
 
   private resolvePos(worldPos: Vec2, shift: boolean, ctx: ToolContext): Vec2 {
@@ -47,6 +100,7 @@ export class CurvatureTool implements ITool {
 
   public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
     if (e.button !== 0) return;
+    this.lastCtx = ctx;
     const cam = ctx.getCamera();
     const mods = ctx.getModifiers();
     const shift = e.shiftKey || mods.shift;
@@ -60,10 +114,13 @@ export class CurvatureTool implements ITool {
 
     // Alt+Click creates a sharp corner point
     this.points.push({ pos: pt, isCorner: alt });
+    this.redoPoints = [];
+    ctx.notifyDraftStateChange?.(true);
     ctx.requestRender();
   }
 
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
+    this.lastCtx = ctx;
     this.rawHoverWorld = e.worldPos;
     const shift = e.shiftKey || ctx.getModifiers().shift;
     this.hoverPos = this.resolvePos(e.worldPos, shift, ctx);
@@ -94,13 +151,14 @@ export class CurvatureTool implements ITool {
   }
 
   public onKeyDown(e: KeyboardEvent, ctx: ToolContext): boolean {
+    this.lastCtx = ctx;
     if (e.key === 'Enter' || e.key === 'Escape') {
       if (this.points.length >= 2) {
         this.commitCurve(ctx, false);
         return true;
       }
       if (this.points.length > 0) {
-        this.points = [];
+        this.reset();
         ctx.requestRender();
         return true;
       }
@@ -129,7 +187,7 @@ export class CurvatureTool implements ITool {
 
   private commitCurve(ctx: ToolContext, closed: boolean): void {
     if (this.points.length < 2) {
-      this.points = [];
+      this.reset();
       return;
     }
     const anchors = this.buildAnchors(this.points, closed);
@@ -162,9 +220,7 @@ export class CurvatureTool implements ITool {
       [node.id],
     );
     ctx.setSelectedIds([node.id]);
-    this.points = [];
-    this.rawHoverWorld = null;
-    this.hoverPos = null;
+    this.reset();
     ctx.setSnapGuides([]);
     ctx.requestRender();
   }

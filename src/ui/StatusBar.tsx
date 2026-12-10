@@ -72,6 +72,7 @@ interface StatusBarProps {
 export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
   const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
+  const isToolDrafting = useAppStore((s) => s.ephemeral.isToolDrafting ?? false);
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
@@ -85,7 +86,13 @@ export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
           { key: 'Wheel', desc: 'Zoom' },
           { desc: 'Drop .glb/.obj' },
         ]
-      : TOOL_HINTS[activeTool];
+      : isToolDrafting
+        ? [
+            { key: 'Ctrl+Z', desc: 'Undo Titik Terakhir' },
+            { key: 'Enter/Esc', desc: 'Selesai' },
+            ...TOOL_HINTS[activeTool],
+          ]
+        : TOOL_HINTS[activeTool];
 
   return (
     <footer

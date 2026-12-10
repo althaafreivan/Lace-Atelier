@@ -278,6 +278,7 @@ export interface EphemeralState {
   cursorTilePos: Vec2 | null;
   marqueeRect: { x: number; y: number; width: number; height: number } | null;
   snapGuides: SnapGuide[];
+  isToolDrafting?: boolean;
 }
 
 // ============================================================================
@@ -745,5 +746,6 @@ export function createDefaultEphemeralState(): EphemeralState {
     cursorTilePos: null,
     marqueeRect: null,
     snapGuides: [],
+    isToolDrafting: false,
   };
 }

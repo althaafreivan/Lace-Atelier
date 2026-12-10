@@ -144,6 +144,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setCursorTilePos: (pos: Vec2 | null) => void;
   setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
+  setToolDrafting: (isDrafting: boolean) => void;
 
   // Procedural Studio actions
   selectProceduralPreset: (presetId: ProceduralPresetId) => void;
@@ -638,6 +639,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         snapGuides: guides,
       },
     }));
+  },
+
+  setToolDrafting: (isToolDrafting) => {
+    set((state) => {
+      if (state.ephemeral.isToolDrafting === isToolDrafting) return state;
+      return {
+        ephemeral: {
+          ...state.ephemeral,
+          isToolDrafting,
+        },
+      };
+    });
   },
 
   selectProceduralPreset: (presetId) => {

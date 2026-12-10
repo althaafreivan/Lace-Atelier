@@ -35,6 +35,7 @@ export interface ToolContext {
   setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
   setTelemetry: (text: string | null, screenPos?: Vec2 | null) => void;
+  notifyDraftStateChange?: (isDrafting: boolean) => void;
   requestRender: () => void;
   capturePointer: (pointerId: number) => void;
   releasePointer: (pointerId: number) => void;
@@ -50,6 +51,11 @@ export interface ITool {
   onDoubleClick?(e: ToolPointerEvent, ctx: ToolContext): void;
   onKeyDown?(e: KeyboardEvent, ctx: ToolContext): boolean;
   onKeyUp?(e: KeyboardEvent, ctx: ToolContext): void;
+  /** Returns true if Undo was consumed locally by an active drafting session */
+  onUndo?(ctx?: ToolContext): boolean;
+  /** Returns true if Redo was consumed locally by an active drafting session */
+  onRedo?(ctx?: ToolContext): boolean;
+  isDrafting?(): boolean;
   onModifiersChange?(
     mods: ModifierState,
     lastWorldPos: Vec2 | null,
@@ -61,6 +67,8 @@ export interface ITool {
     ctx: ToolContext,
   ): void;
 }
+
+export type BaseTool = ITool;
 
 export class ToolManager {
   private readonly tools = new Map<ActiveTool, ITool>();
@@ -92,7 +100,32 @@ export class ToolManager {
     this.ctx.setSnapGuides([]);
     this.ctx.setMarqueeRect(null);
     this.ctx.setTelemetry(null);
+    this.ctx.notifyDraftStateChange?.(next?.isDrafting?.() ?? false);
     this.ctx.requestRender();
+  }
+
+  public isDrafting(): boolean {
+    return this.getActiveTool()?.isDrafting?.() ?? false;
+  }
+
+  public handleUndo(): boolean {
+    const active = this.getActiveTool();
+    if (!active?.onUndo) return false;
+    const consumed = active.onUndo(this.ctx);
+    if (consumed) {
+      this.ctx.notifyDraftStateChange?.(active.isDrafting?.() ?? false);
+    }
+    return consumed;
+  }
+
+  public handleRedo(): boolean {
+    const active = this.getActiveTool();
+    if (!active?.onRedo) return false;
+    const consumed = active.onRedo(this.ctx);
+    if (consumed) {
+      this.ctx.notifyDraftStateChange?.(active.isDrafting?.() ?? false);
+    }
+    return consumed;
   }
 
   public handlePointerDown(e: ToolPointerEvent): void {
