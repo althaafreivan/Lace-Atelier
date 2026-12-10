@@ -1,0 +1,151 @@
+:root {
+  /* True Neutral Charcoal Surfaces (Zero Blue/Purple Tint) */
+  --bg-well: #0E0E10;
+  --bg-panel: #151518;
+  --bg-elevated: #1C1C20;
+  --bg-control: #202025;
+  --bg-control-hover: #28282E;
+  --bg-control-active: #303038;
+
+  /* Hairline Borders */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-default: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  /* Typography */
+  --text-primary: #E4E4E7;
+  --text-secondary: #8E8E98;
+  --text-muted: #5C5C66;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Single Restrained Accent (Solid, No Gradients, No Glow) */
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --accent-subtle: rgba(59, 130, 246, 0.16);
+  --accent-border: rgba(59, 130, 246, 0.45);
+
+  /* Semantic Indicators (Canvas & Status Only) */
+  --semantic-seam: #22D3EE;
+  --semantic-sym: #E879F9;
+  --semantic-hem: #F59E0B;
+  --semantic-danger: #EF4444;
+  --semantic-success: #10B981;
+
+  /* Dimensions & Radius */
+  --control-h: 26px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  /* Motion Tokens */
+  --ease-crisp: cubic-bezier(0.2, 0, 0, 1);
+  --dur-micro: 90ms;
+  --dur-spatial: 140ms;
+
+  /* Strict Z-Index Scale */
+  --z-canvas: 1;
+  --z-rulers: 10;
+  --z-floating: 20;
+  --z-panels: 30;
+  --z-popover: 50;
+  --z-tooltip: 60;
+  --z-modal: 80;
+}
+
+/* Base Precision UI Typography */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background-color: var(--bg-well);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Thin 6px Scrollbar */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.22);
+}
+
+/* Micro-Interaction Motion Budget */
+.ui-control {
+  transition:
+    background-color var(--dur-micro) ease-out,
+    border-color var(--dur-micro) ease-out,
+    color var(--dur-micro) ease-out;
+}
+
+.ui-btn-press {
+  transition:
+    background-color var(--dur-micro) ease-out,
+    border-color var(--dur-micro) ease-out,
+    color var(--dur-micro) ease-out,
+    transform 60ms ease-out;
+}
+
+.ui-btn-press:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@keyframes uiPopoverIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.ui-popover {
+  animation: uiPopoverIn var(--dur-spatial) var(--ease-crisp) both;
+}
+
+.ui-section-chevron {
+  transition: transform var(--dur-spatial) var(--ease-crisp);
+}
+
+.ui-section-grid {
+  display: grid;
+  transition: grid-template-rows var(--dur-spatial) var(--ease-crisp);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

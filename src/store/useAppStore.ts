@@ -1,3 +1,4 @@
+import type { Draft } from 'immer';
 import { create } from 'zustand';
 import { DocumentStore, type DocumentStoreSnapshot } from '../engine/document/documentStore';
 import {
@@ -17,6 +18,7 @@ import {
   type ActiveTool,
   type BooleanOp,
   type Camera2D,
+  type DocumentState,
   type EphemeralState,
   type GroupNode,
   type HandleMode,
@@ -154,7 +156,11 @@ interface AppStoreState extends DocumentStoreSnapshot {
   // Document & Vector editing actions
   undo: () => void;
   redo: () => void;
+  beginHistoryScrub: (label: string) => void;
+  commitHistoryScrub: () => void;
+  cancelHistoryScrub: () => void;
   addSampleMotif: (kind: SampleMotifKind) => void;
+  addBlankPathLayer: () => void;
   addScallopLayer: () => void;
   addTulleLayer: () => void;
   addStampLayer: () => void;
@@ -185,6 +191,8 @@ interface AppStoreState extends DocumentStoreSnapshot {
   convertSelectedProceduralToPath: () => void;
   updateSelectedStyle: (partial: Partial<NodeStyle>) => void;
   updateSelectedTransform: (partial: { x?: number; y?: number; scaleX?: number; scaleY?: number; rotation?: number }) => void;
+  updateSelectedDimensions: (partial: { width?: number; height?: number }) => void;
+  updateSelectedAnchorPos: (partial: { x?: number; y?: number }) => void;
   updateSelectedAnchorHandleMode: (mode: HandleMode) => void;
   healDeleteSelectedAnchors: () => void;
   updateScallopParams: (id: NodeId, partial: Partial<ScallopNode['params']>) => void;
@@ -196,6 +204,19 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setCamera3DPreset: (preset: 'front-full' | 'hem-closeup' | 'backlight-sheer') => void;
   setViewport3DChannel: (channel: Viewport3DChannel) => void;
   hydrateRecoveredDocument: () => Promise<void>;
+}
+
+function applyDocMutation(
+  label: string,
+  sel: NodeId[],
+  mutator: (draft: Draft<DocumentState>) => void,
+  coalesceKey?: string,
+): void {
+  if (documentStore.getHistoryManager().isTransactionActive()) {
+    documentStore.updateDraft(mutator);
+  } else {
+    documentStore.execute(label, sel, mutator, sel, coalesceKey);
+  }
 }
 
 function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKey?: string) {
@@ -348,26 +369,32 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const targetId = existingLs?.id ?? createNodeId('laceshui');
     const symDefaults = createDefaultSymmetryConfig('frieze-p1');
 
-    documentStore.execute(
-      'Update Lace-Shui Parameters',
-      sel,
-      (draft) => {
-        draft.symmetry.mode = 'frieze-p1';
-        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
-        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
-        const cur = draft.nodes[targetId];
-        if (cur && cur.type === 'procedural-laceshui') {
-          cur.params = { ...next };
-        } else {
-          const freshNode = createProceduralLaceShuiNode(next, preset.name);
-          freshNode.id = targetId;
-          draft.nodes[targetId] = freshNode;
-          draft.rootIds.push(targetId);
-        }
-      },
-      [targetId],
-      'laceshui:params',
-    );
+    const mutate = (draft: Draft<DocumentState>) => {
+      draft.symmetry.mode = 'frieze-p1';
+      draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+      draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+      const cur = draft.nodes[targetId];
+      if (cur && cur.type === 'procedural-laceshui') {
+        cur.params = { ...next };
+      } else {
+        const freshNode = createProceduralLaceShuiNode(next, preset.name);
+        freshNode.id = targetId;
+        draft.nodes[targetId] = freshNode;
+        draft.rootIds.push(targetId);
+      }
+    };
+
+    if (documentStore.getHistoryManager().isTransactionActive()) {
+      documentStore.updateDraft(mutate);
+    } else {
+      documentStore.execute(
+        'Update Lace-Shui Parameters',
+        sel,
+        mutate,
+        [targetId],
+        'laceshui:params',
+      );
+    }
   },
 
   rollLaceShuiSeed: () => {
@@ -711,6 +738,47 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
   },
 
+  beginHistoryScrub: (label) => {
+    if (!documentStore.getHistoryManager().isTransactionActive()) {
+      documentStore.beginTransaction(label, get().ephemeral.selectedIds);
+    }
+  },
+
+  commitHistoryScrub: () => {
+    if (documentStore.getHistoryManager().isTransactionActive()) {
+      documentStore.commitTransaction(get().ephemeral.selectedIds);
+    }
+  },
+
+  cancelHistoryScrub: () => {
+    if (documentStore.getHistoryManager().isTransactionActive()) {
+      documentStore.abortTransaction();
+    }
+  },
+
+  addBlankPathLayer: () => {
+    const doc = documentStore.getDocument();
+    const selBefore = get().ephemeral.selectedIds;
+    const node = createSampleMotifNode('petal', doc.tileWidth, doc.tileHeight);
+    node.name = `Path Layer ${doc.rootIds.length + 1}`;
+    documentStore.execute(
+      'Add Path Layer',
+      selBefore,
+      (draft) => {
+        draft.nodes[node.id] = node;
+        draft.rootIds.push(node.id);
+      },
+      [node.id],
+    );
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: [node.id],
+        selectedAnchorIds: [],
+      },
+    }));
+  },
+
   addSampleMotif: (kind) => {
     const doc = documentStore.getDocument();
     const selBefore = get().ephemeral.selectedIds;
@@ -946,13 +1014,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   updateSymmetry: (partial) => {
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
+    applyDocMutation(
       'Update Symmetry Settings',
       sel,
       (draft) => {
         Object.assign(draft.symmetry, partial);
       },
-      sel,
       'symmetry:settings',
     );
   },
@@ -1220,7 +1287,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   updateSelectedStyle: (partial) => {
     const sel = get().ephemeral.selectedIds;
     if (sel.length === 0) return;
-    documentStore.execute(
+    applyDocMutation(
       'Update Style',
       sel,
       (draft) => {
@@ -1229,7 +1296,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           if (n) Object.assign(n.style, partial);
         }
       },
-      sel,
       `style:${sel.join(',')}`,
     );
   },
@@ -1237,7 +1303,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   updateSelectedTransform: (partial) => {
     const sel = get().ephemeral.selectedIds;
     if (sel.length === 0) return;
-    documentStore.execute(
+    applyDocMutation(
       'Transform Selection',
       sel,
       (draft) => {
@@ -1251,8 +1317,55 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           if (partial.rotation !== undefined) n.transform.rotation = partial.rotation;
         }
       },
-      sel,
       `xform:${sel.join(',')}`,
+    );
+  },
+
+  updateSelectedDimensions: (partial) => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    const bbox = getBBoxForNodes(doc, sel);
+    if (isEmptyBBox(bbox)) return;
+    const curW = Math.max(1, bbox.maxX - bbox.minX);
+    const curH = Math.max(1, bbox.maxY - bbox.minY);
+    const sx = partial.width !== undefined ? Math.max(0.05, partial.width / curW) : 1;
+    const sy = partial.height !== undefined ? Math.max(0.05, partial.height / curH) : 1;
+    applyDocMutation(
+      'Resize Selection',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.locked) continue;
+          if (partial.width !== undefined) n.transform.scaleX *= sx;
+          if (partial.height !== undefined) n.transform.scaleY *= sy;
+        }
+      },
+      `dim:${sel.join(',')}`,
+    );
+  },
+
+  updateSelectedAnchorPos: (partial) => {
+    const sel = get().ephemeral.selectedIds;
+    const ancIds = new Set(get().ephemeral.selectedAnchorIds);
+    if (sel.length === 0 || ancIds.size === 0) return;
+    applyDocMutation(
+      'Move Anchor Coordinates',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'path') continue;
+          for (const a of n.anchors) {
+            if (ancIds.has(a.id)) {
+              if (partial.x !== undefined) a.pos.x = partial.x;
+              if (partial.y !== undefined) a.pos.y = partial.y;
+            }
+          }
+        }
+      },
+      `ancpos:${sel.join(',')}`,
     );
   },
 
@@ -1310,7 +1423,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   updateScallopParams: (id, partial) => {
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
+    applyDocMutation(
       'Update Scallop Params',
       sel,
       (draft) => {
@@ -1319,14 +1432,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           Object.assign(n.params, partial);
         }
       },
-      sel,
       `scallop:${id}`,
     );
   },
 
   updateTulleParams: (id, partial) => {
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
+    applyDocMutation(
       'Update Tulle Params',
       sel,
       (draft) => {
@@ -1335,14 +1447,13 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           Object.assign(n.params, partial);
         }
       },
-      sel,
       `tulle:${id}`,
     );
   },
 
   updateStampParams: (id, partial) => {
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
+    applyDocMutation(
       'Update Stamp Params',
       sel,
       (draft) => {
@@ -1351,20 +1462,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           Object.assign(n.params, partial);
         }
       },
-      sel,
       `stamp:${id}`,
     );
   },
 
   updatePBR: (partial) => {
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
+    applyDocMutation(
       'Update PBR Settings',
       sel,
       (draft) => {
         Object.assign(draft.pbr, partial);
       },
-      sel,
       'pbr:settings',
     );
   },
@@ -1487,7 +1596,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const sel = get().ephemeral.selectedIds;
     if (sel.length === 0) return;
     const clampedR = Math.max(0, radius);
-    documentStore.execute(
+    applyDocMutation(
       'Rectangle Corner Radius',
       sel,
       (draft) => {
@@ -1512,7 +1621,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           n.anchors = buildRectAnchors(minX, minY, w, h, n.cornerRadius);
         }
       },
-      sel,
       `rect-radius:${sel.join(',')}`,
     );
   },
