@@ -621,6 +621,10 @@ export function createDefaultScallopNode(_tileWidth: number, tileHeight: number)
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: true,
@@ -650,6 +654,10 @@ export function createDefaultTulleNode(clipPathId: string | null = null): TulleN
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'fond',
+    knockoutBelow: false,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: false,
@@ -677,6 +685,10 @@ export function createDefaultPathStampNode(targetPathId: string): PathStampNode 
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: true,

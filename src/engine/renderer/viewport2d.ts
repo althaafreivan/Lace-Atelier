@@ -1,48 +1,28 @@
 import type { DocumentStore } from '../document/documentStore';
 import type {
   ActiveTool,
-  BooleanOp,
   Camera2D,
   DocumentState,
   NodeId,
-  SceneNode,
   SkirtParams,
   SnapConfig,
   SnapGuide,
   SymmetryConfig,
   Vec2,
 } from '../document/schema';
-import {
-  evaluateNodeGeometry,
-  flattenEvaluatedSubPaths,
-  type EvaluatedGeometry,
-} from '../geometry/procedural';
 import { SpatialIndex } from '../geometry/spatialIndex';
 import {
   getPreviewTileOffsets,
   getSymmetryAxes,
   getSymmetryMatrices,
   getWrapAxes,
-  getWrapOffsets,
 } from '../geometry/symmetry';
 import {
   getSeamShift,
   viewWorldToLogicalWorld,
   wrapModulo,
 } from '../geometry/toroidal';
-import {
-  applyMatrixToPoint,
-  emptyBBox,
-  expandBBoxPoint,
-  getNodeWorldMatrix,
-  identityMatrix,
-  multiplyMatrix,
-  padBBox,
-  transformBBox,
-  translateMatrix,
-  type BBox,
-  type Mat2D,
-} from '../geometry/transform';
+import { applyMatrixToPoint } from '../geometry/transform';
 import { BrushTool } from '../tools/brushTool';
 import { createEmptyModifiers, type ModifierState } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
@@ -53,11 +33,7 @@ import { ShapeBuilderTool } from '../tools/shapeBuilderTool';
 import { StampTool } from '../tools/stampTool';
 import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
 import { WidthTool } from '../tools/widthTool';
-import {
-  computeStyleStrokePad,
-  drawStyledSubPaths,
-  traceSubPath,
-} from './styledPathRenderer';
+import { SemanticCompositor } from './semanticCompositor';
 
 export const HIT_RADIUS_SCREEN_PX = 9;
 export const MIN_ZOOM = 0.1;
@@ -112,32 +88,6 @@ export function getHitRadiusWorld(camera: Camera2D, screenRadiusPx = HIT_RADIUS_
   return screenRadiusPx / Math.max(camera.zoom, MIN_ZOOM);
 }
 
-function booleanOpToCompositeOp(op: BooleanOp): GlobalCompositeOperation {
-  switch (op) {
-    case 'add':
-      return 'source-over';
-    case 'subtract':
-      return 'destination-out';
-    case 'intersect':
-      return 'source-in';
-    case 'exclude':
-      return 'xor';
-  }
-}
-
-function computeEvaluatedLocalBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
-  let box = emptyBBox();
-  const all = flattenEvaluatedSubPaths(geo);
-  for (const sp of all) {
-    for (const a of sp.anchors) {
-      box = expandBBoxPoint(box, a.pos);
-      box = expandBBoxPoint(box, { x: a.pos.x + a.handleIn.x, y: a.pos.y + a.handleIn.y });
-      box = expandBBoxPoint(box, { x: a.pos.x + a.handleOut.x, y: a.pos.y + a.handleOut.y });
-    }
-  }
-  return padBBox(box, strokePad);
-}
-
 export interface Viewport2DCallbacks {
   getCamera: () => Camera2D;
   setCamera: (camera: Camera2D) => void;
@@ -171,8 +121,7 @@ export class Viewport2D {
 
   private readonly tileBuffer: HTMLCanvasElement;
   private readonly tileBufferCtx: CanvasRenderingContext2D;
-  private readonly masterOverlayBuffer: HTMLCanvasElement;
-  private readonly masterOverlayCtx: CanvasRenderingContext2D;
+  private readonly semanticCompositor = new SemanticCompositor();
 
   private resizeObserver: ResizeObserver | null = null;
   private rafId: number | null = null;
@@ -210,11 +159,6 @@ export class Viewport2D {
     const tbCtx = this.tileBuffer.getContext('2d');
     if (!tbCtx) throw new Error('Failed to acquire offscreen tile 2D context');
     this.tileBufferCtx = tbCtx;
-
-    this.masterOverlayBuffer = document.createElement('canvas');
-    const moCtx = this.masterOverlayBuffer.getContext('2d');
-    if (!moCtx) throw new Error('Failed to acquire overlay 2D context');
-    this.masterOverlayCtx = moCtx;
 
     this.toolManager = new ToolManager(
       {
@@ -463,13 +407,6 @@ export class Viewport2D {
       this.canvas.width = pixelW;
       this.canvas.height = pixelH;
     }
-    if (
-      this.masterOverlayBuffer.width !== pixelW ||
-      this.masterOverlayBuffer.height !== pixelH
-    ) {
-      this.masterOverlayBuffer.width = pixelW;
-      this.masterOverlayBuffer.height = pixelH;
-    }
   }
 
   private getCanvasLocalPos(e: PointerEvent | WheelEvent | MouseEvent): Vec2 {
@@ -705,24 +642,26 @@ export class Viewport2D {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private renderTileContentShifted(
-    ctx: CanvasRenderingContext2D,
-    doc: DocumentState,
-    shift: Vec2,
-  ): void {
+  private buildSeamShiftOffsets(doc: DocumentState, shift: Vec2): Array<{ x: number; y: number }> {
     const W = doc.tileWidth;
     const H = doc.tileHeight;
     const { wrapY } = getWrapAxes(doc.symmetry.mode);
     const dxOffsets = shift.x > 0 ? [shift.x - W, shift.x] : [0];
     const dyOffsets = wrapY && shift.y > 0 ? [shift.y - H, shift.y] : [0];
+    const out: Array<{ x: number; y: number }> = [];
     for (const dy of dyOffsets) {
-      for (const dx of dxOffsets) {
-        ctx.save();
-        ctx.translate(dx, dy);
-        this.renderTileContent(ctx, doc);
-        ctx.restore();
+      if (doc.symmetry.mode === 'wall-halfdrop' && Math.abs(dy) > 1e-3 && dy < 0) {
+        const halfOffsets = [-W, 0, W].map((k) => shift.x + 0.5 * W + k);
+        for (const dx of halfOffsets) {
+          out.push({ x: dx, y: dy });
+        }
+      } else {
+        for (const dx of dxOffsets) {
+          out.push({ x: dx, y: dy });
+        }
       }
     }
+    return out;
   }
 
   private renderMasterTileToBuffer(doc: DocumentState, scale: number, shift: Vec2): void {
@@ -733,174 +672,13 @@ export class Viewport2D {
       this.tileBuffer.height = bufH;
     }
 
-    const ctx = this.tileBufferCtx;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, bufW, bufH);
-    ctx.save();
-    ctx.scale(scale, scale);
-    ctx.beginPath();
-    ctx.rect(0, 0, doc.tileWidth, doc.tileHeight);
-    ctx.clip();
-    this.renderTileContentShifted(ctx, doc, shift);
-    ctx.restore();
-  }
-
-  private renderTileContent(ctx: CanvasRenderingContext2D, doc: DocumentState): void {
-    const symMatrices = getSymmetryMatrices(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-    for (const rootId of doc.rootIds) {
-      const node = doc.nodes[rootId];
-      if (!node || !node.visible) continue;
-      this.renderNodeHierarchy(ctx, doc, node, symMatrices);
-    }
-  }
-
-  private renderNodeHierarchy(
-    ctx: CanvasRenderingContext2D,
-    doc: DocumentState,
-    node: SceneNode,
-    symMatrices: Mat2D[],
-  ): void {
-    if (node.type === 'group') {
-      for (const childId of node.childIds) {
-        const child = doc.nodes[childId];
-        if (child && child.visible) {
-          this.renderNodeHierarchy(ctx, doc, child, symMatrices);
-        }
-      }
-      return;
-    }
-
-    const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-    const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
-    let strokePad = computeStyleStrokePad(node.style, strokeWidth);
-    if (geo.layers && geo.layers.length > 0) {
-      for (const layer of geo.layers) {
-        if (layer.strokeEnabled) {
-          strokePad = Math.max(
-            strokePad,
-            computeStyleStrokePad(
-              {
-                strokeEnabled: layer.strokeEnabled,
-                strokeAlign: layer.strokeAlign,
-                doubleOutline: layer.doubleOutline,
-                doubleOutlineGap: layer.doubleOutlineGap,
-                doubleOutlineWidth: layer.doubleOutlineWidth,
-              },
-              layer.strokeWidth,
-            ),
-          );
-        }
-      }
-    }
-    const localBBox = computeEvaluatedLocalBBox(geo, strokePad);
-    const nodeWorld =
-      node.type === 'procedural-stamp'
-        ? identityMatrix()
-        : getNodeWorldMatrix(node, doc.nodes);
-
-    for (const symM of symMatrices) {
-      const symCombined = multiplyMatrix(symM, nodeWorld);
-      const symBBox = transformBBox(localBBox, symCombined);
-      const wraps = getWrapOffsets(symBBox, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-
-      for (const wOff of wraps) {
-        const finalMat = multiplyMatrix(translateMatrix(wOff.x, wOff.y), symCombined);
-        this.drawEvaluatedGeometry(ctx, node, geo, finalMat, strokeWidth);
-      }
-    }
-  }
-
-  private drawEvaluatedGeometry(
-    ctx: CanvasRenderingContext2D,
-    node: SceneNode,
-    geo: EvaluatedGeometry,
-    matrix: Mat2D,
-    strokeWidth: number,
-  ): void {
-    ctx.save();
-    ctx.globalCompositeOperation = booleanOpToCompositeOp(node.booleanOp);
-    ctx.globalAlpha = node.style.opacity;
-    ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
-
-    const fillColor = node.booleanOp === 'subtract' ? '#000000' : node.style.fillColor;
-    const strokeColor = node.booleanOp === 'subtract' ? '#000000' : node.style.strokeColor;
-
-    if (geo.layers && geo.layers.length > 0) {
-      const tintOverride = node.booleanOp === 'subtract' ? '#000000' : null;
-      for (const layer of geo.layers) {
-        if (layer.subPaths.length === 0) continue;
-        const effectiveOp =
-          node.booleanOp === 'subtract' ? 'subtract' : layer.booleanOp;
-        ctx.save();
-        ctx.globalCompositeOperation = booleanOpToCompositeOp(effectiveOp);
-        drawStyledSubPaths(ctx, layer.subPaths, {
-          baseAlpha: node.style.opacity * layer.opacity,
-          booleanOp: effectiveOp,
-          fillEnabled: layer.fillEnabled,
-          fillColor: tintOverride ?? layer.fillColor,
-          fillPattern: layer.fillPattern ?? 'solid',
-          fillHatchSpacing: layer.fillHatchSpacing ?? 5,
-          fillHatchAngleDeg: layer.fillHatchAngleDeg ?? 45,
-          fillOpacity: layer.fillOpacity ?? 1,
-          strokeEnabled: layer.strokeEnabled && effectiveOp !== 'subtract',
-          strokeColor: tintOverride ?? layer.strokeColor,
-          strokeWidth: layer.strokeWidth,
-          strokeAlign: layer.strokeAlign ?? 'center',
-          strokeCap: 'round',
-          strokeJoin: 'round',
-          doubleOutline: layer.doubleOutline ?? false,
-          doubleOutlineGap: layer.doubleOutlineGap ?? 6,
-          doubleOutlineWidth: layer.doubleOutlineWidth ?? 2.5,
-        });
-        ctx.restore();
-      }
-      ctx.restore();
-      return;
-    }
-
-    if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
-      ctx.save();
-      ctx.globalAlpha = node.style.opacity * (node.style.fillOpacity ?? 1);
-      ctx.beginPath();
-      for (const sp of geo.fillSubPaths) {
-        traceSubPath(ctx, sp.anchors, sp.closed);
-      }
-      ctx.fillStyle = fillColor;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
-      ctx.beginPath();
-      for (const sp of geo.variableWidthSubPaths) {
-        traceSubPath(ctx, sp.anchors, sp.closed);
-      }
-      ctx.fillStyle = strokeColor;
-      ctx.fill();
-    }
-
-    if (geo.subPaths.length > 0) {
-      drawStyledSubPaths(ctx, geo.subPaths, {
-        baseAlpha: node.style.opacity,
-        booleanOp: node.booleanOp,
-        fillEnabled: node.style.fillEnabled && !geo.strokeOnly,
-        fillColor,
-        fillPattern: node.style.fillPattern ?? 'solid',
-        fillHatchSpacing: node.style.fillHatchSpacing ?? 5,
-        fillHatchAngleDeg: node.style.fillHatchAngleDeg ?? 45,
-        fillOpacity: node.style.fillOpacity ?? 1,
-        strokeEnabled: node.style.strokeEnabled && strokeWidth > 0,
-        strokeColor,
-        strokeWidth,
-        strokeAlign: node.style.strokeAlign ?? 'center',
-        strokeCap: node.style.strokeCap,
-        strokeJoin: node.style.strokeJoin,
-        doubleOutline: node.style.doubleOutline ?? false,
-        doubleOutlineGap: node.style.doubleOutlineGap ?? 6,
-        doubleOutlineWidth: node.style.doubleOutlineWidth ?? 2.5,
-      });
-    }
-    ctx.restore();
+    this.semanticCompositor.renderTile({
+      doc,
+      targetColorCtx: this.tileBufferCtx,
+      bufferWidth: bufW,
+      bufferHeight: bufH,
+      shiftOffsets: this.buildSeamShiftOffsets(doc, shift),
+    });
   }
 
   private render(): void {
@@ -922,7 +700,7 @@ export class Viewport2D {
     const shift = getSeamShift(seam50, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
     const showHem = this.callbacks.getShowHemLine?.() ?? true;
 
-    const bufferScale = Math.min(2, Math.max(0.5, cam.zoom * this.dpr));
+    const bufferScale = Math.min(2.5, Math.max(0.75, cam.zoom * this.dpr));
     this.renderMasterTileToBuffer(doc, bufferScale, shift);
 
     ctx.save();
@@ -950,6 +728,7 @@ export class Viewport2D {
             );
           }
         }
+        ctx.drawImage(this.tileBuffer, tile.x, tile.y, doc.tileWidth, doc.tileHeight);
       } else {
         ctx.fillStyle = '#101117';
         ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
@@ -958,24 +737,6 @@ export class Viewport2D {
       }
       ctx.restore();
     }
-
-    const mCtx = this.masterOverlayCtx;
-    mCtx.setTransform(1, 0, 0, 1, 0, 0);
-    mCtx.clearRect(0, 0, pixelW, pixelH);
-    mCtx.save();
-    mCtx.scale(this.dpr, this.dpr);
-    mCtx.translate(cam.panX, cam.panY);
-    mCtx.scale(cam.zoom, cam.zoom);
-    mCtx.beginPath();
-    mCtx.rect(0, 0, doc.tileWidth, doc.tileHeight);
-    mCtx.clip();
-    this.renderTileContentShifted(mCtx, doc, shift);
-    mCtx.restore();
-
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.masterOverlayBuffer, 0, 0);
-    ctx.restore();
 
     // Subtle dimming veil outside Master Tile so primary work area reads immediately (SPEC_V2_OVERHAUL §B.3.2)
     ctx.save();

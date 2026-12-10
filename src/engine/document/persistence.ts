@@ -5,6 +5,7 @@ import {
   createDefaultPBRConfig,
   createDefaultStyle,
   createDefaultSymmetryConfig,
+  resolveNodeSemantics,
   type DocumentState,
   type SceneNode,
   type UserGuide,
@@ -59,9 +60,11 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
 
   const upgradedNodes: Record<string, SceneNode> = {};
   for (const [id, rawNode] of Object.entries(raw.nodes)) {
+    const sem = resolveNodeSemantics(rawNode);
     if (rawNode.type === 'procedural-laceshui') {
       upgradedNodes[id] = {
         ...rawNode,
+        ...sem,
         style: createDefaultStyle(rawNode.style),
         params: {
           ...rawNode.params,
@@ -71,6 +74,7 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
     } else {
       upgradedNodes[id] = {
         ...rawNode,
+        ...sem,
         style: createDefaultStyle(rawNode.style),
       };
     }

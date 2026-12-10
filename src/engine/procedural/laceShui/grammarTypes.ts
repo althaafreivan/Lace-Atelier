@@ -2,6 +2,7 @@ import type {
   BezierAnchor,
   BooleanOp,
   FillPattern,
+  LayerRole,
   StrokeAlign,
   Vec2,
 } from '../../document/schema';
@@ -65,6 +66,10 @@ export interface GeneratedSubLayer {
   name: string;
   role: LaceShuiLayerRole;
   booleanOp: BooleanOp;
+  semanticRole?: LayerRole;
+  knockoutBelow?: boolean;
+  knockoutGapPx?: number;
+  punchThroughFond?: boolean;
   elevation: number;
   threadRoundness: number;
   fillEnabled: boolean;

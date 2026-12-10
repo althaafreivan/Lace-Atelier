@@ -61,6 +61,8 @@ export interface NodeStyle {
   threadRoundness: number;
 }
 
+export type LayerRole = 'fond' | 'motif' | 'hole';
+
 export interface BaseSceneNode {
   id: NodeId;
   name: string;
@@ -68,8 +70,51 @@ export interface BaseSceneNode {
   visible: boolean;
   locked: boolean;
   booleanOp: BooleanOp;
+  layerRole?: LayerRole;
+  knockoutBelow?: boolean;
+  knockoutGapPx?: number;
+  punchThroughFond?: boolean;
   transform: Transform2D;
   style: NodeStyle;
+}
+
+export interface ResolvedNodeSemantics {
+  layerRole: LayerRole;
+  knockoutBelow: boolean;
+  knockoutGapPx: number;
+  punchThroughFond: boolean;
+}
+
+export function resolveNodeSemantics(
+  node: Pick<BaseSceneNode, 'booleanOp' | 'layerRole' | 'knockoutBelow' | 'knockoutGapPx' | 'punchThroughFond'> & {
+    type?: string;
+  },
+): ResolvedNodeSemantics {
+  const inferredRole: LayerRole =
+    node.layerRole ??
+    (node.booleanOp === 'subtract'
+      ? 'hole'
+      : node.type === 'procedural-tulle'
+        ? 'fond'
+        : 'motif');
+  const knockoutBelow =
+    typeof node.knockoutBelow === 'boolean'
+      ? node.knockoutBelow
+      : inferredRole === 'motif';
+  const knockoutGapPx =
+    typeof node.knockoutGapPx === 'number' && Number.isFinite(node.knockoutGapPx)
+      ? Math.max(0, Math.min(16, node.knockoutGapPx))
+      : 0;
+  const punchThroughFond =
+    typeof node.punchThroughFond === 'boolean'
+      ? node.punchThroughFond
+      : inferredRole === 'hole';
+  return {
+    layerRole: inferredRole,
+    knockoutBelow,
+    knockoutGapPx,
+    punchThroughFond,
+  };
 }
 
 export interface UserGuide {
@@ -421,6 +466,10 @@ export function createSampleMotifNode(
       visible: true,
       locked: false,
       booleanOp: 'add',
+      layerRole: 'motif',
+      knockoutBelow: true,
+      knockoutGapPx: 0,
+      punchThroughFond: false,
       transform: createIdentityTransform(tileWidth * 0.5, tileHeight * 0.56),
       style: createDefaultStyle({
         fillEnabled: false,
@@ -475,6 +524,10 @@ export function createSampleMotifNode(
       visible: true,
       locked: false,
       booleanOp: kind === 'eyelet' ? 'subtract' : 'add',
+      layerRole: kind === 'eyelet' ? 'hole' : 'motif',
+      knockoutBelow: kind !== 'eyelet',
+      knockoutGapPx: 0,
+      punchThroughFond: kind === 'eyelet',
       transform: createIdentityTransform(
         kind === 'eyelet' ? tileWidth * 0.5 : cx,
         kind === 'eyelet' ? tileHeight * 0.5 : cy,
@@ -529,6 +582,10 @@ export function createSampleMotifNode(
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(cx, cy),
     style: createDefaultStyle({
       fillEnabled: true,
@@ -554,6 +611,10 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     visible: false,
     locked: true,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({ fillEnabled: false, strokeEnabled: false }),
     closed: true,
@@ -577,6 +638,10 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'fond',
+    knockoutBelow: false,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: false,
@@ -605,6 +670,10 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: true,
@@ -640,6 +709,9 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
   eyelet.transform.scaleX = 0.58;
   eyelet.transform.scaleY = 0.58;
   eyelet.booleanOp = 'subtract';
+  eyelet.layerRole = 'hole';
+  eyelet.knockoutBelow = false;
+  eyelet.punchThroughFond = true;
 
   // 6. Double-border Scallop Trim Arch
   const scallop: ScallopNode = {
@@ -650,6 +722,10 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: false,
@@ -680,6 +756,10 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: true,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle({
       fillEnabled: true,

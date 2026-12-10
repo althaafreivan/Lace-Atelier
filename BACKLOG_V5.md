@@ -1,0 +1,12 @@
+# BACKLOG V5: Semantic Auto-Knockout, Dual-Domain (1D/2D), & Pro Procedural Lace
+
+- [~] **Bagian 1:** Semantic Layer Stack (`Fond` -> `Motif` -> `Hole`), Non-Destructive Auto-Knockout (`semanticCompositor.ts`), Top-Down Clipper2 Vector Bake & Clean SVG Export, dan Semantic Role UI (`LayerPanel.tsx` & `ContextInspector.tsx`)
+  - [x] `1.1` Ekstensi Schema & backward-compatible migration (`LayerRole`, `knockoutBelow`, `knockoutGapPx`, `punchThroughFond`, `resolveNodeSemantics` di `src/engine/document/schema.ts`, `src/engine/document/persistence.ts`, `src/engine/geometry/procedural.ts`, dan `src/engine/procedural/laceShui/grammarTypes.ts`)
+  - [x] `1.2` Shared 4-Pass Non-Destructive `SemanticCompositor` (`src/engine/renderer/semanticCompositor.ts`) terpasang penuh di `src/engine/renderer/viewport2d.ts` dan `src/gpu/masterRasterizer.ts`
+  - [x] `1.3` Top-Down Cumulative Knockout Vector Bake & Clean Clipped SVG Export (`bakeTopDownKnockout` di `src/engine/geometry/booleanSolver.ts` & `exportCleanClippedSvg` di `src/export/svgExporter.ts`)
+  - [ ] `1.4` Semantic Role UI & Auto-Neatness Tools (`useAppStore.ts` actions, `LayerPanel.tsx` clickable role badges, `ContextInspector.tsx` seksi **Compositing & Neatness**) + commit atomik Bagian 1 (`feat(v5-knockout): ...`)
+- [ ] **Bagian 2:** Dual-Domain Workspace (`1D Edge Trim` vs `2D All-Over Pattern`) & Peningkatan Kanvas 2D (`wall-p4m` 4-axis kaleidoscope guides, `wall-halfdrop` ghost grid & toroidal hit-testing, 2D 4-corner `Offset 50%` Seam Check)
+- [ ] **Bagian 3:** 1D Procedural Engine v2 (`src/engine/procedural/trim1d/`) dengan Integer Periodicity, Rail-Anchored Architecture, & 5 Preset 1D Klasik (`Spoked Wheel Medallion`, `Scalloped Shell & Fond`, `Double-Rail Floral Vine`, `Venetian Scroll & Picot`, `Raschel Floral Lotus`)
+- [ ] **Bagian 4:** 2D Procedural Engine (`src/engine/procedural/pattern2d/`), 4D Torus Math & Toroidal Poisson-Disk Packing, 4 Preset Seamless 2D (`Chantilly Ogee Botanical`, `Guipure Overlapping Lotus`, `Baroque Damask Brocade`, `Swiss Dot & Eyelet Tulle`), & Unified Studio UI (`LaceShuiDrawer.tsx`)
+- [ ] **Bagian 5:** 3D Viewport — True Sheer Openwork (`alphaTest: 0.12` + two-pass sheer), Material Mode Switcher (`Sheer Lace` vs `Opaque Brocade`), `Draped Fabric Panel` Model + dark lining, & Satin Roughness `0.52`
+- [ ] **Bagian 6:** Unit Tests (`semanticCompositor.test.ts`, `topDownKnockoutBake.test.ts`, `torusMath.test.ts`, 5x1D + 4x2D Presets) & Live Playwright Hardening Audit (`1440x900` & `1280x720`, 0 errors)
