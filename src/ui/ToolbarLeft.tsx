@@ -33,6 +33,7 @@ export function ToolbarLeft() {
   const updateSnapConfig = useAppStore((s) => s.updateSnapConfig);
   const addScallopLayer = useAppStore((s) => s.addScallopLayer);
   const addTulleLayer = useAppStore((s) => s.addTulleLayer);
+  const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
 
   const [openFlyout, setOpenFlyout] = useState<FlyoutGroup>(null);
   const [lastPenTool, setLastPenTool] = useState<'pen' | 'curvature'>('pen');
@@ -250,6 +251,18 @@ export function ToolbarLeft() {
         )}
         {openFlyout === 'generators' && (
           <div className="absolute top-0 left-10 z-40 flex w-48 flex-col rounded-md border border-zinc-700 bg-zinc-900 p-1 text-[11px] shadow-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setLaceShuiOpen(true);
+                setOpenFlyout(null);
+              }}
+              className="flex items-center gap-2 rounded px-2 py-1.5 text-left font-medium text-violet-200 hover:bg-zinc-800"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+              <span>Lace-Shui Studio...</span>
+            </button>
+            <div className="my-1 h-px bg-zinc-800" />
             <button
               type="button"
               onClick={() => {

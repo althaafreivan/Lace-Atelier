@@ -1,3 +1,5 @@
+import type { LaceShuiParams } from '../procedural/laceShui/grammarTypes';
+
 export type NodeId = string;
 export type HandleMode = 'corner' | 'mirrored' | 'asymmetric' | 'auto-smooth';
 export type BooleanOp = 'add' | 'subtract' | 'intersect' | 'exclude';
@@ -134,7 +136,18 @@ export interface PathStampNode extends BaseSceneNode {
   };
 }
 
-export type SceneNode = PathNode | GroupNode | ScallopNode | TulleNode | PathStampNode;
+export interface ProceduralLaceShuiNode extends BaseSceneNode {
+  type: 'procedural-laceshui';
+  params: LaceShuiParams;
+}
+
+export type SceneNode =
+  | PathNode
+  | GroupNode
+  | ScallopNode
+  | TulleNode
+  | PathStampNode
+  | ProceduralLaceShuiNode;
 
 export interface SymmetryConfig {
   mode: SymmetryMode;

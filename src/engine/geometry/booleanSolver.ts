@@ -130,15 +130,45 @@ export function flattenBooleanNodes(
   for (const node of nodes) {
     if (!node.visible || node.type === 'group') continue;
     const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight);
+    const worldMat =
+      node.type === 'procedural-stamp'
+        ? undefined
+        : getNodeWorldMatrix(node, allNodes);
+
+    if (geo.layers && geo.layers.length > 0) {
+      let layerAccum: PathsD = [];
+      for (const subLayer of geo.layers) {
+        if (!subLayer.fillEnabled || subLayer.subPaths.length === 0) continue;
+        const closedSp = subLayer.subPaths.filter((sp) => sp.closed);
+        if (closedSp.length === 0) continue;
+        const lp = subPathsToClipperPaths(closedSp, worldMat, 0.35);
+        if (lp.length === 0) continue;
+        if (layerAccum.length === 0) {
+          if (subLayer.booleanOp === 'add' || subLayer.booleanOp === 'exclude') {
+            layerAccum = solver.unionAll(lp);
+          }
+        } else {
+          layerAccum = solver.booleanOp(layerAccum, lp, subLayer.booleanOp);
+        }
+      }
+      if (layerAccum.length > 0) {
+        if (accum.length === 0) {
+          if (node.booleanOp === 'add' || node.booleanOp === 'exclude') {
+            accum = solver.unionAll(layerAccum);
+            firstStyle = node.style;
+          }
+        } else {
+          accum = solver.booleanOp(accum, layerAccum, node.booleanOp);
+        }
+      }
+      continue;
+    }
+
     const subPaths = [
       ...(geo.fillSubPaths ?? []),
       ...(geo.variableWidthSubPaths ?? []),
       ...geo.subPaths,
     ];
-    const worldMat =
-      node.type === 'procedural-stamp'
-        ? undefined
-        : getNodeWorldMatrix(node, allNodes);
     const paths = subPathsToClipperPaths(subPaths, worldMat, 0.35);
     if (paths.length === 0) continue;
 

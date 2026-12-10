@@ -15,6 +15,7 @@ import type {
 } from '../document/schema';
 import {
   evaluateNodeGeometry,
+  flattenEvaluatedSubPaths,
   type EvaluatedGeometry,
 } from '../geometry/procedural';
 import { SpatialIndex } from '../geometry/spatialIndex';
@@ -158,11 +159,7 @@ function booleanOpToCompositeOp(op: BooleanOp): GlobalCompositeOperation {
 
 function computeEvaluatedLocalBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
   let box = emptyBBox();
-  const all = [
-    ...(geo.fillSubPaths ?? []),
-    ...(geo.variableWidthSubPaths ?? []),
-    ...geo.subPaths,
-  ];
+  const all = flattenEvaluatedSubPaths(geo);
   for (const sp of all) {
     for (const a of sp.anchors) {
       box = expandBBoxPoint(box, a.pos);
@@ -824,6 +821,39 @@ export class Viewport2D {
 
     const fillColor = node.booleanOp === 'subtract' ? '#000000' : node.style.fillColor;
     const strokeColor = node.booleanOp === 'subtract' ? '#000000' : node.style.strokeColor;
+
+    if (geo.layers && geo.layers.length > 0) {
+      const tintOverride = node.booleanOp === 'subtract' ? '#000000' : null;
+      for (const layer of geo.layers) {
+        if (layer.subPaths.length === 0) continue;
+        const effectiveOp =
+          node.booleanOp === 'subtract' ? 'subtract' : layer.booleanOp;
+        ctx.save();
+        ctx.globalCompositeOperation = booleanOpToCompositeOp(effectiveOp);
+        ctx.globalAlpha = node.style.opacity * layer.opacity;
+        ctx.beginPath();
+        for (const sp of layer.subPaths) {
+          traceSubPath(ctx, sp.anchors, sp.closed);
+        }
+        if (layer.fillEnabled) {
+          ctx.fillStyle =
+            effectiveOp === 'subtract'
+              ? '#000000'
+              : (tintOverride ?? layer.fillColor);
+          ctx.fill('evenodd');
+        }
+        if (layer.strokeEnabled && layer.strokeWidth > 0 && effectiveOp !== 'subtract') {
+          ctx.strokeStyle = tintOverride ?? layer.strokeColor;
+          ctx.lineWidth = layer.strokeWidth;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+      return;
+    }
 
     if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
       ctx.beginPath();

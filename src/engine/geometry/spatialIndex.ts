@@ -16,7 +16,7 @@ import {
   vecAdd,
   vecDist,
 } from './bezierMath';
-import { evaluateNodeGeometry } from './procedural';
+import { evaluateNodeGeometry, flattenEvaluatedSubPaths } from './procedural';
 import {
   getPreviewTileOffsets,
   getSymmetryMatrices,
@@ -115,11 +115,7 @@ export class SpatialIndex {
       }
 
       const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-      const allSp = [
-        ...(geo.fillSubPaths ?? []),
-        ...(geo.variableWidthSubPaths ?? []),
-        ...geo.subPaths,
-      ];
+      const allSp = flattenEvaluatedSubPaths(geo);
       if (allSp.length === 0) return;
 
       const strokePad = node.style.strokeEnabled
@@ -212,11 +208,7 @@ export class SpatialIndex {
       if (!inv) continue;
       const localQuery = applyMatrixToPoint(inv, worldPos);
       const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-      const allSp = [
-        ...(geo.fillSubPaths ?? []),
-        ...(geo.variableWidthSubPaths ?? []),
-        ...geo.subPaths,
-      ];
+      const allSp = flattenEvaluatedSubPaths(geo);
       const strokeHalf = node.style.strokeEnabled
         ? (geo.overrideStrokeWidth ?? node.style.strokeWidth) * 0.5
         : 0;
@@ -227,13 +219,12 @@ export class SpatialIndex {
         const segCount = getSegmentCount(sp.anchors.length, sp.closed);
         for (let s = 0; s < segCount; s++) {
           const [p0, p1, p2, p3] = getSegmentControlPoints(sp.anchors, s, sp.closed);
-          const nearest = nearestPointOnCubic(p0, p1, p2, p3, localQuery, 16);
-          if (nearest.distSq <= effTolSq) {
+          const res = nearestPointOnCubic(p0, p1, p2, p3, localQuery, 16);
+          if (res.distSq <= effTolSq) {
             return node.id;
           }
         }
-        if (sp.closed && node.style.fillEnabled && !geo.strokeOnly) {
-          // Point-in-bbox fallback for filled polygons
+        if (sp.closed && ((node.style.fillEnabled && !geo.strokeOnly) || (geo.layers && geo.layers.length > 0))) {
           if (pointInsideAnchorsApprox(localQuery, sp.anchors)) {
             return node.id;
           }
@@ -299,7 +290,26 @@ export class SpatialIndex {
         ...(node.subPaths ?? []),
       ];
 
-      // Priority 1: handles, Priority 2: anchors
+      // Priority 1: Direct click right on an anchor always beats overlapping short handles
+      for (let spIdx = 0; spIdx < subPaths.length; spIdx++) {
+        const sp = subPaths[spIdx];
+        for (let aIdx = 0; aIdx < sp.anchors.length; aIdx++) {
+          const a = sp.anchors[aIdx];
+          const pWorld = applyMatrixToPoint(worldMat, a.pos);
+          if (vecDist(worldPos, pWorld) <= radiusWorld * 0.55) {
+            return {
+              nodeId,
+              subPathIndex: spIdx,
+              anchorIndex: aIdx,
+              anchorId: a.id,
+              part: 'anchor',
+              worldPoint: pWorld,
+            };
+          }
+        }
+      }
+
+      // Priority 2: handles, Priority 3: broader anchor hit radius
       for (let spIdx = 0; spIdx < subPaths.length; spIdx++) {
         const sp = subPaths[spIdx];
         for (let aIdx = 0; aIdx < sp.anchors.length; aIdx++) {
@@ -456,11 +466,7 @@ export function getBBoxForNodes(
     const node = doc.nodes[id];
     if (!node || node.type === 'group') continue;
     const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-    const allSp = [
-      ...(geo.fillSubPaths ?? []),
-      ...(geo.variableWidthSubPaths ?? []),
-      ...geo.subPaths,
-    ];
+    const allSp = flattenEvaluatedSubPaths(geo);
     const worldMat =
       node.type === 'procedural-stamp'
         ? ([1, 0, 0, 1, 0, 0] as Mat2D)

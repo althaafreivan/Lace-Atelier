@@ -1,0 +1,270 @@
+import {
+  createDefaultStyle,
+  createIdentityTransform,
+  createNodeId,
+  type GroupNode,
+  type PathNode,
+  type ProceduralLaceShuiNode,
+} from '../../document/schema';
+import { createPRNG } from './prng';
+import { createPeriodicNoise } from './periodicNoise';
+import type { GeneratedLayerSet, GeneratedSubLayer, LaceShuiParams } from './grammarTypes';
+import { generateSkeletonLayer } from './skeletonGen';
+import { generateScrollsLayer } from './scrollGen';
+import { generateBotanicalLayer } from './botanicalGen';
+import { generateBridgeLayer, type BridgeEndpointSample } from './bridgeGen';
+import { generateMeshPicotLayers } from './meshPicotGen';
+import { getArchetypePreset } from './presets';
+
+const CACHE_LIMIT = 24;
+const layerSetCache = new Map<string, GeneratedLayerSet>();
+
+function cacheKey(params: LaceShuiParams, tileWidth: number, tileHeight: number): string {
+  return [
+    params.archetype,
+    params.seed,
+    params.archCount,
+    params.archPointiness.toFixed(3),
+    params.floralDensity.toFixed(3),
+    params.vineComplexity.toFixed(3),
+    params.bridgeTulleMix.toFixed(3),
+    params.threadWeight.toFixed(3),
+    tileWidth,
+    tileHeight,
+  ].join('|');
+}
+
+/**
+ * Master Lace-Shui procedural composition pipeline:
+ * Generates deterministic L1..L5 sub-layers cleanly bounded within P_silhouette.
+ * Memoized by canonical parameters for real-time interactive sliders and live scrubbing.
+ */
+export function generateLaceShuiLayers(
+  params: LaceShuiParams,
+  tileWidth = 1024,
+  tileHeight = 512,
+): GeneratedLayerSet {
+  const key = cacheKey(params, tileWidth, tileHeight);
+  const hit = layerSetCache.get(key);
+  if (hit) return hit;
+
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const rng = createPRNG(params.seed);
+  const noise = createPeriodicNoise(params.seed);
+
+  // L1: Architectural Skeleton (0.85)
+  const skel = generateSkeletonLayer(params, tileWidth, tileHeight, noise);
+
+  // L2: Euler Clothoid Scrolls & Bud Anchors (0.70)
+  const scrolls = generateScrollsLayer(
+    params,
+    skel.frame,
+    tileWidth,
+    tileHeight,
+    rng.fork('scrolls'),
+    noise,
+  );
+
+  // L3: Gielis Superformula Petals & Phyllotaxis Rosettes (0.88 .. 1.00)
+  const botanical = generateBotanicalLayer(
+    params,
+    skel.frame,
+    scrolls.budAnchors,
+    rng.fork('botanical'),
+  );
+
+  // L4: Structural Guipure Bridges (0.45)
+  const allSamples: BridgeEndpointSample[] = [
+    ...skel.skeletonSamples,
+    ...scrolls.scrollSamples,
+    ...botanical.botanicalSamples,
+  ];
+  const bridges = generateBridgeLayer(
+    params,
+    skel.frame,
+    allSamples,
+    botanical.hulls,
+    tileWidth,
+  );
+
+  // L5: Clipped Hex Tulle (0.20), Edge Picots (0.75), Eyelet Cutouts (subtract) & Rings (0.86)
+  const meshPicots = generateMeshPicotLayers(params, skel.frame, tileWidth, tileHeight);
+
+  // Ordered bottom-to-top by elevation & boolean semantics
+  const layers: GeneratedSubLayer[] = [];
+  if (meshPicots.tulleLayer) layers.push(meshPicots.tulleLayer);
+  if (bridges.layer.subPaths.length > 0) layers.push(bridges.layer);
+  if (scrolls.layer.subPaths.length > 0) layers.push(scrolls.layer);
+  if (meshPicots.picotLayer.subPaths.length > 0) layers.push(meshPicots.picotLayer);
+  layers.push(skel.layer);
+  if (meshPicots.eyeletRingLayer) layers.push(meshPicots.eyeletRingLayer);
+  if (botanical.outerLayer.subPaths.length > 0) layers.push(botanical.outerLayer);
+  if (botanical.crownLayer.subPaths.length > 0) layers.push(botanical.crownLayer);
+  if (meshPicots.eyeletCutLayer) layers.push(meshPicots.eyeletCutLayer);
+
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const result: GeneratedLayerSet = {
+    params: { ...params },
+    tileWidth,
+    tileHeight,
+    frame: skel.frame,
+    layers,
+    stats: {
+      generationMs: Math.max(0, t1 - t0),
+      bridgeCount: bridges.segments.length,
+      scrollCount: scrolls.scrollSpines.length,
+      botanicalCount: botanical.outerLayer.subPaths.length + botanical.crownLayer.subPaths.length,
+      eyeletCount: meshPicots.eyeletCount,
+    },
+  };
+
+  if (layerSetCache.size >= CACHE_LIMIT) {
+    const oldest = layerSetCache.keys().next().value;
+    if (oldest !== undefined) layerSetCache.delete(oldest);
+  }
+  layerSetCache.set(key, result);
+  return result;
+}
+
+export function createProceduralLaceShuiNode(
+  params: LaceShuiParams,
+  name?: string,
+): ProceduralLaceShuiNode {
+  const preset = getArchetypePreset(params.archetype);
+  return {
+    id: createNodeId('laceshui'),
+    type: 'procedural-laceshui',
+    name: name ?? preset.name,
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({
+      fillEnabled: true,
+      fillColor: '#F5F0E6',
+      strokeEnabled: true,
+      strokeColor: '#F5F0E6',
+      strokeWidth: 2,
+      elevation: 0.85,
+      threadRoundness: 0.92,
+    }),
+    params: { ...params },
+  };
+}
+
+/**
+ * Convert a GeneratedLayerSet into an editable GroupNode containing canonical PathNodes (L1..L5)
+ * with elevation, stroke/fill, and booleanOp intact.
+ */
+export function bakeLaceShuiToGroup(
+  layerSet: GeneratedLayerSet,
+  baseTransform = createIdentityTransform(0, 0),
+  groupName?: string,
+): { group: GroupNode; children: PathNode[] } {
+  const preset = getArchetypePreset(layerSet.params.archetype);
+  const groupId = createNodeId('grp');
+  const children: PathNode[] = [];
+
+  const cloneAnchors = (anchors: PathNode['anchors']): PathNode['anchors'] =>
+    anchors.map((a) => ({
+      ...a,
+      id: createNodeId('anc'),
+      pos: { ...a.pos },
+      handleIn: { ...a.handleIn },
+      handleOut: { ...a.handleOut },
+    }));
+
+  for (const sub of layerSet.layers) {
+    if (sub.subPaths.length === 0) continue;
+
+    // Emit individual PathNodes for scrolls, primary botanical petals/leaves, and subtract eyelets
+    // so users can select and edit single petals, curls, or holes directly with Select / Node Edit.
+    const splitPerMotif =
+      sub.role === 'scrolls' ||
+      sub.name.startsWith('L3a') ||
+      sub.booleanOp === 'subtract';
+
+    if (splitPerMotif) {
+      const baseLabel =
+        sub.role === 'scrolls'
+          ? 'Scroll Vine'
+          : sub.booleanOp === 'subtract'
+            ? 'Eyelet Cutout'
+            : 'Botanical Motif';
+      sub.subPaths.forEach((sp, idx) => {
+        children.push({
+          id: createNodeId('path'),
+          type: 'path',
+          name: `${baseLabel} ${idx + 1}`,
+          parentId: groupId,
+          visible: true,
+          locked: false,
+          booleanOp: sub.booleanOp,
+          transform: createIdentityTransform(0, 0),
+          style: createDefaultStyle({
+            fillEnabled: sub.fillEnabled,
+            fillColor: sub.fillColor,
+            strokeEnabled: sub.strokeEnabled,
+            strokeColor: sub.strokeColor,
+            strokeWidth: sub.strokeWidth,
+            opacity: sub.opacity,
+            elevation: sub.elevation,
+            threadRoundness: sub.threadRoundness,
+          }),
+          closed: sp.closed,
+          anchors: cloneAnchors(sp.anchors),
+        });
+      });
+      continue;
+    }
+
+    const [primary, ...rest] = sub.subPaths;
+    const pathNode: PathNode = {
+      id: createNodeId('path'),
+      type: 'path',
+      name: sub.name,
+      parentId: groupId,
+      visible: true,
+      locked: false,
+      booleanOp: sub.booleanOp,
+      transform: createIdentityTransform(0, 0),
+      style: createDefaultStyle({
+        fillEnabled: sub.fillEnabled,
+        fillColor: sub.fillColor,
+        strokeEnabled: sub.strokeEnabled,
+        strokeColor: sub.strokeColor,
+        strokeWidth: sub.strokeWidth,
+        opacity: sub.opacity,
+        elevation: sub.elevation,
+        threadRoundness: sub.threadRoundness,
+      }),
+      closed: primary.closed,
+      anchors: cloneAnchors(primary.anchors),
+      subPaths:
+        rest.length > 0
+          ? rest.map((sp) => ({
+              closed: sp.closed,
+              anchors: cloneAnchors(sp.anchors),
+            }))
+          : undefined,
+    };
+    children.push(pathNode);
+  }
+
+  const group: GroupNode = {
+    id: groupId,
+    type: 'group',
+    name: groupName ?? `${preset.name} (Baked)`,
+    parentId: null,
+    visible: true,
+    locked: false,
+    booleanOp: 'add',
+    transform: { ...baseTransform },
+    style: createDefaultStyle({ elevation: 0.85 }),
+    childIds: children.map((c) => c.id),
+    expanded: true,
+  };
+
+  return { group, children };
+}

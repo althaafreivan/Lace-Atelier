@@ -6,7 +6,10 @@ import {
   subPathsToClipperPaths,
   type IBooleanSolver,
 } from '../engine/geometry/booleanSolver';
-import { evaluateNodeGeometry } from '../engine/geometry/procedural';
+import {
+  evaluateNodeGeometry,
+  flattenEvaluatedSubPaths,
+} from '../engine/geometry/procedural';
 import { getSymmetryMatrices, getWrapOffsets } from '../engine/geometry/symmetry';
 import {
   applyMatrixToPoint,
@@ -85,16 +88,63 @@ export function exportCleanClippedSvg(
         : getNodeWorldMatrix(node, doc.nodes);
 
     const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
-    const allSubPaths = [
-      ...(geo.fillSubPaths ?? []),
-      ...(geo.variableWidthSubPaths ?? []),
-      ...geo.subPaths,
-    ];
+    const allSubPaths = flattenEvaluatedSubPaths(geo);
     let localBox = emptyBBox();
     for (const sp of allSubPaths) {
       for (const a of sp.anchors) {
         localBox = expandBBoxPoint(localBox, a.pos);
       }
+    }
+
+    if (geo.layers && geo.layers.length > 0) {
+      for (const subLayer of geo.layers) {
+        if (subLayer.subPaths.length === 0) continue;
+        const effectiveOp =
+          node.booleanOp === 'subtract' ? 'subtract' : subLayer.booleanOp;
+        const layerFilled: PathsD = [];
+        const layerOpenStrokes: PathsD = [];
+
+        for (const symM of symMatrices) {
+          const combined = multiplyMatrix(symM, nodeWorld);
+          const symBox = transformBBox(localBox, combined);
+          const wraps = getWrapOffsets(symBox, doc.symmetry.mode, W, H);
+          for (const wOff of wraps) {
+            const finalMat: Mat2D = multiplyMatrix(translateMatrix(wOff.x, wOff.y), combined);
+            for (const sp of subLayer.subPaths) {
+              if (sp.closed && subLayer.fillEnabled) {
+                layerFilled.push(...subPathsToClipperPaths([sp], finalMat, 0.4));
+              } else if (subLayer.strokeEnabled && subLayer.strokeWidth > 0) {
+                const pts = flattenSubPathToPolyline(sp.anchors, sp.closed, 0.4);
+                if (pts.length >= 2) {
+                  const mapped: PathD = pts.map((p) => applyMatrixToPoint(finalMat, p));
+                  if (sp.closed) mapped.push({ ...mapped[0] });
+                  layerOpenStrokes.push(mapped);
+                }
+              }
+            }
+          }
+        }
+
+        if (layerFilled.length > 0) {
+          if (effectiveOp === 'add' && filledAccum.length === 0) {
+            primaryFillColor = subLayer.fillColor;
+          }
+          filledAccum = solver.booleanOp(filledAccum, layerFilled, effectiveOp);
+        }
+
+        if (layerOpenStrokes.length > 0 && effectiveOp !== 'subtract') {
+          const clippedLines = rectClipLinesD(tileRectD, layerOpenStrokes, 3);
+          if (clippedLines.length > 0) {
+            const d = pathsDToSvgD(clippedLines, false);
+            if (d) {
+              strokeElements.push(
+                `  <path d="${d}" fill="none" stroke="${escapeXml(subLayer.strokeColor)}" stroke-width="${subLayer.strokeWidth.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round" opacity="${(subLayer.opacity * node.style.opacity).toFixed(2)}" />`,
+              );
+            }
+          }
+        }
+      }
+      continue;
     }
 
     const instanceFilled: PathsD = [];

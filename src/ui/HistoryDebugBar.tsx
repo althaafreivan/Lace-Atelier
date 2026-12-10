@@ -14,6 +14,7 @@ import {
   Redo2,
   RotateCcw,
   Save,
+  Sparkles,
   Undo2,
 } from 'lucide-react';
 import type { WorkspaceMode } from '../engine/document/schema';
@@ -44,10 +45,12 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
   const docName = useAppStore((s) => s.doc.name);
   const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
+  const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
 
   const setWorkspaceMode = useAppStore((s) => s.setWorkspaceMode);
   const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
+  const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
   const renameDocument = useAppStore((s) => s.renameDocument);
   const clearCanvasToEmpty = useAppStore((s) => s.clearCanvasToEmpty);
   const resetDocument = useAppStore((s) => s.resetDocument);
@@ -282,8 +285,22 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
         })}
       </nav>
 
-      {/* Right: Drawer Toggles + Command Palette + Export */}
+      {/* Right: Lace-Shui + Drawer Toggles + Command Palette + Export */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setLaceShuiOpen(!laceShuiOpen)}
+          title="Lace-Shui Procedural Grammar Studio"
+          className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition ${
+            laceShuiOpen
+              ? 'border-violet-400 bg-violet-600/35 text-violet-100'
+              : 'border-violet-500/45 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+          <span>Lace-Shui</span>
+        </button>
+
         {workspaceMode !== '3d-lookdev' && (
           <button
             type="button"

@@ -11,6 +11,8 @@ import {
   type TulleNode,
   type Vec2,
 } from '../document/schema';
+import type { GeneratedSubLayer } from '../procedural/laceShui/grammarTypes';
+import { generateLaceShuiLayers } from '../procedural/laceShui/laceShuiEngine';
 import {
   clamp,
   flattenSubPathToPolyline,
@@ -32,6 +34,22 @@ export interface EvaluatedGeometry {
   variableWidthSubPaths?: SubPathData[];
   /** Custom stroke width override if different from node.style.strokeWidth */
   overrideStrokeWidth?: number;
+  /** Multi-layer evaluated output (used by ProceduralLaceShuiNode) */
+  layers?: GeneratedSubLayer[];
+}
+
+export function flattenEvaluatedSubPaths(geo: EvaluatedGeometry): SubPathData[] {
+  const out: SubPathData[] = [
+    ...(geo.fillSubPaths ?? []),
+    ...(geo.variableWidthSubPaths ?? []),
+    ...geo.subPaths,
+  ];
+  if (geo.layers) {
+    for (const layer of geo.layers) {
+      out.push(...layer.subPaths);
+    }
+  }
+  return out;
 }
 
 function makeCircleAnchors(cx: number, cy: number, r: number): BezierAnchor[] {
@@ -582,6 +600,13 @@ export function evaluateNodeGeometry(
       return generateTulleGeometry(node, allNodes, tileWidth, tileHeight);
     case 'procedural-stamp':
       return generatePathStampGeometry(node, allNodes, tileWidth, tileHeight);
+    case 'procedural-laceshui': {
+      const layerSet = generateLaceShuiLayers(node.params, tileWidth, tileHeight);
+      return {
+        subPaths: [],
+        layers: layerSet.layers,
+      };
+    }
     case 'group':
       return { subPaths: [] };
   }

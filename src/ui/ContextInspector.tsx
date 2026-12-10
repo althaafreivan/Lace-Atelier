@@ -1,10 +1,14 @@
 import { useState } from 'react';
 import {
   Combine,
+  Dices,
   FlipHorizontal2,
   FlipVertical2,
+  Layers,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
+import { getArchetypePreset } from '../engine/procedural/laceShui/presets';
 import type {
   BooleanOp,
   HandleMode,
@@ -269,7 +273,54 @@ export function ContextInspector() {
       );
     }
 
-    // Context 4: Procedural Node selected (legacy procedural-scallop / tulle / stamp)
+    // Context 4a: Live Procedural Lace-Shui Node selected
+    if (primary.type === 'procedural-laceshui') {
+      const preset = getArchetypePreset(primary.params.archetype);
+      const setLaceShuiOpen = useAppStore.getState().setLaceShuiOpen;
+      const rollLaceShuiSeed = useAppStore.getState().rollLaceShuiSeed;
+      const bakeLaceShuiToLayers = useAppStore.getState().bakeLaceShuiToLayers;
+      return (
+        <div className="flex flex-col gap-3 text-xs">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>Live Lace-Shui</span>
+          </div>
+          <div className="rounded border border-zinc-800 bg-zinc-950/75 p-2.5 text-[11px]">
+            <div className="font-semibold text-zinc-100">{preset.name}</div>
+            <div className="mt-1 font-mono text-[10px] text-zinc-400">
+              Seed #{primary.params.seed} · {primary.params.archCount} Arches · α{' '}
+              {primary.params.archPointiness.toFixed(2)}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={rollLaceShuiSeed}
+            className="flex items-center justify-center gap-1.5 rounded border border-violet-500/50 bg-violet-950/50 py-1.5 text-[11px] font-medium text-violet-200 hover:bg-violet-900/50"
+          >
+            <Dices className="h-3.5 w-3.5" />
+            <span>Roll Seed</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLaceShuiOpen(true)}
+            className="flex items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-800 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+            <span>Open Lace-Shui Studio</span>
+          </button>
+          <button
+            type="button"
+            onClick={bakeLaceShuiToLayers}
+            className="flex items-center justify-center gap-1.5 rounded bg-violet-600 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-500"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            <span>Bake to Editable Layers</span>
+          </button>
+        </div>
+      );
+    }
+
+    // Context 4b: Procedural Node selected (legacy procedural-scallop / tulle / stamp)
     if (
       primary.type === 'procedural-scallop' ||
       primary.type === 'procedural-tulle' ||

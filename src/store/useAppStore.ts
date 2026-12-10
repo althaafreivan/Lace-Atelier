@@ -55,7 +55,16 @@ import { importSvgString } from '../engine/geometry/svgImporter';
 import { isEmptyBBox } from '../engine/geometry/transform';
 import { getPresetWidthProfile } from '../engine/geometry/widthProfile';
 import {
-  applyRecipeToDocument,
+  bakeLaceShuiToGroup,
+  createProceduralLaceShuiNode,
+  generateLaceShuiLayers,
+} from '../engine/procedural/laceShui/laceShuiEngine';
+import type { LaceShuiArchetypeId, LaceShuiParams } from '../engine/procedural/laceShui/grammarTypes';
+import {
+  createDefaultLaceShuiParams,
+  getArchetypePreset,
+} from '../engine/procedural/laceShui/presets';
+import {
   composeProceduralLace,
   getPresetRecipe,
   mutateRecipe,
@@ -65,10 +74,26 @@ import {
   type ProceduralPresetId,
 } from '../engine/procedural/laceComposer';
 
+const initialLaceShuiParams = createDefaultLaceShuiParams('victorian-floral', 4208);
+
+function buildStarterLaceShuiDocument(params: LaceShuiParams = initialLaceShuiParams) {
+  const preset = getArchetypePreset(params.archetype);
+  const doc = createDefaultDocument(preset.name);
+  const lsNode = createProceduralLaceShuiNode(params, preset.name);
+  const symDefaults = createDefaultSymmetryConfig('frieze-p1');
+  doc.rootIds = [lsNode.id];
+  doc.nodes = { [lsNode.id]: lsNode };
+  doc.symmetry = {
+    ...doc.symmetry,
+    mode: 'frieze-p1',
+    previewTilesX: symDefaults.previewTilesX,
+    previewTilesY: symDefaults.previewTilesY,
+  };
+  return doc;
+}
+
 const initialRecipe = getPresetRecipe('victorian-rose');
-export const documentStore = new DocumentStore(
-  applyRecipeToDocument(createDefaultDocument(initialRecipe.name), initialRecipe),
-);
+export const documentStore = new DocumentStore(buildStarterLaceShuiDocument(initialLaceShuiParams));
 
 function cloneSceneNodeFresh(orig: SceneNode): SceneNode {
   const cloned = JSON.parse(JSON.stringify(orig)) as SceneNode;
@@ -90,6 +115,8 @@ interface AppStoreState extends DocumentStoreSnapshot {
   viewport: ViewportState;
   ephemeral: EphemeralState;
   proceduralRecipe: ProceduralLaceRecipe;
+  laceShuiOpen: boolean;
+  laceShuiParams: LaceShuiParams;
   persistenceStatus: PersistenceStatus;
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
@@ -99,6 +126,12 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setShowHemLine: (enabled: boolean) => void;
   setLayerDrawerOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
+  setLaceShuiOpen: (open: boolean) => void;
+  selectLaceShuiArchetype: (archetype: LaceShuiArchetypeId) => void;
+  updateLaceShuiParams: (partial: Partial<LaceShuiParams>) => void;
+  rollLaceShuiSeed: () => void;
+  commitLiveLaceShui: () => void;
+  bakeLaceShuiToLayers: () => void;
   renameDocument: (name: string) => void;
   setCamera2D: (camera: Camera2D) => void;
   setActiveTool: (tool: ActiveTool) => void;
@@ -190,6 +223,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   viewport: createDefaultViewportState(),
   ephemeral: createDefaultEphemeralState(),
   proceduralRecipe: initialRecipe,
+  laceShuiOpen: false,
+  laceShuiParams: initialLaceShuiParams,
   persistenceStatus: 'idle',
   lastSavedAt: null,
   recoveredFromStorage: false,
@@ -240,6 +275,234 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       viewport: {
         ...state.viewport,
         inspectorOpen: open,
+      },
+    }));
+  },
+
+  setLaceShuiOpen: (open) => {
+    const doc = documentStore.getDocument();
+    const existingLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    set((state) => ({
+      laceShuiOpen: open,
+      laceShuiParams:
+        open && existingLs && existingLs.type === 'procedural-laceshui'
+          ? { ...existingLs.params }
+          : state.laceShuiParams,
+    }));
+  },
+
+  selectLaceShuiArchetype: (archetype) => {
+    const prev = get().laceShuiParams;
+    const next = createDefaultLaceShuiParams(archetype, prev.seed);
+    const preset = getArchetypePreset(archetype);
+    set({ laceShuiParams: next });
+
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const symDefaults = createDefaultSymmetryConfig('frieze-p1');
+
+    documentStore.execute(
+      `Lace-Shui Preset: ${preset.name}`,
+      sel,
+      (draft) => {
+        draft.name = preset.name;
+        draft.symmetry.mode = 'frieze-p1';
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const cur = draft.nodes[targetId];
+        if (cur && cur.type === 'procedural-laceshui') {
+          cur.name = preset.name;
+          cur.params = { ...next };
+        } else {
+          const freshNode = createProceduralLaceShuiNode(next, preset.name);
+          freshNode.id = targetId;
+          draft.nodes[targetId] = freshNode;
+          draft.rootIds.push(targetId);
+        }
+      },
+      [targetId],
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+    }));
+  },
+
+  updateLaceShuiParams: (partial) => {
+    const next: LaceShuiParams = { ...get().laceShuiParams, ...partial };
+    const preset = getArchetypePreset(next.archetype);
+    set({ laceShuiParams: next });
+
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const symDefaults = createDefaultSymmetryConfig('frieze-p1');
+
+    documentStore.execute(
+      'Update Lace-Shui Parameters',
+      sel,
+      (draft) => {
+        draft.symmetry.mode = 'frieze-p1';
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const cur = draft.nodes[targetId];
+        if (cur && cur.type === 'procedural-laceshui') {
+          cur.params = { ...next };
+        } else {
+          const freshNode = createProceduralLaceShuiNode(next, preset.name);
+          freshNode.id = targetId;
+          draft.nodes[targetId] = freshNode;
+          draft.rootIds.push(targetId);
+        }
+      },
+      [targetId],
+      'laceshui:params',
+    );
+  },
+
+  rollLaceShuiSeed: () => {
+    const nextSeed = 1000 + Math.floor(Math.random() * 990000);
+    const next: LaceShuiParams = { ...get().laceShuiParams, seed: nextSeed };
+    const preset = getArchetypePreset(next.archetype);
+    set({ laceShuiParams: next });
+
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const symDefaults = createDefaultSymmetryConfig('frieze-p1');
+
+    documentStore.execute(
+      `Roll Lace-Shui Seed #${nextSeed}`,
+      sel,
+      (draft) => {
+        draft.symmetry.mode = 'frieze-p1';
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const cur = draft.nodes[targetId];
+        if (cur && cur.type === 'procedural-laceshui') {
+          cur.params = { ...next };
+        } else {
+          const freshNode = createProceduralLaceShuiNode(next, preset.name);
+          freshNode.id = targetId;
+          draft.nodes[targetId] = freshNode;
+          draft.rootIds.push(targetId);
+        }
+      },
+      [targetId],
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+    }));
+  },
+
+  commitLiveLaceShui: () => {
+    const params = get().laceShuiParams;
+    const preset = getArchetypePreset(params.archetype);
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const symDefaults = createDefaultSymmetryConfig('frieze-p1');
+
+    documentStore.execute(
+      `Keep Live Lace-Shui: ${preset.name}`,
+      sel,
+      (draft) => {
+        draft.name = preset.name;
+        draft.symmetry.mode = 'frieze-p1';
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const cur = draft.nodes[targetId];
+        if (cur && cur.type === 'procedural-laceshui') {
+          cur.name = preset.name;
+          cur.params = { ...params };
+        } else {
+          const freshNode = createProceduralLaceShuiNode(params, preset.name);
+          freshNode.id = targetId;
+          draft.nodes[targetId] = freshNode;
+          draft.rootIds.push(targetId);
+        }
+      },
+      [targetId],
+    );
+    set((state) => ({
+      laceShuiOpen: false,
+      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+    }));
+  },
+
+  bakeLaceShuiToLayers: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const selectedLs = sel
+      .map((id) => doc.nodes[id])
+      .find((n) => n && n.type === 'procedural-laceshui');
+    const fallbackLs = Object.values(doc.nodes).find(
+      (n) => n.type === 'procedural-laceshui',
+    );
+    const existingLs =
+      selectedLs?.type === 'procedural-laceshui'
+        ? selectedLs
+        : fallbackLs?.type === 'procedural-laceshui'
+          ? fallbackLs
+          : null;
+
+    const params = existingLs ? existingLs.params : get().laceShuiParams;
+    const layerSet = generateLaceShuiLayers(params, doc.tileWidth, doc.tileHeight);
+    const { group, children } = bakeLaceShuiToGroup(
+      layerSet,
+      existingLs ? existingLs.transform : undefined,
+      existingLs ? `${existingLs.name} (Baked)` : undefined,
+    );
+
+    documentStore.execute(
+      'Bake Lace-Shui to Editable Layers',
+      sel,
+      (draft) => {
+        if (existingLs) {
+          const idx = draft.rootIds.indexOf(existingLs.id);
+          delete draft.nodes[existingLs.id];
+          draft.nodes[group.id] = group;
+          if (idx >= 0) {
+            draft.rootIds.splice(idx, 1, group.id);
+          } else {
+            draft.rootIds.push(group.id);
+          }
+        } else {
+          draft.nodes[group.id] = group;
+          draft.rootIds.push(group.id);
+        }
+        for (const child of children) {
+          draft.nodes[child.id] = child;
+        }
+      },
+      [group.id],
+    );
+
+    set((state) => ({
+      laceShuiOpen: false,
+      viewport: {
+        ...state.viewport,
+        activeTool: 'select',
+        layerDrawerOpen: true,
+      },
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: [group.id],
+        selectedAnchorIds: [],
       },
     }));
   },
@@ -729,11 +992,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   resetDocument: () => {
-    const preset = getPresetRecipe('victorian-rose');
-    const fresh = applyRecipeToDocument(createDefaultDocument(preset.name), preset);
+    const freshParams = createDefaultLaceShuiParams('victorian-floral', 4208);
+    const fresh = buildStarterLaceShuiDocument(freshParams);
     documentStore.replaceDocument(fresh, true);
     set((state) => ({
-      proceduralRecipe: preset,
+      laceShuiParams: freshParams,
       ephemeral: {
         ...state.ephemeral,
         selectedIds: [],
@@ -929,11 +1192,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const sel = get().ephemeral.selectedIds;
     if (sel.length !== 1) return;
     const node = doc.nodes[sel[0]];
+    if (!node) return;
+    if (node.type === 'procedural-laceshui') {
+      get().bakeLaceShuiToLayers();
+      return;
+    }
     if (
-      !node ||
-      (node.type !== 'procedural-scallop' &&
-        node.type !== 'procedural-tulle' &&
-        node.type !== 'procedural-stamp')
+      node.type !== 'procedural-scallop' &&
+      node.type !== 'procedural-tulle' &&
+      node.type !== 'procedural-stamp'
     ) {
       return;
     }

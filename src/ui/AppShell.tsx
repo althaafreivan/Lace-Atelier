@@ -27,6 +27,7 @@ import { ContextInspector } from './ContextInspector';
 import { ExportModal } from './ExportModal';
 import { FloatingContextBar } from './FloatingContextBar';
 import { HistoryDebugBar } from './HistoryDebugBar';
+import { LaceShuiDrawer } from './LaceShuiDrawer';
 import { LayerPanel } from './LayerPanel';
 import { StatusBar } from './StatusBar';
 import { ToolbarLeft } from './ToolbarLeft';
@@ -442,6 +443,8 @@ export function AppShell() {
           ref={workspaceRef}
           className="relative flex min-w-0 flex-1 overflow-hidden bg-zinc-950"
         >
+          <LaceShuiDrawer />
+
           {/* 2D Canvas Pane */}
           <div
             style={

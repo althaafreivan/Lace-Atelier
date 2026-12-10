@@ -6,6 +6,7 @@ import type {
 } from '../engine/document/schema';
 import {
   evaluateNodeGeometry,
+  flattenEvaluatedSubPaths,
   type EvaluatedGeometry,
 } from '../engine/geometry/procedural';
 import { getSymmetryMatrices, getWrapOffsets } from '../engine/geometry/symmetry';
@@ -80,11 +81,7 @@ function booleanOpToComposite(op: BooleanOp): GlobalCompositeOperation {
 
 function computeEvaluatedBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
   let box = emptyBBox();
-  const all = [
-    ...(geo.fillSubPaths ?? []),
-    ...(geo.variableWidthSubPaths ?? []),
-    ...geo.subPaths,
-  ];
+  const all = flattenEvaluatedSubPaths(geo);
   for (const sp of all) {
     for (const a of sp.anchors) {
       box = expandBBoxPoint(box, a.pos);
@@ -217,6 +214,52 @@ export class MasterRasterizer {
     matrix: Mat2D,
     strokeWidth: number,
   ): void {
+    if (geo.layers && geo.layers.length > 0) {
+      for (const subLayer of geo.layers) {
+        if (subLayer.subPaths.length === 0) continue;
+        const effectiveOp =
+          node.booleanOp === 'subtract' ? 'subtract' : subLayer.booleanOp;
+        const layerComposite = booleanOpToComposite(effectiveOp);
+        const layerElevByte = Math.round(Math.max(0, Math.min(1, subLayer.elevation)) * 255);
+        const layerRoundByte = Math.round(Math.max(0, Math.min(1, subLayer.threadRoundness)) * 255);
+        const layerMaskColor = `rgb(255, ${layerElevByte}, ${layerRoundByte})`;
+        const drawSubLayer = (
+          ctx: CanvasRenderingContext2D,
+          fillStyle: string,
+          strokeStyle: string,
+        ) => {
+          ctx.save();
+          ctx.globalCompositeOperation = layerComposite;
+          ctx.globalAlpha = node.style.opacity * subLayer.opacity;
+          ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+          ctx.beginPath();
+          for (const sp of subLayer.subPaths) {
+            traceSubPath(ctx, sp.anchors, sp.closed);
+          }
+          if (subLayer.fillEnabled) {
+            ctx.fillStyle = fillStyle;
+            ctx.fill('evenodd');
+          }
+          if (subLayer.strokeEnabled && subLayer.strokeWidth > 0) {
+            ctx.strokeStyle = strokeStyle;
+            ctx.lineWidth = subLayer.strokeWidth;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+          }
+          ctx.restore();
+        };
+
+        drawSubLayer(
+          this.colorCtx,
+          effectiveOp === 'subtract' ? '#000000' : subLayer.fillColor,
+          effectiveOp === 'subtract' ? '#000000' : subLayer.strokeColor,
+        );
+        drawSubLayer(this.maskCtx, layerMaskColor, layerMaskColor);
+      }
+      return;
+    }
+
     const elevByte = Math.round(Math.max(0, Math.min(1, node.style.elevation)) * 255);
     const roundByte = Math.round(Math.max(0, Math.min(1, node.style.threadRoundness)) * 255);
     const maskColor = `rgb(255, ${elevByte}, ${roundByte})`;
