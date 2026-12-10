@@ -4,6 +4,7 @@ import type { SkirtParams, SkirtPresetId } from '../engine/document/schema';
 export const SKIRT_RADIAL_SEGMENTS = 160;
 export const SKIRT_VERTICAL_SEGMENTS = 40;
 export const LACE_NORMAL_OFFSET = 0.0025;
+export const FULL_SKIRT_NORMAL_OFFSET = 0.002;
 
 export interface SkirtPresetConfig {
   id: SkirtPresetId;
@@ -25,7 +26,7 @@ export const SKIRT_PRESETS: Record<SkirtPresetId, SkirtPresetConfig> = {
     satinColor: '#4A3B8C',
     satinRoughness: 0.28,
     laceTint: '#F4EFE6',
-    backdropColor: '#13141c',
+    backdropColor: '#0E0E10',
   },
   'twilight-velvet': {
     id: 'twilight-velvet',
@@ -35,7 +36,7 @@ export const SKIRT_PRESETS: Record<SkirtPresetId, SkirtPresetConfig> = {
     satinColor: '#3B2D54',
     satinRoughness: 0.36,
     laceTint: '#F4EFE6',
-    backdropColor: '#0e0e14',
+    backdropColor: '#0E0E10',
   },
   'blush-rococo': {
     id: 'blush-rococo',
@@ -45,7 +46,7 @@ export const SKIRT_PRESETS: Record<SkirtPresetId, SkirtPresetConfig> = {
     satinColor: '#33489B',
     satinRoughness: 0.3,
     laceTint: '#FAF5EC',
-    backdropColor: '#16131a',
+    backdropColor: '#0E0E10',
   },
 };
 
@@ -110,6 +111,7 @@ function buildIndexedGridGeometry(
   normalOffset: number,
   flipV: boolean,
   splitSatinGroup: boolean,
+  repeatV = 1,
 ): THREE.BufferGeometry {
   const radialSegs = SKIRT_RADIAL_SEGMENTS;
   const vertSegs = SKIRT_VERTICAL_SEGMENTS;
@@ -137,7 +139,7 @@ function buildIndexedGridGeometry(
       positions[idx * 3 + 2] = pt.z;
 
       uvs[idx * 2] = uNorm * dims.repeatCount;
-      uvs[idx * 2 + 1] = uvV;
+      uvs[idx * 2 + 1] = uvV * repeatV;
     }
   }
 
@@ -204,17 +206,53 @@ export interface GeneratedSkirtMeshes {
 }
 
 /**
- * Generates the two 160x40 indexed BufferGeometries specified in SPEC.md §3.8:
+ * Generates the two 160x40 indexed BufferGeometries specified in SPEC.md §3.8 & SPEC_V3 §1.5:
  * 1) Base Skirt Mesh (v in [0, 1], with satin hem band group on v in [0.82, 1.0])
- * 2) Overhanging Lace Trim Mesh (v in [1 - trimHeight, 1 + overhangHeight], +0.0025 normal offset)
+ * 2) Lace Overlay Mesh:
+ *    - 'hem-trim': proportional height clamped cleanly to [0.12, 0.45] for 2:1, 3:1, and 1:1
+ *    - 'full-skirt': full skirt coverage v in [0, 1] with aspect-corrected repeatV
  */
 export function generateProceduralSkirtGeometries(
   params: SkirtParams,
+  tileWidth = 1024,
+  tileHeight = 512,
 ): GeneratedSkirtMeshes {
   const dims = getDefaultSkirtDimensions(params);
-  const skirtGeometry = buildIndexedGridGeometry(dims, 0, 1, 0, true, true);
-  const vStart = 1 - dims.trimHeight;
-  const vEnd = 1 + dims.overhangHeight;
+  const skirtGeometry = buildIndexedGridGeometry(dims, 0, 1, 0, true, true, 1);
+
+  const safeW = Math.max(1, tileWidth);
+  const safeH = Math.max(1, tileHeight);
+  const displayMode = params.displayMode ?? 'hem-trim';
+
+  if (displayMode === 'full-skirt') {
+    const meanRadius = (dims.rTop + dims.rBottom) * 0.5;
+    const skirtCircumference = 2 * Math.PI * meanRadius;
+    const skirtArcHeight = Math.hypot(dims.height, dims.rBottom - dims.rTop);
+    const repeatV = Math.max(
+      1,
+      dims.repeatCount * (skirtArcHeight / skirtCircumference) * (safeW / safeH),
+    );
+    const laceGeometry = buildIndexedGridGeometry(
+      dims,
+      0,
+      1,
+      FULL_SKIRT_NORMAL_OFFSET,
+      true,
+      false,
+      repeatV,
+    );
+    return { skirtGeometry, laceGeometry };
+  }
+
+  // Scale trim band height proportionally relative to canonical 2:1 (0.5) aspect, clamped [0.12 .. 0.45]
+  const aspectRatio = safeH / safeW;
+  const aspectFactor = aspectRatio / 0.5;
+  const baseTotal = Math.max(0.05, dims.trimHeight + dims.overhangHeight);
+  const clampedTotal = Math.max(0.12, Math.min(0.45, baseTotal * aspectFactor));
+  const scaleFactor = clampedTotal / baseTotal;
+  const vStart = 1 - dims.trimHeight * scaleFactor;
+  const vEnd = 1 + dims.overhangHeight * scaleFactor;
+
   const laceGeometry = buildIndexedGridGeometry(
     dims,
     vStart,
@@ -222,6 +260,7 @@ export function generateProceduralSkirtGeometries(
     LACE_NORMAL_OFFSET,
     true,
     false,
+    1,
   );
   return { skirtGeometry, laceGeometry };
 }

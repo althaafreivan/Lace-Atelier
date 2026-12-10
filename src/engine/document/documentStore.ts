@@ -4,8 +4,20 @@ import { createDefaultDocument, type DocumentState, type NodeId } from './schema
 
 export type DirtyFlag = 'canvas2d' | 'spatialIndex' | 'pbr' | 'persistence';
 
+export interface DocumentChangeMeta {
+  geometryDirty: boolean;
+  tileSizeChanged: boolean;
+}
+
+export interface DocumentChangedEvent extends DocumentChangeMeta {
+  geometryRevision: number;
+  doc: DocumentState;
+}
+
 export interface DocumentStoreSnapshot {
   doc: DocumentState;
+  geometryRevision: number;
+  lastChangeMeta: DocumentChangeMeta;
   canUndo: boolean;
   canRedo: boolean;
   undoLabel: string | null;
@@ -16,16 +28,23 @@ export interface DocumentStoreSnapshot {
 }
 
 export type DocumentStoreListener = (snapshot: DocumentStoreSnapshot) => void;
+export type DocumentChangedListener = (event: DocumentChangedEvent) => void;
 
 export class DocumentStore {
   private doc: DocumentState;
   private readonly history: HistoryManager;
   private readonly listeners = new Set<DocumentStoreListener>();
+  private readonly changeListeners = new Set<DocumentChangedListener>();
   private dirtyFlags: Record<DirtyFlag, boolean> = {
     canvas2d: true,
     spatialIndex: true,
     pbr: true,
     persistence: false,
+  };
+  private geometryRevision = 0;
+  private lastChangeMeta: DocumentChangeMeta = {
+    geometryDirty: true,
+    tileSizeChanged: false,
   };
   private lastSelection: NodeId[] | null = null;
 
@@ -38,6 +57,10 @@ export class DocumentStore {
     return this.doc;
   }
 
+  public getGeometryRevision(): number {
+    return this.geometryRevision;
+  }
+
   public getHistoryManager(): HistoryManager {
     return this.history;
   }
@@ -45,6 +68,8 @@ export class DocumentStore {
   public getSnapshot(): DocumentStoreSnapshot {
     return {
       doc: this.doc,
+      geometryRevision: this.geometryRevision,
+      lastChangeMeta: { ...this.lastChangeMeta },
       canUndo: this.history.canUndo(),
       canRedo: this.history.canRedo(),
       undoLabel: this.history.getUndoLabel(),
@@ -59,6 +84,13 @@ export class DocumentStore {
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
+    };
+  }
+
+  public onDocumentChanged(listener: DocumentChangedListener): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
     };
   }
 
@@ -83,34 +115,43 @@ export class DocumentStore {
   }
 
   public updateDraft(mutatorFn: (draft: Draft<DocumentState>) => void): DocumentState {
+    const prevDoc = this.doc;
     const next = this.history.updateDraft(mutatorFn);
-    if (next !== this.doc) {
+    if (next !== prevDoc) {
+      const tileSizeChanged =
+        prevDoc.tileWidth !== next.tileWidth || prevDoc.tileHeight !== next.tileHeight;
       this.doc = next;
       this.lastSelection = null;
       this.markDirty(['canvas2d', 'spatialIndex', 'pbr']);
-      this.notify();
+      this.emitChange({ geometryDirty: true, tileSizeChanged });
     }
     return this.doc;
   }
 
   public commitTransaction(selectionAfter: NodeId[], now?: number): boolean {
+    const prevDoc = this.doc;
     const { doc, committed } = this.history.commitTransaction(selectionAfter, now);
     this.doc = doc;
     if (committed) {
+      const tileSizeChanged =
+        prevDoc.tileWidth !== doc.tileWidth || prevDoc.tileHeight !== doc.tileHeight;
       this.lastSelection = [...selectionAfter];
       this.markDirty(['canvas2d', 'spatialIndex', 'pbr', 'persistence']);
-      this.notify();
+      this.emitChange({ geometryDirty: true, tileSizeChanged });
     }
     return committed;
   }
 
   public abortTransaction(): void {
+    const prevDoc = this.doc;
     const base = this.history.abortTransaction();
-    if (base !== this.doc) {
+    if (base !== prevDoc) {
+      const tileSizeChanged =
+        prevDoc.tileWidth !== base.tileWidth || prevDoc.tileHeight !== base.tileHeight;
       this.doc = base;
       this.lastSelection = null;
       this.markDirty(['canvas2d', 'spatialIndex', 'pbr']);
-      this.notify();
+      this.emitChange({ geometryDirty: true, tileSizeChanged });
     }
   }
 
@@ -122,6 +163,7 @@ export class DocumentStore {
     coalesceKey?: string,
     now?: number,
   ): boolean {
+    const prevDoc = this.doc;
     const { doc, committed } = this.history.executeTransaction(
       this.doc,
       label,
@@ -133,47 +175,98 @@ export class DocumentStore {
     );
     this.doc = doc;
     if (committed) {
+      const tileSizeChanged =
+        prevDoc.tileWidth !== doc.tileWidth || prevDoc.tileHeight !== doc.tileHeight;
       this.lastSelection = [...selectionAfter];
       this.markDirty(['canvas2d', 'spatialIndex', 'pbr', 'persistence']);
-      this.notify();
+      this.emitChange({ geometryDirty: true, tileSizeChanged });
     }
     return committed;
   }
 
+  public setTileSize(
+    tileWidth: number,
+    tileHeight: number,
+    selectionBefore: NodeId[] = [],
+    coalesceKey?: string,
+  ): boolean {
+    const w = Math.max(64, Math.min(4096, Math.round(tileWidth)));
+    const h = Math.max(64, Math.min(4096, Math.round(tileHeight)));
+    const mutate = (draft: Draft<DocumentState>) => {
+      draft.tileWidth = w;
+      draft.tileHeight = h;
+      if (draft.symmetry.mode === 'wall-p4m' && w !== h) {
+        draft.symmetry.mode = 'wall-p2mm';
+      }
+    };
+    if (this.history.isTransactionActive()) {
+      this.updateDraft(mutate);
+      return true;
+    }
+    return this.execute(
+      `Resize Tile ${w}×${h}`,
+      selectionBefore,
+      mutate,
+      selectionBefore,
+      coalesceKey,
+    );
+  }
+
   public undo(): HistoryApplyResult | null {
+    const prevDoc = this.doc;
     const result = this.history.undo(this.doc);
     if (!result) return null;
+    const tileSizeChanged =
+      prevDoc.tileWidth !== result.doc.tileWidth ||
+      prevDoc.tileHeight !== result.doc.tileHeight;
     this.doc = result.doc;
     this.lastSelection = [...result.selection];
     this.markDirty(['canvas2d', 'spatialIndex', 'pbr', 'persistence']);
-    this.notify();
+    this.emitChange({ geometryDirty: true, tileSizeChanged });
     return result;
   }
 
   public redo(): HistoryApplyResult | null {
+    const prevDoc = this.doc;
     const result = this.history.redo(this.doc);
     if (!result) return null;
+    const tileSizeChanged =
+      prevDoc.tileWidth !== result.doc.tileWidth ||
+      prevDoc.tileHeight !== result.doc.tileHeight;
     this.doc = result.doc;
     this.lastSelection = [...result.selection];
     this.markDirty(['canvas2d', 'spatialIndex', 'pbr', 'persistence']);
-    this.notify();
+    this.emitChange({ geometryDirty: true, tileSizeChanged });
     return result;
   }
 
   public replaceDocument(nextDoc: DocumentState, clearHistory = true): void {
+    const prevDoc = this.doc;
     if (clearHistory) {
       this.history.clear();
     }
+    const tileSizeChanged =
+      prevDoc.tileWidth !== nextDoc.tileWidth || prevDoc.tileHeight !== nextDoc.tileHeight;
     this.doc = nextDoc;
     this.lastSelection = [];
     this.markDirty(['canvas2d', 'spatialIndex', 'pbr', 'persistence']);
-    this.notify();
+    this.emitChange({ geometryDirty: true, tileSizeChanged });
   }
 
-  private notify(): void {
+  private emitChange(meta: DocumentChangeMeta): void {
+    this.geometryRevision += 1;
+    this.lastChangeMeta = meta;
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) {
       listener(snapshot);
+    }
+    const evt: DocumentChangedEvent = {
+      ...meta,
+      geometryRevision: this.geometryRevision,
+      doc: this.doc,
+    };
+    for (const listener of this.changeListeners) {
+      listener(evt);
     }
   }
 }

@@ -38,6 +38,7 @@ export function AppShell() {
   const pbrRef = useRef<PBRPipeline | null>(null);
 
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
+  const [pbrPipeline, setPbrPipeline] = useState<PBRPipeline | null>(null);
   const [pbrVersion, setPbrVersion] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -74,24 +75,29 @@ export function AppShell() {
   useEffect(() => {
     const pipeline = new PBRPipeline();
     pbrRef.current = pipeline;
+    setPbrPipeline(pipeline);
     setPbrCanvases(pipeline.getCanvases());
     setFloatFboActive(pipeline.isFloatFboActive());
 
-    pipeline.runLive(documentStore.getDocument());
-    setPbrVersion((v) => v + 1);
+    const unsubPipeline = pipeline.subscribe((payload) => {
+      setPbrCanvases(payload.canvases);
+      setPbrVersion(payload.textureVersion);
+    });
 
-    const unsub = documentStore.subscribe(() => {
+    pipeline.runLive(documentStore.getDocument());
+
+    const unsubDoc = documentStore.subscribe(() => {
       if (documentStore.consumeDirtyFlag('pbr')) {
-        pipeline.scheduleLiveUpdate(documentStore, () => {
-          setPbrVersion((v) => v + 1);
-        });
+        pipeline.scheduleLiveUpdate(documentStore);
       }
     });
 
     return () => {
-      unsub();
+      unsubDoc();
+      unsubPipeline();
       pipeline.dispose();
       pbrRef.current = null;
+      setPbrPipeline(null);
     };
   }, []);
 
@@ -553,6 +559,7 @@ export function AppShell() {
 
             <div className="relative min-h-0 flex-1">
               <SkirtViewport
+                pipeline={pbrPipeline}
                 canvases={pbrCanvases}
                 pbrVersion={pbrVersion}
                 resetSignal={reset3DSignal}

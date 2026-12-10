@@ -1,9 +1,17 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 import { Box, RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { Viewport3DChannel } from '../engine/document/schema';
-import type { PBRTransferCanvases } from '../gpu/pbrPipeline';
+import type {
+  Camera3DPresetId,
+  SkirtDisplayMode,
+  Viewport3DChannel,
+} from '../engine/document/schema';
+import type {
+  PBRPipeline,
+  PBRRenderPayload,
+  PBRTransferCanvases,
+} from '../gpu/pbrPipeline';
 import { useAppStore } from '../store/useAppStore';
 import { loadCustom3DModel, type LoadedCustomModel } from './customModelLoader';
 import {
@@ -18,6 +26,7 @@ import {
 } from './studioRig';
 
 export interface SkirtViewportProps {
+  pipeline?: PBRPipeline | null;
   canvases: PBRTransferCanvases | null;
   pbrVersion: number;
   resetSignal?: number;
@@ -41,6 +50,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
 ];
 
 export function SkirtViewport({
+  pipeline = null,
   canvases,
   pbrVersion,
   resetSignal = 0,
@@ -50,7 +60,6 @@ export function SkirtViewport({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const customModelRef = useRef<LoadedCustomModel | null>(null);
 
-  const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('front-full');
   const [customModelInfo, setCustomModelInfo] = useState<{
     fileName: string;
     slots: Array<{ id: string; label: string }>;
@@ -59,11 +68,16 @@ export function SkirtViewport({
   const [modelError, setModelError] = useState<string | null>(null);
 
   const channel = useAppStore((s) => s.viewport.viewport3DChannel);
+  const cameraPreset = useAppStore((s) => s.viewport.camera3DPreset ?? 'front-full');
   const skirtParams = useAppStore((s) => s.viewport.skirtParams);
+  const tileWidth = useAppStore((s) => s.doc.tileWidth);
+  const tileHeight = useAppStore((s) => s.doc.tileHeight);
   const roughnessBase = useAppStore((s) => s.doc.pbr.roughnessBase);
   const sheenIntensity = useAppStore((s) => s.doc.pbr.sheenIntensity);
   const normalStrength = useAppStore((s) => s.doc.pbr.normalStrength);
   const setViewport3DChannel = useAppStore((s) => s.setViewport3DChannel);
+  const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
+  const setCamera3DPreset = useAppStore((s) => s.setCamera3DPreset);
 
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -83,21 +97,113 @@ export function SkirtViewport({
     texHeight: THREE.CanvasTexture | null;
     texAo: THREE.CanvasTexture | null;
     texRoughness: THREE.CanvasTexture | null;
+    boundWidth: number;
+    boundHeight: number;
+    boundFullSkirt: boolean;
   } | null>(null);
+
+  const syncTexturesToThree = useCallback(
+    (sourceCanvases: PBRTransferCanvases, forceRebind = false) => {
+      const ctx = threeRef.current;
+      if (!ctx) return;
+
+      const isFullSkirt = (useAppStore.getState().viewport.skirtParams.displayMode ?? 'hem-trim') === 'full-skirt';
+      const w = sourceCanvases.albedo.width;
+      const h = sourceCanvases.albedo.height;
+      const texImage = ctx.texAlbedo?.image as HTMLCanvasElement | undefined;
+      const sizeMismatch =
+        !ctx.texAlbedo ||
+        !texImage ||
+        texImage.width !== w ||
+        texImage.height !== h ||
+        ctx.boundWidth !== w ||
+        ctx.boundHeight !== h ||
+        ctx.boundFullSkirt !== isFullSkirt;
+
+      if (forceRebind || sizeMismatch) {
+        ctx.texAlbedo?.dispose();
+        ctx.texAlpha?.dispose();
+        ctx.texNormal?.dispose();
+        ctx.texHeight?.dispose();
+        ctx.texAo?.dispose();
+        ctx.texRoughness?.dispose();
+
+        const maxAniso = Math.min(8, ctx.renderer.capabilities.getMaxAnisotropy() || 1);
+        const makeTex = (
+          canvas: HTMLCanvasElement,
+          colorSpace: THREE.ColorSpace,
+        ): THREE.CanvasTexture => {
+          const tex = new THREE.CanvasTexture(canvas);
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = isFullSkirt ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+          tex.colorSpace = colorSpace;
+          tex.anisotropy = maxAniso;
+          tex.needsUpdate = true;
+          return tex;
+        };
+
+        ctx.texAlbedo = makeTex(sourceCanvases.albedo, THREE.SRGBColorSpace);
+        ctx.texAlpha = makeTex(sourceCanvases.alpha, THREE.NoColorSpace);
+        ctx.texNormal = makeTex(sourceCanvases.normal, THREE.NoColorSpace);
+        ctx.texHeight = makeTex(sourceCanvases.height, THREE.NoColorSpace);
+        ctx.texAo = makeTex(sourceCanvases.ao, THREE.NoColorSpace);
+        ctx.texRoughness = makeTex(sourceCanvases.roughness, THREE.NoColorSpace);
+
+        ctx.lacePbrMat.map = ctx.texAlbedo;
+        ctx.lacePbrMat.alphaMap = ctx.texAlpha;
+        ctx.lacePbrMat.normalMap = ctx.texNormal;
+        ctx.lacePbrMat.aoMap = ctx.texAo;
+        ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
+        ctx.lacePbrMat.needsUpdate = true;
+
+        const activeCh = useAppStore.getState().viewport.viewport3DChannel;
+        if (activeCh !== 'final' && activeCh !== 'wireframe') {
+          ctx.laceInspectMat.map =
+            activeCh === 'alpha'
+              ? ctx.texAlpha
+              : activeCh === 'normal'
+                ? ctx.texNormal
+                : activeCh === 'height'
+                  ? ctx.texHeight
+                  : ctx.texAo;
+          ctx.laceInspectMat.needsUpdate = true;
+        }
+
+        ctx.boundWidth = w;
+        ctx.boundHeight = h;
+        ctx.boundFullSkirt = isFullSkirt;
+      } else {
+        ctx.texAlbedo!.needsUpdate = true;
+        ctx.texAlpha!.needsUpdate = true;
+        ctx.texNormal!.needsUpdate = true;
+        ctx.texHeight!.needsUpdate = true;
+        ctx.texAo!.needsUpdate = true;
+        ctx.texRoughness!.needsUpdate = true;
+      }
+
+      ctx.renderer.render(ctx.scene, ctx.camera);
+    },
+    [],
+  );
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
+    const state = useAppStore.getState();
     const scene = new THREE.Scene();
-    const presetCfg = SKIRT_PRESETS[useAppStore.getState().viewport.skirtParams.presetId];
+    const presetCfg = SKIRT_PRESETS[state.viewport.skirtParams.presetId];
     scene.background = new THREE.Color(presetCfg.backdropColor);
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.05, 50);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -111,7 +217,8 @@ export function SkirtViewport({
     controls.maxDistance = 10.0;
 
     const rig = createStudioRig(renderer, scene);
-    applyCameraPreset('front-full', camera, controls.target, rig);
+    const initCam = state.viewport.camera3DPreset ?? 'front-full';
+    applyCameraPreset(initCam, camera, controls.target, rig);
     controls.update();
 
     const skirtBodyMat = new THREE.MeshStandardMaterial({
@@ -145,7 +252,9 @@ export function SkirtViewport({
     });
 
     const { skirtGeometry, laceGeometry } = generateProceduralSkirtGeometries(
-      useAppStore.getState().viewport.skirtParams,
+      state.viewport.skirtParams,
+      state.doc.tileWidth,
+      state.doc.tileHeight,
     );
 
     const skirtMesh = new THREE.Mesh(skirtGeometry, [skirtBodyMat, skirtSatinMat]);
@@ -171,6 +280,9 @@ export function SkirtViewport({
       texHeight: null,
       texAo: null,
       texRoughness: null,
+      boundWidth: 0,
+      boundHeight: 0,
+      boundFullSkirt: (state.viewport.skirtParams.displayMode ?? 'hem-trim') === 'full-skirt',
     };
 
     const resizeObs = new ResizeObserver(() => {
@@ -240,7 +352,11 @@ export function SkirtViewport({
     const ctx = threeRef.current;
     if (!ctx) return;
 
-    const { skirtGeometry, laceGeometry } = generateProceduralSkirtGeometries(skirtParams);
+    const { skirtGeometry, laceGeometry } = generateProceduralSkirtGeometries(
+      skirtParams,
+      tileWidth,
+      tileHeight,
+    );
     ctx.skirtMesh.geometry.dispose();
     ctx.laceMesh.geometry.dispose();
     ctx.skirtMesh.geometry = skirtGeometry;
@@ -252,44 +368,30 @@ export function SkirtViewport({
     ctx.skirtBodyMat.roughness = preset.skirtRoughness;
     ctx.skirtSatinMat.color.set(preset.satinColor);
     ctx.skirtSatinMat.roughness = preset.satinRoughness;
-  }, [skirtParams]);
+
+    if (canvases) {
+      syncTexturesToThree(canvases, false);
+    } else {
+      ctx.renderer.render(ctx.scene, ctx.camera);
+    }
+  }, [skirtParams, tileWidth, tileHeight, canvases, syncTexturesToThree]);
+
+  // Direct pipeline subscription (SPEC_V3 §1.1.4): ensures both Main 3D & Floating PiP stay synchronized on resize & edit
+  useEffect(() => {
+    if (!pipeline) return;
+    const latest = pipeline.getLastPayload();
+    if (latest) {
+      syncTexturesToThree(latest.canvases, latest.dimensionsChanged);
+    }
+    return pipeline.subscribe((payload: PBRRenderPayload) => {
+      syncTexturesToThree(payload.canvases, payload.dimensionsChanged);
+    });
+  }, [pipeline, syncTexturesToThree]);
 
   useEffect(() => {
-    const ctx = threeRef.current;
-    if (!ctx || !canvases) return;
-
-    const makeTex = (canvas: HTMLCanvasElement, colorSpace: THREE.ColorSpace): THREE.CanvasTexture => {
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.colorSpace = colorSpace;
-      tex.anisotropy = 4;
-      return tex;
-    };
-
-    if (!ctx.texAlbedo) {
-      ctx.texAlbedo = makeTex(canvases.albedo, THREE.SRGBColorSpace);
-      ctx.texAlpha = makeTex(canvases.alpha, THREE.NoColorSpace);
-      ctx.texNormal = makeTex(canvases.normal, THREE.NoColorSpace);
-      ctx.texHeight = makeTex(canvases.height, THREE.NoColorSpace);
-      ctx.texAo = makeTex(canvases.ao, THREE.NoColorSpace);
-      ctx.texRoughness = makeTex(canvases.roughness, THREE.NoColorSpace);
-
-      ctx.lacePbrMat.map = ctx.texAlbedo;
-      ctx.lacePbrMat.alphaMap = ctx.texAlpha;
-      ctx.lacePbrMat.normalMap = ctx.texNormal;
-      ctx.lacePbrMat.aoMap = ctx.texAo;
-      ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
-      ctx.lacePbrMat.needsUpdate = true;
-    }
-
-    ctx.texAlbedo.needsUpdate = true;
-    ctx.texAlpha!.needsUpdate = true;
-    ctx.texNormal!.needsUpdate = true;
-    ctx.texHeight!.needsUpdate = true;
-    ctx.texAo!.needsUpdate = true;
-    ctx.texRoughness!.needsUpdate = true;
-  }, [canvases, pbrVersion]);
+    if (!canvases) return;
+    syncTexturesToThree(canvases, false);
+  }, [canvases, pbrVersion, syncTexturesToThree]);
 
   useEffect(() => {
     const ctx = threeRef.current;
@@ -327,19 +429,27 @@ export function SkirtViewport({
       ctx.laceMesh.visible = true;
       ctx.laceMesh.material = activeLaceMat;
     }
+    ctx.renderer.render(ctx.scene, ctx.camera);
   }, [channel, roughnessBase, sheenIntensity, normalStrength, pbrVersion, customModelInfo]);
+
+  useEffect(() => {
+    const ctx = threeRef.current;
+    if (!ctx) return;
+    applyCameraPreset(cameraPreset, ctx.camera, ctx.controls.target, ctx.rig);
+    ctx.controls.update();
+  }, [cameraPreset]);
 
   useEffect(() => {
     if (resetSignal === 0) return;
     const ctx = threeRef.current;
     if (!ctx) return;
-    setCameraPreset('front-full');
+    setCamera3DPreset('front-full');
     applyCameraPreset('front-full', ctx.camera, ctx.controls.target, ctx.rig);
     ctx.controls.update();
-  }, [resetSignal]);
+  }, [resetSignal, setCamera3DPreset]);
 
-  const handleCameraPreset = (preset: CameraPresetId) => {
-    setCameraPreset(preset);
+  const handleCameraPreset = (preset: Camera3DPresetId) => {
+    setCamera3DPreset(preset);
     const ctx = threeRef.current;
     if (!ctx) return;
     applyCameraPreset(preset, ctx.camera, ctx.controls.target, ctx.rig);
@@ -399,9 +509,13 @@ export function SkirtViewport({
       });
   };
 
+  const displayMode: SkirtDisplayMode = skirtParams.displayMode ?? 'hem-trim';
+  const isSquareTile = tileWidth === tileHeight;
+
   return (
     <div
-      className="relative h-full w-full overflow-hidden bg-zinc-950"
+      className="relative h-full w-full overflow-hidden"
+      style={{ backgroundColor: 'var(--bg-well)' }}
       onDragOver={(e) => {
         if (e.dataTransfer?.types.includes('Files')) {
           e.preventDefault();
@@ -411,50 +525,135 @@ export function SkirtViewport({
     >
       <div ref={mountRef} className="h-full w-full" />
 
-      {/* Responsive Top HUD Bar (Camera Presets + Channel Inspector, hidden in compact PiP) */}
+      {/* Responsive Top HUD Bar (Camera Presets + Display Mode + Channel Inspector) */}
       {!compact && (
         <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5">
-          <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
-            {CAMERA_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handleCameraPreset(p.id)}
-                className={`rounded px-2 py-1 font-medium transition ${
-                  cameraPreset === p.id
-                    ? 'bg-violet-600 text-white'
-                    : 'text-zinc-300 hover:bg-zinc-800'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+            <div
+              className="flex flex-wrap gap-0.5 p-0.5 text-[10px]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-md)',
+              }}
+            >
+              {CAMERA_PRESETS.map((p) => {
+                const active = cameraPreset === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleCameraPreset(p.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--bg-control-active)',
+                            color: 'var(--text-primary)',
+                            borderRadius: 'var(--radius-sm)',
+                          }
+                        : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
+                    }
+                    className="ui-control px-2 py-1 font-medium"
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              className="flex items-center gap-0.5 p-0.5 text-[10px]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-md)',
+              }}
+            >
+              {(
+                [
+                  { id: 'hem-trim', label: 'Hem Trim' },
+                  { id: 'full-skirt', label: 'Full Skirt' },
+                ] as const
+              ).map((m) => {
+                const active = displayMode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSkirtDisplayMode(m.id)}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--accent-subtle)',
+                            color: 'var(--accent)',
+                            borderRadius: 'var(--radius-sm)',
+                          }
+                        : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
+                    }
+                    className="ui-control px-2 py-1 font-medium"
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+              {isSquareTile && (
+                <span
+                  title="Square 1:1 pattern tile active"
+                  style={{ color: 'var(--semantic-seam)' }}
+                  className="px-1.5 font-mono text-[10px] font-semibold"
+                >
+                  1:1
+                </span>
+              )}
+            </div>
           </div>
 
-          <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
-            {CHANNEL_BUTTONS.map((ch) => (
-              <button
-                key={ch.id}
-                type="button"
-                onClick={() => setViewport3DChannel(ch.id)}
-                className={`rounded px-2 py-1 font-medium transition ${
-                  channel === ch.id
-                    ? 'bg-sky-600 text-white'
-                    : 'text-zinc-300 hover:bg-zinc-800'
-                }`}
-              >
-                {ch.label}
-              </button>
-            ))}
+          <div
+            className="pointer-events-auto flex flex-wrap gap-0.5 p-0.5 text-[10px]"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-md)',
+            }}
+          >
+            {CHANNEL_BUTTONS.map((ch) => {
+              const active = channel === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => setViewport3DChannel(ch.id)}
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent)',
+                          color: '#FFFFFF',
+                          borderRadius: 'var(--radius-sm)',
+                        }
+                      : { color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }
+                  }
+                  className="ui-control px-2 py-1 font-medium"
+                >
+                  {ch.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
 
       {/* Custom Model Material Slot Picker */}
       {customModelInfo && (
-        <div className="absolute top-13 left-3 flex items-center gap-2 rounded border border-amber-600/60 bg-zinc-900/90 px-2.5 py-1.5 text-[11px] backdrop-blur">
-          <Box className="h-3.5 w-3.5 text-amber-300" />
-          <span className="max-w-[130px] truncate font-medium text-amber-200">
+        <div
+          className="absolute top-12 left-3 flex items-center gap-2 px-2.5 py-1.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-default)',
+            borderRadius: 'var(--radius-md)',
+          }}
+        >
+          <Box className="h-3.5 w-3.5" style={{ color: 'var(--semantic-hem)' }} />
+          <span className="max-w-[130px] truncate font-medium" style={{ color: 'var(--text-primary)' }}>
             {customModelInfo.fileName}
           </span>
           <select
@@ -465,7 +664,13 @@ export function SkirtViewport({
                 prev ? { ...prev, selectedSlotId: slotId } : null,
               );
             }}
-            className="max-w-[180px] rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-100"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="max-w-[180px] px-1.5 py-0.5 text-[10px]"
           >
             {customModelInfo.slots.map((s) => (
               <option key={s.id} value={s.id}>
@@ -477,7 +682,13 @@ export function SkirtViewport({
             type="button"
             onClick={handleClearCustomModel}
             title="Restore Procedural Skirt"
-            className="flex items-center gap-1 rounded border border-zinc-700 bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-200 hover:bg-zinc-700"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-default)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="flex items-center gap-1 px-1.5 py-0.5 text-[10px]"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Skirt</span>
@@ -486,13 +697,29 @@ export function SkirtViewport({
       )}
 
       {modelError && (
-        <div className="absolute top-13 left-3 rounded border border-rose-700 bg-rose-950/90 px-2.5 py-1 text-[11px] text-rose-200">
+        <div
+          className="absolute top-12 left-3 px-2.5 py-1 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--semantic-danger)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--semantic-danger)',
+          }}
+        >
           {modelError}
         </div>
       )}
 
       {!compact && (
-        <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate rounded border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur">
+        <div
+          className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate px-2.5 py-1 text-[10px]"
+          style={{
+            backgroundColor: 'var(--bg-elevated)',
+            border: '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--text-secondary)',
+          }}
+        >
           Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
         </div>
       )}

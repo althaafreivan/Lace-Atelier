@@ -224,8 +224,13 @@ export type Viewport3DChannel = 'final' | 'alpha' | 'normal' | 'height' | 'ao' |
 
 export type SkirtPresetId = 'aristocrat-porcelain' | 'twilight-velvet' | 'blush-rococo';
 
+export type SkirtDisplayMode = 'hem-trim' | 'full-skirt';
+
+export type Camera3DPresetId = 'front-full' | 'hem-closeup' | 'backlight-sheer';
+
 export interface SkirtParams {
   presetId: SkirtPresetId;
+  displayMode?: SkirtDisplayMode;
   pleatCount: number;
   pleatAmplitude: number;
   repeatCount: number;
@@ -240,6 +245,7 @@ export interface ViewportState {
   layerDrawerOpen: boolean;
   inspectorOpen: boolean;
   camera2D: Camera2D;
+  camera3DPreset?: Camera3DPresetId;
   activeTool: ActiveTool;
   snapConfig: SnapConfig;
   showGrid: boolean;
@@ -717,9 +723,11 @@ export function createDefaultViewportState(): ViewportState {
       gridSize: 32,
     },
     showGrid: true,
+    camera3DPreset: 'front-full',
     viewport3DChannel: 'final',
     skirtParams: {
       presetId: 'aristocrat-porcelain',
+      displayMode: 'hem-trim',
       pleatCount: 14,
       pleatAmplitude: 0.16,
       repeatCount: 16,

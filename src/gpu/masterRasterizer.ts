@@ -97,15 +97,16 @@ export function computeTargetRasterSize(
   tileHeight: number,
   maxDim: number,
 ): { width: number; height: number } {
-  const aspect = tileWidth / Math.max(1, tileHeight);
-  if (aspect >= 1) {
+  const safeW = Math.max(1, tileWidth);
+  const safeH = Math.max(1, tileHeight);
+  if (safeW >= safeH) {
     return {
       width: maxDim,
-      height: Math.max(64, Math.round(maxDim / aspect)),
+      height: Math.max(64, Math.round(maxDim * (safeH / safeW))),
     };
   }
   return {
-    width: Math.max(64, Math.round(maxDim * aspect)),
+    width: Math.max(64, Math.round(maxDim * (safeW / safeH))),
     height: maxDim,
   };
 }
@@ -142,8 +143,12 @@ export class MasterRasterizer {
     if (this.colorCanvas.width !== width || this.colorCanvas.height !== height) {
       this.colorCanvas.width = width;
       this.colorCanvas.height = height;
+      this.colorCtx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    if (this.maskCanvas.width !== width || this.maskCanvas.height !== height) {
       this.maskCanvas.width = width;
       this.maskCanvas.height = height;
+      this.maskCtx.setTransform(1, 0, 0, 1, 0, 0);
     }
 
     const scaleX = width / doc.tileWidth;

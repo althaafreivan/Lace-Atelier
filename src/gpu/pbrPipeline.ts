@@ -20,6 +20,23 @@ export interface PBRTransferCanvases {
   roughness: HTMLCanvasElement;
 }
 
+export interface PBRRenderPayload {
+  width: number;
+  height: number;
+  jfaSteps: number;
+  textureVersion: number;
+  dimensionsChanged: boolean;
+  canvases: PBRTransferCanvases;
+}
+
+export type PBRUpdatedListener = (payload: PBRRenderPayload) => void;
+
+export interface PBRPipelineDeps {
+  gl?: WebGL2RenderingContext;
+  glCanvas?: HTMLCanvasElement;
+  rasterizer?: MasterRasterizer;
+}
+
 export interface ExportPixelBuffers {
   width: number;
   height: number;
@@ -80,7 +97,7 @@ function createTransferCanvas(): { canvas: HTMLCanvasElement; ctx: CanvasRenderi
 export class PBRPipeline {
   private readonly glCanvas: HTMLCanvasElement;
   private readonly gl: WebGL2RenderingContext;
-  private readonly rasterizer = new MasterRasterizer();
+  private readonly rasterizer: MasterRasterizer;
   private readonly supportsFloatFbo: boolean;
   private readonly quadVao: WebGLVertexArrayObject;
 
@@ -91,11 +108,14 @@ export class PBRPipeline {
   private readonly progAlphaDilate: WebGLProgram;
   private readonly progBlit: WebGLProgram;
 
-  private readonly colorTex: WebGLTexture;
-  private readonly maskTex: WebGLTexture;
+  private colorTex: WebGLTexture | null = null;
+  private maskTex: WebGLTexture | null = null;
 
-  private liveWidth = 0;
-  private liveHeight = 0;
+  private allocatedWidth = 0;
+  private allocatedHeight = 0;
+  private textureVersion = 0;
+  private lastPayload: PBRRenderPayload | null = null;
+  private readonly listeners = new Set<PBRUpdatedListener>();
   private jfaPing: RenderTarget | null = null;
   private jfaPong: RenderTarget | null = null;
   private heightRt: RenderTarget | null = null;
@@ -118,18 +138,21 @@ export class PBRPipeline {
   private lastRunAt = 0;
   private disposed = false;
 
-  constructor() {
-    this.glCanvas = document.createElement('canvas');
+  constructor(deps?: PBRPipelineDeps) {
+    this.rasterizer = deps?.rasterizer ?? new MasterRasterizer();
+    this.glCanvas = deps?.glCanvas ?? document.createElement('canvas');
     this.glCanvas.width = 512;
     this.glCanvas.height = 512;
 
-    const gl = this.glCanvas.getContext('webgl2', {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      preserveDrawingBuffer: true,
-    });
+    const gl =
+      deps?.gl ??
+      this.glCanvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: true,
+      });
     if (!gl) {
       throw new Error('WebGL2 is required for Lace Atelier PBR Pipeline');
     }
@@ -177,6 +200,25 @@ export class PBRPipeline {
     return this.supportsFloatFbo;
   }
 
+  public getAllocatedSize(): { width: number; height: number } {
+    return { width: this.allocatedWidth, height: this.allocatedHeight };
+  }
+
+  public getTextureVersion(): number {
+    return this.textureVersion;
+  }
+
+  public getLastPayload(): PBRRenderPayload | null {
+    return this.lastPayload;
+  }
+
+  public subscribe(listener: PBRUpdatedListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
   public scheduleLiveUpdate(
     store: DocumentStore,
     onComplete?: () => void,
@@ -220,17 +262,28 @@ export class PBRPipeline {
     }
   }
 
-  public runLive(doc: DocumentState): void {
-    if (this.disposed) return;
+  public runLive(doc: DocumentState): PBRRenderPayload {
+    if (this.disposed) {
+      return (
+        this.lastPayload ?? {
+          width: Math.max(1, this.allocatedWidth),
+          height: Math.max(1, this.allocatedHeight),
+          jfaSteps: 1,
+          textureVersion: this.textureVersion,
+          dimensionsChanged: false,
+          canvases: this.getCanvases(),
+        }
+      );
+    }
     const gl = this.gl;
     const maxDim = doc.pbr.previewResolution;
     const { width, height } = computeTargetRasterSize(doc.tileWidth, doc.tileHeight, maxDim);
 
-    this.ensureLiveTargets(width, height);
+    const dimensionsChanged = this.ensureLiveTargets(width, height);
     const raster = this.rasterizer.rasterize(doc, maxDim);
 
-    this.uploadCanvasTexture(this.colorTex, raster.colorCanvas);
-    this.uploadCanvasTexture(this.maskTex, raster.maskCanvas);
+    this.uploadCanvasTexture(this.colorTex!, raster.colorCanvas);
+    this.uploadCanvasTexture(this.maskTex!, raster.maskCanvas);
 
     const { wrapX, wrapY } = getWrapAxes(doc.symmetry.mode);
     const usePacked8 = this.supportsFloatFbo ? 0 : 1;
@@ -297,13 +350,29 @@ export class PBRPipeline {
 
     // Blit all 6 channels to 2D transfer canvases without gl.readPixels
     this.blitToTransfer(width, height, this.albedoRt!.tex, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.albedo);
-    this.blitToTransfer(width, height, this.maskTex, 1, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.alpha);
+    this.blitToTransfer(width, height, this.maskTex!, 1, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.alpha);
     this.blitToTransfer(width, height, this.heightRt!.tex, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.height);
     this.blitToTransfer(width, height, this.normalTex!, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.normal);
     this.blitToTransfer(width, height, this.aoTex!, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.ao);
     this.blitToTransfer(width, height, this.heightRt!.tex, 2, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.roughness);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    this.textureVersion += 1;
+    const jfaSteps = Math.ceil(Math.log2(Math.max(2, Math.max(width, height))));
+    const payload: PBRRenderPayload = {
+      width,
+      height,
+      jfaSteps,
+      textureVersion: this.textureVersion,
+      dimensionsChanged,
+      canvases: this.getCanvases(),
+    };
+    this.lastPayload = payload;
+    for (const listener of this.listeners) {
+      listener(payload);
+    }
+    return payload;
   }
 
   /**
@@ -475,8 +544,14 @@ export class PBRPipeline {
 
     const gl = this.gl;
     this.disposeLiveTargets();
-    gl.deleteTexture(this.colorTex);
-    gl.deleteTexture(this.maskTex);
+    if (this.colorTex) {
+      gl.deleteTexture(this.colorTex);
+      this.colorTex = null;
+    }
+    if (this.maskTex) {
+      gl.deleteTexture(this.maskTex);
+      this.maskTex = null;
+    }
     gl.deleteVertexArray(this.quadVao);
     gl.deleteProgram(this.progJfaSeed);
     gl.deleteProgram(this.progJfaStep);
@@ -599,15 +674,21 @@ export class PBRPipeline {
     this.aoTex = null;
   }
 
-  private ensureLiveTargets(width: number, height: number): void {
-    if (this.liveWidth === width && this.liveHeight === height && this.jfaPing) {
-      return;
+  private ensureLiveTargets(width: number, height: number): boolean {
+    if (this.allocatedWidth === width && this.allocatedHeight === height && this.jfaPing) {
+      return false;
     }
-    this.disposeLiveTargets();
-    this.liveWidth = width;
-    this.liveHeight = height;
-
     const gl = this.gl;
+    this.disposeLiveTargets();
+    if (this.colorTex) gl.deleteTexture(this.colorTex);
+    if (this.maskTex) gl.deleteTexture(this.maskTex);
+
+    this.colorTex = this.createTexture2D(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+    this.maskTex = this.createTexture2D(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
+
+    this.allocatedWidth = width;
+    this.allocatedHeight = height;
+
     const jfaInternal = this.supportsFloatFbo ? gl.RGBA16F : gl.RGBA8;
     const jfaType = this.supportsFloatFbo ? gl.FLOAT : gl.UNSIGNED_BYTE;
 
@@ -627,6 +708,19 @@ export class PBRPipeline {
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.normalAoFbo = mrtFbo;
+
+    if (this.glCanvas.width !== width || this.glCanvas.height !== height) {
+      this.glCanvas.width = width;
+      this.glCanvas.height = height;
+    }
+    for (const entry of Object.values(this.transfers)) {
+      if (entry.canvas.width !== width || entry.canvas.height !== height) {
+        entry.canvas.width = width;
+        entry.canvas.height = height;
+        entry.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
+    }
+    return true;
   }
 
   private uploadCanvasTexture(tex: WebGLTexture, source: HTMLCanvasElement): void {
@@ -661,7 +755,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
-      this.maskTex,
+      this.maskTex!,
       ping,
       pong,
     );
@@ -691,10 +785,11 @@ export class PBRPipeline {
     let src = ping;
     let dst = pong;
 
+    const maxSide = Math.max(1, width, height);
     gl.useProgram(this.progJfaStep);
     gl.uniform2f(gl.getUniformLocation(this.progJfaStep, 'uTexelSize'), 1 / width, 1 / height);
-    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectX'), width);
-    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectY'), height);
+    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectX'), width / maxSide);
+    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectY'), height / maxSide);
     gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uWrapX'), wrapX ? 1 : 0);
     gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uWrapY'), wrapY ? 1 : 0);
     gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uUsePacked8'), usePacked8);
@@ -730,7 +825,7 @@ export class PBRPipeline {
       doc,
       width,
       height,
-      this.maskTex,
+      this.maskTex!,
       interiorTex,
       outFbo,
       usePacked8,
@@ -790,7 +885,7 @@ export class PBRPipeline {
       doc,
       width,
       height,
-      this.maskTex,
+      this.maskTex!,
       heightTex,
       outMrtFbo,
       wrapX,
@@ -854,7 +949,7 @@ export class PBRPipeline {
       doc,
       width,
       height,
-      this.colorTex,
+      this.colorTex!,
       exteriorTex,
       outFbo,
       usePacked8,
@@ -940,6 +1035,7 @@ export class PBRPipeline {
       target.canvas.height = height;
     }
     this.drawBlitToFbo(width, height, tex, channelMode, roughnessBase, heightTex, null);
+    target.ctx.setTransform(1, 0, 0, 1, 0, 0);
     target.ctx.clearRect(0, 0, width, height);
     target.ctx.drawImage(this.glCanvas, 0, 0, width, height);
   }

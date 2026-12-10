@@ -192,6 +192,8 @@ interface AppStoreState extends DocumentStoreSnapshot {
   updateStampParams: (id: NodeId, partial: Partial<PathStampNode['params']>) => void;
   updatePBR: (partial: Partial<PBRConfig>) => void;
   updateSkirtParams: (partial: Partial<SkirtParams>) => void;
+  setSkirtDisplayMode: (mode: 'hem-trim' | 'full-skirt') => void;
+  setCamera3DPreset: (preset: 'front-full' | 'hem-closeup' | 'backlight-sheer') => void;
   setViewport3DChannel: (channel: Viewport3DChannel) => void;
   hydrateRecoveredDocument: () => Promise<void>;
 }
@@ -976,19 +978,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setTileSize: (tileWidth, tileHeight) => {
-    const w = Math.max(64, Math.min(4096, Math.round(tileWidth)));
-    const h = Math.max(64, Math.min(4096, Math.round(tileHeight)));
     const sel = get().ephemeral.selectedIds;
-    documentStore.execute(
-      `Resize Tile ${w}×${h}`,
-      sel,
-      (draft) => {
-        draft.tileWidth = w;
-        draft.tileHeight = h;
-      },
-      sel,
-      'tile:resize',
-    );
+    documentStore.setTileSize(tileWidth, tileHeight, sel, 'tile:resize');
   },
 
   resetDocument: () => {
@@ -1386,6 +1377,27 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           ...state.viewport.skirtParams,
           ...partial,
         },
+      },
+    }));
+  },
+
+  setSkirtDisplayMode: (displayMode) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        skirtParams: {
+          ...state.viewport.skirtParams,
+          displayMode,
+        },
+      },
+    }));
+  },
+
+  setCamera3DPreset: (camera3DPreset) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        camera3DPreset,
       },
     }));
   },
