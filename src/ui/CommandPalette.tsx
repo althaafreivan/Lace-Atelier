@@ -67,15 +67,25 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 pt-20 backdrop-blur-xs"
+      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
+      className="fixed inset-0 flex items-start justify-center pt-20"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md overflow-hidden rounded-lg border border-zinc-700 bg-zinc-900 shadow-2xl"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          border: '1px solid var(--border-default)',
+          borderRadius: 'var(--radius-lg)',
+          color: 'var(--text-primary)',
+        }}
+        className="ui-popover w-full max-w-md overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2.5">
-          <Search className="h-4 w-4 text-zinc-400" />
+        <div
+          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+          className="flex items-center gap-2 px-3 py-2.5"
+        >
+          <Search size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
           <input
             ref={inputRef}
             type="text"
@@ -100,13 +110,14 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
               }
             }}
             placeholder="Type a command (e.g. Flatten, Export, Scallop, Reset Camera)..."
-            className="w-full bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            style={{ color: 'var(--text-primary)' }}
+            className="w-full bg-transparent text-[12px] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
         </div>
 
         <div className="max-h-72 overflow-y-auto p-1.5">
           {filtered.length === 0 && (
-            <div className="px-3 py-4 text-center text-xs text-zinc-500">
+            <div style={{ color: 'var(--text-muted)' }} className="px-3 py-4 text-center text-[11px]">
               No matching commands
             </div>
           )}
@@ -118,20 +129,36 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
                 type="button"
                 onClick={() => execute(cmd)}
                 onMouseEnter={() => setActiveIndex(idx)}
-                className={`flex w-full items-center justify-between rounded px-2.5 py-2 text-left text-xs transition ${
-                  active ? 'bg-violet-600/35 text-violet-100' : 'text-zinc-300'
-                }`}
+                style={{
+                  backgroundColor: active ? 'var(--accent-subtle)' : 'transparent',
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+                className="ui-control flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px]"
               >
                 <div className="flex items-center gap-2">
-                  <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                  <span
+                    style={{
+                      backgroundColor: 'var(--bg-control)',
+                      color: 'var(--text-secondary)',
+                      borderRadius: '3px',
+                    }}
+                    className="px-1.5 py-0.5 text-[10px]"
+                  >
                     {cmd.category}
                   </span>
                   <span>{cmd.label}</span>
                 </div>
                 {cmd.shortcut && (
-                  <span className="text-[10px] font-mono text-zinc-400">
+                  <kbd
+                    style={{
+                      color: 'var(--text-secondary)',
+                      fontFamily: 'var(--font-mono)',
+                    }}
+                    className="text-[10px]"
+                  >
                     {cmd.shortcut}
-                  </span>
+                  </kbd>
                 )}
               </button>
             );

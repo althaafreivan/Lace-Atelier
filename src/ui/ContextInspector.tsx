@@ -8,7 +8,6 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { getArchetypePreset } from '../engine/procedural/laceShui/presets';
 import type {
   BooleanOp,
   HandleMode,
@@ -17,40 +16,47 @@ import type {
 } from '../engine/document/schema';
 import { getBBoxForNodes } from '../engine/geometry/spatialIndex';
 import { isEmptyBBox } from '../engine/geometry/transform';
+import { getArchetypePreset } from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
 import { NodeInspector } from './NodeInspector';
 import { PBRSkirtInspector } from './PBRSkirtInspector';
+import {
+  CollapsibleSection,
+  FillSlider,
+  ScrubInput,
+  SegmentedControl,
+} from './primitives';
 
-const HANDLE_MODES: Array<{ mode: HandleMode; label: string }> = [
-  { mode: 'corner', label: 'Corner' },
-  { mode: 'mirrored', label: 'Mirrored' },
-  { mode: 'asymmetric', label: 'Asym' },
-  { mode: 'auto-smooth', label: 'Smooth' },
+const HANDLE_MODES: ReadonlyArray<{ id: HandleMode; label: string }> = [
+  { id: 'corner', label: 'Corner' },
+  { id: 'mirrored', label: 'Mirror' },
+  { id: 'asymmetric', label: 'Asym' },
+  { id: 'auto-smooth', label: 'Smooth' },
 ];
 
-const TAPER_PRESETS: Array<{ id: TaperPresetId; label: string }> = [
+const TAPER_PRESETS: ReadonlyArray<{ id: TaperPresetId; label: string }> = [
   { id: 'uniform', label: 'Uniform' },
   { id: 'leaf', label: 'Leaf' },
   { id: 'teardrop', label: 'Tear' },
   { id: 'ribbon', label: 'Ribbon' },
 ];
 
-const BOOL_OPS: Array<{ op: BooleanOp; label: string }> = [
-  { op: 'add', label: '+ Add' },
-  { op: 'subtract', label: '− Hole' },
-  { op: 'intersect', label: '∩ Clip' },
-  { op: 'exclude', label: '⊕ XOR' },
+const BOOL_OPS: ReadonlyArray<{ id: BooleanOp; label: string }> = [
+  { id: 'add', label: '+ Add' },
+  { id: 'subtract', label: '− Hole' },
+  { id: 'intersect', label: '∩ Clip' },
+  { id: 'exclude', label: '⊕ XOR' },
 ];
 
-const TILE_PRESETS: Array<{ label: string; w: number; h: number }> = [
-  { label: 'Trim 2:1', w: 1024, h: 512 },
-  { label: 'Wide 3:1', w: 1536, h: 512 },
-  { label: 'Square 1:1', w: 1024, h: 1024 },
+const TILE_PRESETS: ReadonlyArray<{ id: string; label: string; w: number; h: number }> = [
+  { id: '2:1', label: '2:1', w: 1024, h: 512 },
+  { id: '3:1', label: '3:1', w: 1536, h: 512 },
+  { id: '1:1', label: '1:1', w: 1024, h: 1024 },
 ];
 
-const SYM_MODES: Array<{ mode: SymmetryMode; label: string }> = [
-  { mode: 'frieze-p1m1', label: 'Frieze Mirror (p1m1)' },
+const SYM_MODES: ReadonlyArray<{ mode: SymmetryMode; label: string }> = [
   { mode: 'frieze-p1', label: 'Frieze Repeat (p1)' },
+  { mode: 'frieze-p1m1', label: 'Frieze Mirror (p1m1)' },
   { mode: 'frieze-p11g', label: 'Frieze Glide (p11g)' },
   { mode: 'wall-p1', label: 'Wallpaper Grid (p1)' },
   { mode: 'wall-p2mm', label: 'Wallpaper Mirror (p2mm)' },
@@ -59,13 +65,11 @@ const SYM_MODES: Array<{ mode: SymmetryMode; label: string }> = [
   { mode: 'none', label: 'None' },
 ];
 
-/**
- * Strict Context-Sensitive Right Inspector (SPEC_V2_OVERHAUL §B.2.4).
- * - In 2D Design: zero PBR synthesis or 3D garment clutter; max 8-10 active controls
- *   tailored to the active selection state (0 nodes / 1+ path / anchor / procedural).
- * - In 3D LookDev: exclusive 3D Garment, Skirt Geometry, & PBR Synthesis controls.
- * - In Split: clean tab toggle between Selection and 3D & PBR.
- */
+const SPLIT_TABS: ReadonlyArray<{ id: 'selection' | 'lookdev'; label: string }> = [
+  { id: 'selection', label: 'Selection' },
+  { id: 'lookdev', label: '3D & PBR' },
+];
+
 export function ContextInspector() {
   const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
@@ -74,9 +78,13 @@ export function ContextInspector() {
   const doc = useAppStore((s) => s.doc);
   const showGrid = useAppStore((s) => s.viewport.showGrid);
   const snapEnabled = useAppStore((s) => s.viewport.snapConfig.enabled);
+  const smartAxes = useAppStore((s) => s.viewport.snapConfig.snapToAxes);
 
   const [splitTab, setSplitTab] = useState<'selection' | 'lookdev'>('selection');
 
+  const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
+  const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
+  const cancelHistoryScrub = useAppStore((s) => s.cancelHistoryScrub);
   const setTileSize = useAppStore((s) => s.setTileSize);
   const setSymmetryMode = useAppStore((s) => s.setSymmetryMode);
   const updateSymmetry = useAppStore((s) => s.updateSymmetry);
@@ -84,6 +92,8 @@ export function ContextInspector() {
   const updateSnapConfig = useAppStore((s) => s.updateSnapConfig);
   const updateSelectedStyle = useAppStore((s) => s.updateSelectedStyle);
   const updateSelectedTransform = useAppStore((s) => s.updateSelectedTransform);
+  const updateSelectedDimensions = useAppStore((s) => s.updateSelectedDimensions);
+  const updateSelectedAnchorPos = useAppStore((s) => s.updateSelectedAnchorPos);
   const updateSelectedAnchorHandleMode = useAppStore((s) => s.updateSelectedAnchorHandleMode);
   const healDeleteSelectedAnchors = useAppStore((s) => s.healDeleteSelectedAnchors);
   const setNodeBooleanOp = useAppStore((s) => s.setNodeBooleanOp);
@@ -95,7 +105,15 @@ export function ContextInspector() {
 
   if (workspaceMode === '3d-lookdev') {
     return (
-      <aside className="flex h-full w-[264px] shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900/95 p-3">
+      <aside
+        style={{
+          width: '260px',
+          backgroundColor: 'var(--bg-panel)',
+          borderLeft: '1px solid var(--border-subtle)',
+          zIndex: 'var(--z-panels)',
+        }}
+        className="flex h-full shrink-0 flex-col overflow-y-auto"
+      >
         <PBRSkirtInspector />
       </aside>
     );
@@ -103,67 +121,99 @@ export function ContextInspector() {
 
   const showLookDevInSplit = workspaceMode === 'split' && splitTab === 'lookdev';
 
+  const renderFlatToggle = (active: boolean, label: string, onClick: () => void) => (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        height: 'var(--control-h)',
+        backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+        border: active
+          ? '1px solid var(--accent-border)'
+          : '1px solid transparent',
+        borderRadius: 'var(--radius-sm)',
+        color: active ? 'var(--accent)' : 'var(--text-secondary)',
+      }}
+      className="ui-control ui-btn-press flex items-center justify-center px-2 text-[11px] font-medium hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
+    >
+      {label}
+    </button>
+  );
+
   const render2DContext = () => {
     if (selectedIds.length === 0) {
       return (
-        <div className="flex flex-col gap-3 text-xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
-            Master Tile & Canvas
-          </div>
+        <div className="flex flex-col">
+          <CollapsibleSection title="Master Tile" defaultOpen>
+            <div className="grid grid-cols-3 gap-1">
+              {TILE_PRESETS.map((p) => {
+                const active = doc.tileWidth === p.w && doc.tileHeight === p.h;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`tile-preset-${p.id}`}
+                    onClick={() => setTileSize(p.w, p.h)}
+                    style={{
+                      height: 'var(--control-h)',
+                      backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      border: active
+                        ? '1px solid var(--accent-border)'
+                        : '1px solid transparent',
+                      borderRadius: 'var(--radius-sm)',
+                      color: active ? 'var(--accent)' : 'var(--text-primary)',
+                    }}
+                    className="ui-control ui-btn-press text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+                  >
+                    {p.label}
+                  </button>
+                );
+              })}
+            </div>
 
-          <div className="grid grid-cols-3 gap-1">
-            {TILE_PRESETS.map((p) => {
-              const active = doc.tileWidth === p.w && doc.tileHeight === p.h;
-              return (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => setTileSize(p.w, p.h)}
-                  className={`rounded border py-1 text-[10px] font-medium ${
-                    active
-                      ? 'border-cyan-400 bg-cyan-600/25 text-cyan-100'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
-                  }`}
-                >
-                  {p.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 text-[11px]">
-            <label className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-              <span className="text-zinc-400">W</span>
-              <input
-                type="number"
-                min={256}
-                max={2048}
-                step={64}
+            <div className="grid grid-cols-2 gap-1.5">
+              <ScrubInput
+                label="W"
                 value={doc.tileWidth}
-                onChange={(e) => setTileSize(Number(e.target.value) || 1024, doc.tileHeight)}
-                className="w-14 bg-transparent text-right text-zinc-100 outline-none"
-              />
-            </label>
-            <label className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-              <span className="text-zinc-400">H</span>
-              <input
-                type="number"
                 min={256}
                 max={2048}
                 step={64}
-                value={doc.tileHeight}
-                onChange={(e) => setTileSize(doc.tileWidth, Number(e.target.value) || 512)}
-                className="w-14 bg-transparent text-right text-zinc-100 outline-none"
+                defaultValue={1024}
+                unit="px"
+                onScrubStart={() => beginHistoryScrub('Resize Tile Width')}
+                onChange={(v) => setTileSize(v, doc.tileHeight)}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
               />
-            </label>
-          </div>
+              <ScrubInput
+                label="H"
+                value={doc.tileHeight}
+                min={256}
+                max={2048}
+                step={64}
+                defaultValue={512}
+                unit="px"
+                onScrubStart={() => beginHistoryScrub('Resize Tile Height')}
+                onChange={(v) => setTileSize(doc.tileWidth, v)}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
+            </div>
+          </CollapsibleSection>
 
-          <label className="flex flex-col gap-1 text-[11px]">
-            <span className="text-zinc-400">Symmetry Mode</span>
+          <CollapsibleSection title="Symmetry" defaultOpen>
             <select
+              aria-label="Symmetry Mode"
               value={doc.symmetry.mode}
               onChange={(e) => setSymmetryMode(e.target.value as SymmetryMode)}
-              className="rounded border border-zinc-700 bg-zinc-950 px-2 py-1 text-zinc-100"
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="px-2 text-[11px] outline-none focus:border-[var(--accent)]"
             >
               {SYM_MODES.map((s) => (
                 <option key={s.mode} value={s.mode}>
@@ -171,48 +221,39 @@ export function ContextInspector() {
                 </option>
               ))}
             </select>
-          </label>
 
-          <div className="text-[11px]">
-            <div className="mb-0.5 flex justify-between text-zinc-400">
-              <span>Ghost Tile Opacity</span>
-              <span className="tabular-nums">{Math.round(doc.symmetry.ghostOpacity * 100)}%</span>
-            </div>
-            <input
-              type="range"
-              min={0.1}
-              max={1}
-              step={0.05}
+            <FillSlider
+              label="Ghost Opacity"
               value={doc.symmetry.ghostOpacity}
-              onChange={(e) => updateSymmetry({ ghostOpacity: Number(e.target.value) })}
-              className="w-full accent-violet-500"
+              min={0.1}
+              max={1.0}
+              step={0.05}
+              defaultValue={0.65}
+              formatValue={(v) => `${Math.round(v * 100)}%`}
+              onScrubStart={() => beginHistoryScrub('Adjust Ghost Opacity')}
+              onChange={(v) => updateSymmetry({ ghostOpacity: v })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
             />
-          </div>
 
-          <div className="grid grid-cols-2 gap-1.5 border-t border-zinc-800 pt-2.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => updateSnapConfig({ enabled: !snapEnabled })}
-              className={`rounded border py-1.5 font-medium ${
-                snapEnabled
-                  ? 'border-cyan-500/70 bg-cyan-950/40 text-cyan-200'
-                  : 'border-zinc-800 bg-zinc-950 text-zinc-400'
-              }`}
-            >
-              Snap: {snapEnabled ? 'ON' : 'OFF'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowGrid(!showGrid)}
-              className={`rounded border py-1.5 font-medium ${
-                showGrid
-                  ? 'border-zinc-600 bg-zinc-800 text-zinc-100'
-                  : 'border-zinc-800 bg-zinc-950 text-zinc-400'
-              }`}
-            >
-              Grid: {showGrid ? 'ON' : 'OFF'}
-            </button>
-          </div>
+            {renderFlatToggle(
+              doc.symmetry.showAxes,
+              `Symmetry Axes: ${doc.symmetry.showAxes ? 'Visible' : 'Hidden'}`,
+              () => updateSymmetry({ showAxes: !doc.symmetry.showAxes }),
+            )}
+          </CollapsibleSection>
+
+          <CollapsibleSection title="Snapping" defaultOpen>
+            <div className="grid grid-cols-3 gap-1">
+              {renderFlatToggle(snapEnabled, 'Snap', () =>
+                updateSnapConfig({ enabled: !snapEnabled }),
+              )}
+              {renderFlatToggle(showGrid, 'Grid', () => setShowGrid(!showGrid))}
+              {renderFlatToggle(smartAxes, 'Guides', () =>
+                updateSnapConfig({ snapToAxes: !smartAxes }),
+              )}
+            </div>
+          </CollapsibleSection>
         </div>
       );
     }
@@ -220,7 +261,7 @@ export function ContextInspector() {
     const primary = doc.nodes[selectedIds[0]];
     if (!primary) return null;
 
-    // Context 3: Anchor Selected in Node Edit mode
+    // Anchor Selected in Node Edit mode
     if (
       activeTool === 'node-edit' &&
       selectedAnchorIds.length > 0 &&
@@ -228,99 +269,132 @@ export function ContextInspector() {
     ) {
       const selAnc = primary.anchors.find((a) => selectedAnchorIds.includes(a.id));
       return (
-        <div className="flex flex-col gap-3 text-xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-            Anchor Node ({selectedAnchorIds.length})
-          </div>
-
-          <div className="grid grid-cols-4 gap-1">
-            {HANDLE_MODES.map(({ mode, label }) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => updateSelectedAnchorHandleMode(mode)}
-                className={`rounded border py-1 text-[10px] ${
-                  selAnc?.mode === mode
-                    ? 'border-sky-400 bg-sky-600/30 text-sky-100'
-                    : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        <CollapsibleSection title={`Node (${selectedAnchorIds.length})`} defaultOpen>
+          <SegmentedControl
+            ariaLabel="Anchor Handle Mode"
+            options={HANDLE_MODES}
+            value={selAnc?.mode ?? 'corner'}
+            onChange={(m) => updateSelectedAnchorHandleMode(m)}
+            size="sm"
+            fullWidth
+          />
 
           {selAnc && (
-            <div className="grid grid-cols-2 gap-2 text-[11px] tabular-nums">
-              <div className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300">
-                X: <span className="text-zinc-100">{selAnc.pos.x.toFixed(1)}</span>
-              </div>
-              <div className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-zinc-300">
-                Y: <span className="text-zinc-100">{selAnc.pos.y.toFixed(1)}</span>
-              </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <ScrubInput
+                label="X"
+                value={selAnc.pos.x}
+                step={0.5}
+                precision={1}
+                onScrubStart={() => beginHistoryScrub('Adjust Anchor X')}
+                onChange={(x) => updateSelectedAnchorPos({ x })}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
+              <ScrubInput
+                label="Y"
+                value={selAnc.pos.y}
+                step={0.5}
+                precision={1}
+                onScrubStart={() => beginHistoryScrub('Adjust Anchor Y')}
+                onChange={(y) => updateSelectedAnchorPos({ y })}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
             </div>
           )}
 
           <button
             type="button"
             onClick={healDeleteSelectedAnchors}
-            className="flex items-center justify-center gap-1.5 rounded border border-rose-500/60 bg-rose-950/40 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-900/50"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'rgba(239, 68, 68, 0.14)',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--semantic-danger)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[rgba(239,68,68,0.22)]"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Heal Delete Anchor</span>
+            <Trash2 size={13} strokeWidth={1.5} />
+            <span>Heal Delete</span>
           </button>
-        </div>
+        </CollapsibleSection>
       );
     }
 
-    // Context 4a: Live Procedural Lace-Shui Node selected
+    // Live Procedural Lace-Shui Node selected
     if (primary.type === 'procedural-laceshui') {
       const preset = getArchetypePreset(primary.params.archetype);
       const setLaceShuiOpen = useAppStore.getState().setLaceShuiOpen;
       const rollLaceShuiSeed = useAppStore.getState().rollLaceShuiSeed;
       const bakeLaceShuiToLayers = useAppStore.getState().bakeLaceShuiToLayers;
       return (
-        <div className="flex flex-col gap-3 text-xs">
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Live Lace-Shui</span>
-          </div>
-          <div className="rounded border border-zinc-800 bg-zinc-950/75 p-2.5 text-[11px]">
-            <div className="font-semibold text-zinc-100">{preset.name}</div>
-            <div className="mt-1 font-mono text-[10px] text-zinc-400">
+        <CollapsibleSection title="Live Lace-Shui" defaultOpen>
+          <div className="flex flex-col gap-0.5 py-0.5 text-[11px]">
+            <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+              {preset.name}
+            </span>
+            <span
+              style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
+              className="tabular-nums text-[10px]"
+            >
               Seed #{primary.params.seed} · {primary.params.archCount} Arches · α{' '}
               {primary.params.archPointiness.toFixed(2)}
-            </div>
+            </span>
           </div>
+
           <button
             type="button"
             onClick={rollLaceShuiSeed}
-            className="flex items-center justify-center gap-1.5 rounded border border-violet-500/50 bg-violet-950/50 py-1.5 text-[11px] font-medium text-violet-200 hover:bg-violet-900/50"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
           >
-            <Dices className="h-3.5 w-3.5" />
+            <Dices size={13} strokeWidth={1.5} />
             <span>Roll Seed</span>
           </button>
+
           <button
             type="button"
             onClick={() => setLaceShuiOpen(true)}
-            className="flex items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-800 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
           >
-            <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+            <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
             <span>Open Lace-Shui Studio</span>
           </button>
+
           <button
             type="button"
             onClick={bakeLaceShuiToLayers}
-            className="flex items-center justify-center gap-1.5 rounded bg-violet-600 py-1.5 text-[11px] font-semibold text-white hover:bg-violet-500"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              color: '#FFFFFF',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-semibold hover:bg-[var(--accent-hover)]"
           >
-            <Layers className="h-3.5 w-3.5" />
+            <Layers size={13} strokeWidth={1.5} />
             <span>Bake to Editable Layers</span>
           </button>
-        </div>
+        </CollapsibleSection>
       );
     }
 
-    // Context 4b: Procedural Node selected (legacy procedural-scallop / tulle / stamp)
+    // Legacy procedural node
     if (
       primary.type === 'procedural-scallop' ||
       primary.type === 'procedural-tulle' ||
@@ -329,263 +403,358 @@ export function ContextInspector() {
       return <NodeInspector />;
     }
 
-    // Context 2: 1+ Path / Group selected (<= 8-10 focused controls)
     const bbox = getBBoxForNodes(doc, selectedIds);
     const boxW = isEmptyBBox(bbox) ? 0 : bbox.maxX - bbox.minX;
     const boxH = isEmptyBBox(bbox) ? 0 : bbox.maxY - bbox.minY;
+    const degRot = (primary.transform.rotation * 180) / Math.PI;
 
     return (
-      <div className="flex flex-col gap-3 text-xs">
-        <div className="flex items-center justify-between">
-          <span className="truncate text-[11px] font-semibold uppercase tracking-wider text-sky-300">
-            {selectedIds.length > 1 ? `${selectedIds.length} Layers` : primary.name}
-          </span>
-        </div>
-
-        {/* Quick Transform (X, Y, W, H, Rot) */}
-        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-          <label className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-            <span className="text-zinc-500">X</span>
-            <input
-              type="number"
-              value={Math.round(primary.transform.x)}
-              onChange={(e) =>
-                updateSelectedTransform({ x: Number(e.target.value) || 0 })
-              }
-              className="w-14 bg-transparent text-right text-zinc-100 outline-none"
+      <div className="flex flex-col">
+        <CollapsibleSection
+          title={selectedIds.length > 1 ? `Transform (${selectedIds.length})` : 'Transform'}
+          defaultOpen
+        >
+          <div className="grid grid-cols-2 gap-1.5">
+            <ScrubInput
+              label="X"
+              value={primary.transform.x}
+              step={1}
+              precision={1}
+              onScrubStart={() => beginHistoryScrub('Move X')}
+              onChange={(x) => updateSelectedTransform({ x })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
             />
-          </label>
-          <label className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-2 py-1">
-            <span className="text-zinc-500">Y</span>
-            <input
-              type="number"
-              value={Math.round(primary.transform.y)}
-              onChange={(e) =>
-                updateSelectedTransform({ y: Number(e.target.value) || 0 })
-              }
-              className="w-14 bg-transparent text-right text-zinc-100 outline-none"
+            <ScrubInput
+              label="Y"
+              value={primary.transform.y}
+              step={1}
+              precision={1}
+              onScrubStart={() => beginHistoryScrub('Move Y')}
+              onChange={(y) => updateSelectedTransform({ y })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
             />
-          </label>
-          <div className="rounded border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-zinc-400">
-            W <span className="float-right text-zinc-200">{Math.round(boxW)}</span>
-          </div>
-          <div className="rounded border border-zinc-800 bg-zinc-950/70 px-2 py-1 text-zinc-400">
-            H <span className="float-right text-zinc-200">{Math.round(boxH)}</span>
-          </div>
-        </div>
-
-        <label className="flex items-center justify-between rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-[11px]">
-          <span className="text-zinc-400">Rotation</span>
-          <div className="flex items-center gap-1">
-            <input
-              type="number"
-              value={Math.round((primary.transform.rotation * 180) / Math.PI)}
-              onChange={(e) =>
-                updateSelectedTransform({
-                  rotation: ((Number(e.target.value) || 0) * Math.PI) / 180,
-                })
-              }
-              className="w-12 bg-transparent text-right text-zinc-100 outline-none"
+            <ScrubInput
+              label="W"
+              value={boxW}
+              min={4}
+              max={4096}
+              step={1}
+              precision={0}
+              onScrubStart={() => beginHistoryScrub('Resize Width')}
+              onChange={(width) => updateSelectedDimensions({ width })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
             />
-            <span className="text-zinc-500">°</span>
+            <ScrubInput
+              label="H"
+              value={boxH}
+              min={4}
+              max={4096}
+              step={1}
+              precision={0}
+              onScrubStart={() => beginHistoryScrub('Resize Height')}
+              onChange={(height) => updateSelectedDimensions({ height })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
+            />
           </div>
-        </label>
+          <ScrubInput
+            label="Rot"
+            value={degRot}
+            min={-360}
+            max={360}
+            step={1}
+            precision={1}
+            unit="°"
+            defaultValue={0}
+            onScrubStart={() => beginHistoryScrub('Rotate Selection')}
+            onChange={(deg) => updateSelectedTransform({ rotation: (deg * Math.PI) / 180 })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
+        </CollapsibleSection>
 
-        {/* Fill, Stroke & Taper Preset */}
-        <div className="flex flex-col gap-1.5 border-t border-zinc-800 pt-2 text-[11px]">
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-1.5 text-zinc-300">
+        <CollapsibleSection title="Appearance" defaultOpen>
+          <div className="grid grid-cols-[auto_1fr] items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
               <input
                 type="checkbox"
                 checked={primary.style.fillEnabled}
                 onChange={(e) => updateSelectedStyle({ fillEnabled: e.target.checked })}
-                className="accent-sky-500"
+                style={{ accentColor: 'var(--accent)' }}
               />
-              Fill
+              <span>Fill</span>
             </label>
-            <input
-              type="color"
-              value={primary.style.fillColor}
-              onChange={(e) => updateSelectedStyle({ fillColor: e.target.value })}
-              className="h-5 w-8 cursor-pointer rounded border border-zinc-700 bg-transparent"
-            />
+            <div className="flex items-center justify-end gap-1.5">
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                {primary.style.fillColor.toUpperCase()}
+              </span>
+              <input
+                type="color"
+                aria-label="Fill Color"
+                value={primary.style.fillColor}
+                onChange={(e) => updateSelectedStyle({ fillColor: e.target.value })}
+                style={{
+                  width: '26px',
+                  height: '20px',
+                  border: '1px solid var(--border-default)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+                className="cursor-pointer bg-transparent p-0"
+              />
+            </div>
           </div>
 
-          <div className="flex items-center justify-between">
-            <label className="flex items-center gap-1.5 text-zinc-300">
+          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5">
+            <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
               <input
                 type="checkbox"
                 checked={primary.style.strokeEnabled}
                 onChange={(e) => updateSelectedStyle({ strokeEnabled: e.target.checked })}
-                className="accent-sky-500"
+                style={{ accentColor: 'var(--accent)' }}
               />
-              Stroke
+              <span>Stroke</span>
             </label>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="number"
-                min={0.5}
-                max={64}
-                step={0.5}
-                value={primary.style.strokeWidth}
-                onChange={(e) =>
-                  updateSelectedStyle({ strokeWidth: Math.max(0.5, Number(e.target.value) || 1) })
-                }
-                className="w-12 rounded border border-zinc-700 bg-zinc-950 px-1 py-0.5 text-right text-zinc-100"
-              />
-              <input
-                type="color"
-                value={primary.style.strokeColor}
-                onChange={(e) => updateSelectedStyle({ strokeColor: e.target.value })}
-                className="h-5 w-8 cursor-pointer rounded border border-zinc-700 bg-transparent"
-              />
-            </div>
-          </div>
-
-          {primary.type === 'path' && (
-            <div className="grid grid-cols-4 gap-1 pt-0.5">
-              {TAPER_PRESETS.map(({ id, label }) => {
-                const active = (primary.taperPreset ?? 'uniform') === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setSelectedTaperPreset(id)}
-                    className={`rounded border py-1 text-[10px] ${
-                      active
-                        ? 'border-sky-400 bg-sky-600/25 text-sky-100'
-                        : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {primary.type === 'path' && primary.cornerRadius !== undefined && (
-            <div>
-              <div className="flex justify-between text-zinc-400">
-                <span>Corner Radius</span>
-                <span className="tabular-nums">{Math.round(primary.cornerRadius)}px</span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={120}
-                step={1}
-                value={primary.cornerRadius}
-                onChange={(e) => setSelectedCornerRadius(Number(e.target.value))}
-                className="w-full accent-sky-400"
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Single Compact PBR Elevation + Boolean Op */}
-        <div className="flex flex-col gap-2 border-t border-zinc-800 pt-2 text-[11px]">
-          <div>
-            <div className="mb-0.5 flex justify-between text-zinc-400">
-              <span>Elevation (Relief)</span>
-              <span className="tabular-nums">{primary.style.elevation.toFixed(2)}</span>
-            </div>
+            <ScrubInput
+              label="S"
+              value={primary.style.strokeWidth}
+              min={0.5}
+              max={64}
+              step={0.5}
+              precision={1}
+              unit="px"
+              defaultValue={2}
+              onScrubStart={() => beginHistoryScrub('Stroke Width')}
+              onChange={(strokeWidth) => updateSelectedStyle({ strokeWidth })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
+            />
             <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={primary.style.elevation}
-              onChange={(e) => updateSelectedStyle({ elevation: parseFloat(e.target.value) })}
-              className="w-full accent-violet-500"
+              type="color"
+              aria-label="Stroke Color"
+              value={primary.style.strokeColor}
+              onChange={(e) => updateSelectedStyle({ strokeColor: e.target.value })}
+              style={{
+                width: '26px',
+                height: '20px',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+              className="cursor-pointer bg-transparent p-0"
             />
           </div>
 
-          <div className="grid grid-cols-4 gap-1">
-            {BOOL_OPS.map(({ op, label }) => (
-              <button
-                key={op}
-                type="button"
-                onClick={() => setNodeBooleanOp(primary.id, op)}
-                className={`rounded border py-1 text-[10px] font-medium ${
-                  primary.booleanOp === op
-                    ? op === 'subtract'
-                      ? 'border-rose-400 bg-rose-600/40 text-white'
-                      : 'border-violet-400 bg-violet-600/35 text-violet-100'
-                    : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+          <FillSlider
+            label="Opacity"
+            value={primary.style.opacity}
+            min={0}
+            max={1}
+            step={0.05}
+            defaultValue={1}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onScrubStart={() => beginHistoryScrub('Adjust Opacity')}
+            onChange={(opacity) => updateSelectedStyle({ opacity })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
-        {/* Quick Vector Actions */}
-        <div className="grid grid-cols-2 gap-1.5 border-t border-zinc-800 pt-2 text-[10px]">
-          <button
-            type="button"
-            onClick={() => offsetSelectedPath(10, 'round')}
-            className="rounded border border-zinc-700 bg-zinc-950 py-1.5 text-zinc-200 hover:border-cyan-500"
-          >
-            Offset +10px
-          </button>
-          <button
-            type="button"
-            disabled={selectedIds.length < 2}
-            onClick={flattenSelectedBoolean}
-            className="flex items-center justify-center gap-1 rounded border border-zinc-700 bg-zinc-950 py-1.5 text-amber-200 hover:border-amber-500 disabled:opacity-40"
-          >
-            <Combine className="h-3 w-3" />
-            <span>Flatten</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => flipSelectedNodes('h')}
-            className="flex items-center justify-center gap-1 rounded border border-zinc-700 bg-zinc-950 py-1.5 text-zinc-200 hover:border-zinc-600"
-          >
-            <FlipHorizontal2 className="h-3 w-3" />
-            <span>Flip H</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => flipSelectedNodes('v')}
-            className="flex items-center justify-center gap-1 rounded border border-zinc-700 bg-zinc-950 py-1.5 text-zinc-200 hover:border-zinc-600"
-          >
-            <FlipVertical2 className="h-3 w-3" />
-            <span>Flip V</span>
-          </button>
-        </div>
+          <FillSlider
+            label="Elevation"
+            value={primary.style.elevation}
+            min={0}
+            max={1}
+            step={0.05}
+            precision={2}
+            defaultValue={0.75}
+            onScrubStart={() => beginHistoryScrub('Adjust Relief Elevation')}
+            onChange={(elevation) => updateSelectedStyle({ elevation })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
+
+          {primary.type === 'path' && primary.cornerRadius !== undefined && (
+            <FillSlider
+              label="Corner Radius"
+              value={primary.cornerRadius}
+              min={0}
+              max={120}
+              step={1}
+              unit="px"
+              defaultValue={0}
+              onScrubStart={() => beginHistoryScrub('Corner Radius')}
+              onChange={(r) => setSelectedCornerRadius(r)}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
+            />
+          )}
+        </CollapsibleSection>
+
+        <CollapsibleSection title="Actions" defaultOpen>
+          <SegmentedControl
+            ariaLabel="Boolean Operation"
+            options={BOOL_OPS}
+            value={primary.booleanOp}
+            onChange={(op) => setNodeBooleanOp(primary.id, op)}
+            size="sm"
+            fullWidth
+          />
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => offsetSelectedPath(10, 'round')}
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press text-[11px] hover:bg-[var(--bg-control-hover)]"
+            >
+              Offset +10px
+            </button>
+            <button
+              type="button"
+              disabled={selectedIds.length < 2}
+              onClick={flattenSelectedBoolean}
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            >
+              <Combine size={12} strokeWidth={1.5} />
+              <span>Boolean</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => flipSelectedNodes('h')}
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--bg-control-hover)]"
+            >
+              <FlipHorizontal2 size={12} strokeWidth={1.5} />
+              <span>Flip H</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => flipSelectedNodes('v')}
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[11px] hover:bg-[var(--bg-control-hover)]"
+            >
+              <FlipVertical2 size={12} strokeWidth={1.5} />
+              <span>Flip V</span>
+            </button>
+          </div>
+        </CollapsibleSection>
+
+        <CollapsibleSection title="Advanced Stroke" defaultOpen={false}>
+          {primary.type === 'path' && (
+            <SegmentedControl
+              ariaLabel="Stroke Taper Preset"
+              options={TAPER_PRESETS}
+              value={primary.taperPreset ?? 'uniform'}
+              onChange={setSelectedTaperPreset}
+              size="sm"
+              fullWidth
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <select
+              aria-label="Stroke Cap"
+              value={primary.style.strokeCap}
+              onChange={(e) =>
+                updateSelectedStyle({
+                  strokeCap: e.target.value as 'round' | 'butt' | 'square',
+                })
+              }
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="px-2 text-[11px] outline-none"
+            >
+              <option value="round">Cap: Round</option>
+              <option value="butt">Cap: Butt</option>
+              <option value="square">Cap: Square</option>
+            </select>
+
+            <select
+              aria-label="Stroke Join"
+              value={primary.style.strokeJoin}
+              onChange={(e) =>
+                updateSelectedStyle({
+                  strokeJoin: e.target.value as 'round' | 'miter' | 'bevel',
+                })
+              }
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="px-2 text-[11px] outline-none"
+            >
+              <option value="round">Join: Round</option>
+              <option value="miter">Join: Miter</option>
+              <option value="bevel">Join: Bevel</option>
+            </select>
+          </div>
+
+          <FillSlider
+            label="Thread Roundness"
+            value={primary.style.threadRoundness}
+            min={0}
+            max={1}
+            step={0.05}
+            precision={2}
+            defaultValue={0.85}
+            onScrubStart={() => beginHistoryScrub('Thread Roundness')}
+            onChange={(threadRoundness) => updateSelectedStyle({ threadRoundness })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
+        </CollapsibleSection>
       </div>
     );
   };
 
   return (
-    <aside className="flex h-full w-[264px] shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900/95 p-3">
+    <aside
+      style={{
+        width: '260px',
+        backgroundColor: 'var(--bg-panel)',
+        borderLeft: '1px solid var(--border-subtle)',
+        zIndex: 'var(--z-panels)',
+      }}
+      className="flex h-full shrink-0 flex-col overflow-y-auto"
+    >
       {workspaceMode === 'split' && (
-        <div className="mb-3 grid grid-cols-2 rounded border border-zinc-800 bg-zinc-950 p-0.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setSplitTab('selection')}
-            className={`rounded py-1 font-medium ${
-              splitTab === 'selection'
-                ? 'bg-sky-600/80 text-white'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Selection
-          </button>
-          <button
-            type="button"
-            onClick={() => setSplitTab('lookdev')}
-            className={`rounded py-1 font-medium ${
-              splitTab === 'lookdev'
-                ? 'bg-violet-600/80 text-white'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            3D & PBR
-          </button>
+        <div className="p-2.5">
+          <SegmentedControl
+            ariaLabel="Inspector Mode"
+            options={SPLIT_TABS}
+            value={splitTab}
+            onChange={setSplitTab}
+            size="sm"
+            fullWidth
+          />
         </div>
       )}
 

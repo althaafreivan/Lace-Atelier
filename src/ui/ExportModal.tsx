@@ -86,98 +86,148 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-lg border border-zinc-700 bg-zinc-900 p-4 text-xs shadow-2xl">
-        <div className="mb-3 flex items-center justify-between border-b border-zinc-800 pb-2.5">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            Production Export & Project I/O
-          </h2>
+    <div
+      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.72)' }}
+      className="fixed inset-0 flex items-center justify-center p-4"
+    >
+      <div
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          border: '1px solid var(--border-default)',
+          borderRadius: 'var(--radius-lg)',
+          color: 'var(--text-primary)',
+        }}
+        className="ui-popover w-full max-w-lg p-4 text-[12px]"
+      >
+        <div
+          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+          className="mb-3 flex items-center justify-between pb-2.5"
+        >
+          <h2 className="text-[13px] font-semibold">Production Export & Project I/O</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            style={{ color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }}
+            className="ui-control p-1 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-4 w-4" />
+            <X size={15} strokeWidth={1.5} />
           </button>
         </div>
 
         {/* Resolution */}
         <div className="mb-3">
-          <label className="mb-1.5 block font-medium text-zinc-300">
+          <div style={{ color: 'var(--text-secondary)' }} className="mb-1.5 text-[11px] font-medium">
             PBR Texture Resolution (longest edge)
-          </label>
+          </div>
           <div className="grid grid-cols-4 gap-1.5">
-            {RESOLUTIONS.map((res) => (
-              <button
-                key={res}
-                type="button"
-                onClick={() => setOptions((o) => ({ ...o, resolution: res }))}
-                className={`rounded border py-1.5 font-semibold transition ${
-                  options.resolution === res
-                    ? 'border-violet-400 bg-violet-600/30 text-violet-100'
-                    : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
-                }`}
-              >
-                {res}px
-              </button>
-            ))}
+            {RESOLUTIONS.map((res) => {
+              const active = options.resolution === res;
+              return (
+                <button
+                  key={res}
+                  type="button"
+                  onClick={() => setOptions((o) => ({ ...o, resolution: res }))}
+                  style={{
+                    height: '28px',
+                    backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                    border: active
+                      ? '1px solid var(--accent-border)'
+                      : '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: active ? 'var(--accent)' : 'var(--text-primary)',
+                  }}
+                  className="ui-control ui-btn-press tabular-nums text-[11px] font-medium"
+                >
+                  {res}px
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {/* Normal Convention & Height Bit Depth */}
         <div className="mb-3 grid grid-cols-2 gap-3">
           <div>
-            <label className="mb-1 block font-medium text-zinc-300">Normal Convention</label>
+            <div style={{ color: 'var(--text-secondary)' }} className="mb-1 text-[11px] font-medium">
+              Normal Convention
+            </div>
             <div className="grid grid-cols-2 gap-1">
-              {(['opengl', 'directx'] as const).map((fmt) => (
-                <button
-                  key={fmt}
-                  type="button"
-                  onClick={() => setOptions((o) => ({ ...o, normalFormat: fmt }))}
-                  className={`rounded border py-1 text-[11px] uppercase ${
-                    options.normalFormat === fmt
-                      ? 'border-sky-400 bg-sky-600/30 text-sky-100'
-                      : 'border-zinc-700 bg-zinc-950 text-zinc-400'
-                  }`}
-                >
-                  {fmt}
-                </button>
-              ))}
+              {(['opengl', 'directx'] as const).map((fmt) => {
+                const active = options.normalFormat === fmt;
+                return (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, normalFormat: fmt }))}
+                    style={{
+                      height: 'var(--control-h)',
+                      backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      border: active
+                        ? '1px solid var(--accent-border)'
+                        : '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                    className="ui-control text-[11px] font-medium uppercase"
+                  >
+                    {fmt}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block font-medium text-zinc-300">Height Bit Depth</label>
+            <div style={{ color: 'var(--text-secondary)' }} className="mb-1 text-[11px] font-medium">
+              Height Bit Depth
+            </div>
             <div className="grid grid-cols-2 gap-1">
-              {([8, 16] as const).map((depth) => (
-                <button
-                  key={depth}
-                  type="button"
-                  onClick={() => setOptions((o) => ({ ...o, heightBitDepth: depth }))}
-                  className={`rounded border py-1 text-[11px] ${
-                    options.heightBitDepth === depth
-                      ? 'border-sky-400 bg-sky-600/30 text-sky-100'
-                      : 'border-zinc-700 bg-zinc-950 text-zinc-400'
-                  }`}
-                >
-                  {depth}-bit Gray
-                </button>
-              ))}
+              {([8, 16] as const).map((depth) => {
+                const active = options.heightBitDepth === depth;
+                return (
+                  <button
+                    key={depth}
+                    type="button"
+                    onClick={() => setOptions((o) => ({ ...o, heightBitDepth: depth }))}
+                    style={{
+                      height: 'var(--control-h)',
+                      backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      border: active
+                        ? '1px solid var(--accent-border)'
+                        : '1px solid var(--border-subtle)',
+                      borderRadius: 'var(--radius-sm)',
+                      color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                    }}
+                    className="ui-control text-[11px] font-medium"
+                  >
+                    {depth}-bit Gray
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
 
         {/* Channel Checklist */}
         <div className="mb-3">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="font-medium text-zinc-300">Channels Included in ZIP</span>
-            <span className="text-[11px] text-zinc-400">
+          <div className="mb-1.5 flex items-center justify-between text-[11px]">
+            <span style={{ color: 'var(--text-secondary)' }} className="font-medium">
+              Channels Included in ZIP
+            </span>
+            <span style={{ color: 'var(--text-secondary)' }} className="tabular-nums">
               Est. Bundle: {estimateExportSizeMB(doc, options)}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-1.5 rounded border border-zinc-800 bg-zinc-950/70 p-2">
+          <div
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+            }}
+            className="grid grid-cols-2 gap-1.5 p-2 text-[11px]"
+          >
             {CHANNELS.map((ch) => (
-              <label key={ch.id} className="flex items-center gap-2 text-zinc-300">
+              <label key={ch.id} className="flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                 <input
                   type="checkbox"
                   checked={options.channels[ch.id]}
@@ -187,7 +237,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
                       channels: { ...o.channels, [ch.id]: e.target.checked },
                     }))
                   }
-                  className="accent-violet-500"
+                  style={{ accentColor: 'var(--accent)' }}
                 />
                 <span>{ch.label}</span>
               </label>
@@ -201,9 +251,15 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
             type="button"
             disabled={busy || !pipeline}
             onClick={() => void handleExportZip()}
-            className="flex items-center justify-center gap-2 rounded bg-violet-600 py-2 font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
+            style={{
+              height: '30px',
+              backgroundColor: 'var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              color: '#FFFFFF',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-2 text-[12px] font-semibold hover:bg-[var(--accent-hover)] disabled:opacity-45"
           >
-            <Download className="h-4 w-4" />
+            <Download size={14} strokeWidth={1.75} />
             <span>{busy ? 'Rendering...' : `Export ${options.resolution}px PBR ZIP`}</span>
           </button>
 
@@ -211,18 +267,32 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
             <button
               type="button"
               onClick={handleExportSvg}
-              className="flex items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-800 py-1.5 text-zinc-200 hover:bg-zinc-700"
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] hover:bg-[var(--bg-control-hover)]"
             >
-              <FileCode2 className="h-3.5 w-3.5 text-emerald-300" />
+              <FileCode2 size={13} strokeWidth={1.5} style={{ color: 'var(--semantic-success)' }} />
               <span>Export SVG</span>
             </button>
 
             <button
               type="button"
               onClick={() => void handleSaveProject()}
-              className="flex items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-800 py-1.5 text-zinc-200 hover:bg-zinc-700"
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] hover:bg-[var(--bg-control-hover)]"
             >
-              <Save className="h-3.5 w-3.5 text-sky-300" />
+              <Save size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
               <span>Save .laceproj</span>
             </button>
 
@@ -236,16 +306,31 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-800 py-1.5 text-zinc-200 hover:bg-zinc-700"
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] hover:bg-[var(--bg-control-hover)]"
             >
-              <FolderOpen className="h-3.5 w-3.5 text-amber-300" />
+              <FolderOpen size={13} strokeWidth={1.5} style={{ color: 'var(--semantic-hem)' }} />
               <span>Load .laceproj</span>
             </button>
           </div>
         </div>
 
         {statusMsg && (
-          <div className="mt-3 rounded border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[11px] text-emerald-300">
+          <div
+            style={{
+              backgroundColor: 'var(--bg-panel)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--semantic-success)',
+            }}
+            className="mt-3 px-2.5 py-1.5 text-[11px]"
+          >
             {statusMsg}
           </div>
         )}

@@ -58,7 +58,7 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
       const ctx = c.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#111219';
+      ctx.fillStyle = '#151518';
       ctx.fillRect(0, 0, w, h);
 
       // Highlight Master Tile span [0, tileWidth]
@@ -75,9 +75,9 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
       const maxWorld = (w - camera.panX) / camera.zoom;
       const firstSub = Math.floor(minWorld / subStep) * subStep;
 
-      ctx.strokeStyle = 'rgba(161, 161, 170, 0.45)';
-      ctx.fillStyle = '#a1a1aa';
-      ctx.font = '500 9px ui-monospace, SFMono-Regular, monospace';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillStyle = '#8E8E98';
+      ctx.font = '500 9px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
       ctx.textBaseline = 'top';
 
       for (let wx = firstSub; wx <= maxWorld; wx += subStep) {
@@ -107,7 +107,7 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
       const ctx = c.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#111219';
+      ctx.fillStyle = '#151518';
       ctx.fillRect(0, 0, w, h);
 
       const mStart = Math.max(0, camera.panY);
@@ -123,9 +123,9 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
       const maxWorld = (h - camera.panY) / camera.zoom;
       const firstSub = Math.floor(minWorld / subStep) * subStep;
 
-      ctx.strokeStyle = 'rgba(161, 161, 170, 0.45)';
-      ctx.fillStyle = '#a1a1aa';
-      ctx.font = '500 9px ui-monospace, SFMono-Regular, monospace';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillStyle = '#8E8E98';
+      ctx.font = '500 9px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
 
       for (let wy = firstSub; wy <= maxWorld; wy += subStep) {
         const sy = camera.panY + wy * camera.zoom;
@@ -194,9 +194,21 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
   return (
     <div ref={containerRef} className="relative flex h-full w-full flex-col overflow-hidden">
       {/* Top 20px Ruler Row */}
-      <div className="flex h-5 shrink-0 border-b border-zinc-800 bg-[#111219]">
+      <div
+        style={{
+          backgroundColor: 'var(--bg-panel)',
+          borderBottom: '1px solid var(--border-subtle)',
+          zIndex: 'var(--z-rulers)',
+        }}
+        className="flex h-5 shrink-0"
+      >
         <div
-          className="flex h-5 w-5 shrink-0 items-center justify-center border-r border-zinc-800 text-[8px] font-bold text-zinc-500 select-none"
+          style={{
+            borderRight: '1px solid var(--border-subtle)',
+            color: 'var(--text-muted)',
+            fontFamily: 'var(--font-mono)',
+          }}
+          className="flex h-5 w-5 shrink-0 items-center justify-center text-[8px] font-medium select-none"
           title="Tile Coordinates (px)"
         >
           px
@@ -217,16 +229,23 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
           data-testid="ruler-left"
           onPointerDown={(e) => startGuideDrag('x', e)}
           title="Drag right to add Vertical Guide"
-          className="w-5 shrink-0 cursor-ew-resize border-r border-zinc-800 bg-[#111219] select-none"
+          style={{
+            backgroundColor: 'var(--bg-panel)',
+            borderRight: '1px solid var(--border-subtle)',
+            zIndex: 'var(--z-rulers)',
+          }}
+          className="w-5 shrink-0 cursor-ew-resize select-none"
         />
         <div className="relative min-w-0 flex-1 overflow-hidden">
           {children}
           {dragPreview && dragPreview.screenOffset >= 0 && (
             <div
-              className="pointer-events-none absolute z-20 border-cyan-400/90"
+              className="pointer-events-none absolute"
               style={
                 dragPreview.axis === 'y'
                   ? {
+                      zIndex: 'var(--z-floating)',
+                      borderColor: 'var(--semantic-seam)',
                       left: 0,
                       right: 0,
                       top: `${dragPreview.screenOffset}px`,
@@ -234,6 +253,8 @@ export function CanvasRulers({ children }: CanvasRulersProps) {
                       borderTopStyle: 'dashed',
                     }
                   : {
+                      zIndex: 'var(--z-floating)',
+                      borderColor: 'var(--semantic-seam)',
                       top: 0,
                       bottom: 0,
                       left: `${dragPreview.screenOffset}px`,

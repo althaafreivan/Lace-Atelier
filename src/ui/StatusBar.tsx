@@ -1,23 +1,67 @@
 import type { ActiveTool } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
 
-const TOOL_HINTS: Record<ActiveTool, string> = {
-  select:
-    'Click/Marquee: Select | Shift+Drag: 45° Axis Lock | Alt+Drag: Duplicate | Ctrl: Bypass Snap | Esc: Clear',
-  'node-edit':
-    'Click/Marquee: Select Nodes | Drag Curve: Reshape | Dbl-Click Curve: Insert | Dbl-Click Node: Smooth/Corner | Del: Heal',
-  pen: 'Click: Corner | Drag: Curve | Click Last Node: Retract Handle | Shift: Lock 45° | Alt: Break | Space: Move | Enter/Esc: Finish',
-  curvature:
-    'Click: Smooth Spline | Alt+Click: Sharp Corner | Shift: Lock 45° | Click Start: Close | Enter/Esc: Finish',
-  line: 'Drag: Straight Line | Shift: Lock 45° | Alt: Draw from Center | Ctrl: Bypass Snap',
-  ellipse: 'Drag: Ellipse | Shift: Perfect Circle | Alt: Draw from Center',
-  rect: 'Drag: Rectangle | Shift: Perfect Square | Alt: Draw from Center',
-  petal: 'Drag: Lace Petal / Teardrop | Shift: Symmetric Square Proportions | Alt: Draw from Center',
-  brush: 'Drag: Stabilized Freehand Stroke | Shift: Straight Line Stroke',
-  'shape-builder':
-    'Drag Across Overlapping Regions: Union Merge | Alt+Click / Alt+Drag Region: Punch / Subtract Hole',
-  width: 'Click & Drag Perpendicular on Any Path: Taper / Vary Stroke Width Live',
-  stamp: 'Click any Path or Scallop Arch to attach Picot / Pearl / Eyelet stamps',
+interface ShortcutHint {
+  key?: string;
+  desc: string;
+}
+
+const TOOL_HINTS: Record<ActiveTool, ShortcutHint[]> = {
+  select: [
+    { desc: 'Click/Marquee Select' },
+    { key: 'Shift', desc: 'Axis Lock' },
+    { key: 'Alt', desc: 'Duplicate' },
+    { key: 'Ctrl', desc: 'Bypass Snap' },
+    { key: 'Esc', desc: 'Clear' },
+  ],
+  'node-edit': [
+    { desc: 'Drag Anchor/Curve' },
+    { key: 'Dbl-Click', desc: 'Insert/Toggle' },
+    { key: 'Del', desc: 'Heal Delete' },
+  ],
+  pen: [
+    { desc: 'Click Corner / Drag Curve' },
+    { key: 'Shift', desc: '45°' },
+    { key: 'Alt', desc: 'Break' },
+    { key: 'Space', desc: 'Move' },
+    { key: 'Esc', desc: 'Finish' },
+  ],
+  curvature: [
+    { desc: 'Smooth Spline' },
+    { key: 'Alt', desc: 'Sharp' },
+    { key: 'Shift', desc: '45°' },
+    { key: 'Esc', desc: 'Finish' },
+  ],
+  line: [
+    { desc: 'Drag Line' },
+    { key: 'Shift', desc: '45°' },
+    { key: 'Alt', desc: 'Center' },
+  ],
+  ellipse: [
+    { desc: 'Drag Ellipse' },
+    { key: 'Shift', desc: 'Circle' },
+    { key: 'Alt', desc: 'Center' },
+  ],
+  rect: [
+    { desc: 'Drag Rectangle' },
+    { key: 'Shift', desc: 'Square' },
+    { key: 'Alt', desc: 'Center' },
+  ],
+  petal: [
+    { desc: 'Drag Petal' },
+    { key: 'Shift', desc: 'Symmetric' },
+    { key: 'Alt', desc: 'Center' },
+  ],
+  brush: [
+    { desc: 'Freehand Stroke' },
+    { key: 'Shift', desc: 'Straight Line' },
+  ],
+  'shape-builder': [
+    { desc: 'Drag Regions: Union' },
+    { key: 'Alt', desc: 'Punch Hole' },
+  ],
+  width: [{ desc: 'Drag Path Perpendicular to Taper Width' }],
+  stamp: [{ desc: 'Click Path to Attach Picot / Pearl / Eyelet' }],
 };
 
 interface StatusBarProps {
@@ -28,38 +72,81 @@ interface StatusBarProps {
 export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
   const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
+  const tileWidth = useAppStore((s) => s.doc.tileWidth);
+  const tileHeight = useAppStore((s) => s.doc.tileHeight);
   const nodeCount = useAppStore((s) => Object.keys(s.doc.nodes).length);
-  const previewRes = useAppStore((s) => s.doc.pbr.previewResolution);
 
-  const hintText =
+  const hints: ShortcutHint[] =
     workspaceMode === '3d-lookdev'
-      ? '3D LookDev: Drag: Orbit | Right-Drag: Pan | Wheel: Zoom | Drop .glb/.obj to wrap custom garment mesh'
+      ? [
+          { desc: 'Drag Orbit' },
+          { key: 'Right-Drag', desc: 'Pan' },
+          { key: 'Wheel', desc: 'Zoom' },
+          { desc: 'Drop .glb/.obj' },
+        ]
       : TOOL_HINTS[activeTool];
 
   return (
-    <footer className="flex h-7 shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-900/95 px-3 text-[11px] text-zinc-400">
-      <div className="flex min-w-0 items-center gap-2.5 truncate">
-        <span className="rounded border border-sky-700/50 bg-sky-950/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
-          {workspaceMode === '3d-lookdev' ? '3D LOOKDEV' : activeTool}
+    <footer
+      style={{
+        height: '24px',
+        backgroundColor: 'var(--bg-panel)',
+        borderTop: '1px solid var(--border-subtle)',
+        color: 'var(--text-secondary)',
+        zIndex: 'var(--z-panels)',
+      }}
+      className="flex shrink-0 items-center justify-between px-3 text-[11px]"
+    >
+      <div className="flex min-w-0 items-center gap-2 truncate">
+        <span
+          style={{
+            backgroundColor: 'var(--bg-control)',
+            borderRadius: '3px',
+            color: 'var(--text-primary)',
+          }}
+          className="px-1.5 py-0.2 text-[10px] font-medium capitalize"
+        >
+          {workspaceMode === '3d-lookdev' ? '3D LookDev' : activeTool}
         </span>
-        <span className="truncate text-zinc-300">{hintText}</span>
+
+        <div className="flex min-w-0 items-center gap-2.5 truncate">
+          {hints.map((h, idx) => (
+            <span key={idx} className="inline-flex shrink-0 items-center gap-1">
+              {h.key && (
+                <kbd
+                  style={{
+                    backgroundColor: 'var(--bg-control)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: '3px',
+                    color: 'var(--text-primary)',
+                    fontFamily: 'var(--font-mono)',
+                  }}
+                  className="px-1 text-[10px]"
+                >
+                  {h.key}
+                </kbd>
+              )}
+              <span>{h.desc}</span>
+            </span>
+          ))}
+        </div>
       </div>
 
-      <div className="ml-4 flex shrink-0 items-center gap-3 tabular-nums">
+      <div className="tabular-nums ml-4 flex shrink-0 items-center gap-3">
         {cursorTilePos && (
-          <span>
-            X: <span className="text-zinc-200">{Math.round(cursorTilePos.x)}</span> Y:{' '}
-            <span className="text-zinc-200">{Math.round(cursorTilePos.y)}</span>
+          <span style={{ fontFamily: 'var(--font-mono)' }} className="text-[11px]">
+            X: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.x.toFixed(1)}</span>{' '}
+            Y: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.y.toFixed(1)}</span>
           </span>
         )}
-        <span>Zoom: {Math.round(zoom * 100)}%</span>
-        <span>Nodes: {nodeCount}</span>
         <span>
-          PBR: {previewRes}px ({floatFboActive ? 'RGBA16F' : 'RGBA8'})
+          {tileWidth}×{tileHeight}
         </span>
-        <span>{fps > 0 ? `${fps} FPS` : '60 FPS'}</span>
+        <span>Nodes: {nodeCount}</span>
+        <span title={floatFboActive ? 'RGBA16F Pipeline' : 'RGBA8 Fallback Pipeline'}>
+          {fps > 0 ? `${fps} FPS` : '60 FPS'}
+        </span>
       </div>
     </footer>
   );

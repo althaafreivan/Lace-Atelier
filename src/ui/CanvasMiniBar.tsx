@@ -3,8 +3,8 @@ import type { SymmetryMode } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
 
 const SYMMETRY_OPTIONS: Array<{ mode: SymmetryMode; label: string }> = [
-  { mode: 'frieze-p1m1', label: 'Frieze Mirror (p1m1)' },
   { mode: 'frieze-p1', label: 'Frieze Repeat (p1)' },
+  { mode: 'frieze-p1m1', label: 'Frieze Mirror (p1m1)' },
   { mode: 'frieze-p11g', label: 'Frieze Glide (p11g)' },
   { mode: 'wall-p1', label: 'Wallpaper Grid (p1)' },
   { mode: 'wall-p2mm', label: 'Wallpaper Mirror (p2mm)' },
@@ -18,10 +18,7 @@ interface CanvasMiniBarProps {
   onFitView: () => void;
 }
 
-/**
- * Floating top-center mini-bar inside 2D Canvas (SPEC_V2_OVERHAUL §B.2.5).
- */
-export function CanvasMiniBar({ onZoom100, onFitView }: CanvasMiniBarProps) {
+export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
   const mode = useAppStore((s) => s.doc.symmetry.mode);
   const seamOffset50 = useAppStore((s) => s.viewport.seamOffset50);
   const showHemLine = useAppStore((s) => s.viewport.showHemLine);
@@ -32,12 +29,29 @@ export function CanvasMiniBar({ onZoom100, onFitView }: CanvasMiniBarProps) {
   const setShowHemLine = useAppStore((s) => s.setShowHemLine);
 
   return (
-    <div className="absolute top-2.5 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-zinc-700/80 bg-zinc-900/92 px-2 py-1 text-[11px] shadow-lg backdrop-blur">
+    <div
+      style={{
+        top: '10px',
+        height: '30px',
+        zIndex: 'var(--z-floating)',
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-default)',
+        borderRadius: 'var(--radius-md)',
+      }}
+      className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]"
+    >
       <select
         aria-label="Symmetry Mode Quick Select"
         value={mode}
         onChange={(e) => setSymmetryMode(e.target.value as SymmetryMode)}
-        className="rounded border border-zinc-700 bg-zinc-950 px-1.5 py-0.5 text-[10px] text-zinc-200 outline-none focus:border-cyan-500"
+        style={{
+          height: '22px',
+          backgroundColor: 'var(--bg-control)',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          color: 'var(--text-primary)',
+        }}
+        className="px-1.5 text-[11px] outline-none focus:border-[var(--accent)]"
       >
         {SYMMETRY_OPTIONS.map((opt) => (
           <option key={opt.mode} value={opt.mode}>
@@ -46,19 +60,24 @@ export function CanvasMiniBar({ onZoom100, onFitView }: CanvasMiniBarProps) {
         ))}
       </select>
 
-      <div className="h-3.5 w-px bg-zinc-700" />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
 
       <button
         type="button"
         onClick={() => setSeamOffset50(!seamOffset50)}
         title="Shift seam to center of viewport for seamless edge editing"
-        className={`flex items-center gap-1 whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-medium transition ${
-          seamOffset50
-            ? 'border-cyan-400 bg-cyan-600/30 text-cyan-100'
-            : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
-        }`}
+        style={{
+          height: '22px',
+          backgroundColor: seamOffset50 ? 'var(--accent-subtle)' : 'var(--bg-control)',
+          border: seamOffset50
+            ? '1px solid var(--accent-border)'
+            : '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          color: seamOffset50 ? 'var(--semantic-seam)' : 'var(--text-secondary)',
+        }}
+        className="ui-control flex items-center gap-1 whitespace-nowrap px-2 text-[11px] font-medium hover:text-[var(--text-primary)]"
       >
-        <SplitSquareHorizontal className="h-3 w-3" />
+        <SplitSquareHorizontal size={12} strokeWidth={1.5} />
         <span>Offset 50%</span>
       </button>
 
@@ -66,34 +85,36 @@ export function CanvasMiniBar({ onZoom100, onFitView }: CanvasMiniBarProps) {
         type="button"
         onClick={() => setShowHemLine(!showHemLine)}
         title="Toggle 3D Skirt Hem Line Guide"
-        className={`flex items-center gap-1 whitespace-nowrap rounded border px-2 py-0.5 text-[10px] font-medium transition ${
-          showHemLine
-            ? 'border-amber-500/70 bg-amber-950/50 text-amber-200'
-            : 'border-zinc-700 bg-zinc-950 text-zinc-400 hover:border-zinc-600'
-        }`}
+        style={{
+          height: '22px',
+          backgroundColor: showHemLine ? 'rgba(245, 158, 11, 0.14)' : 'var(--bg-control)',
+          border: showHemLine
+            ? '1px solid rgba(245, 158, 11, 0.45)'
+            : '1px solid var(--border-subtle)',
+          borderRadius: 'var(--radius-sm)',
+          color: showHemLine ? 'var(--semantic-hem)' : 'var(--text-secondary)',
+        }}
+        className="ui-control flex items-center gap-1 whitespace-nowrap px-2 text-[11px] font-medium hover:text-[var(--text-primary)]"
       >
-        <Scissors className="h-3 w-3" />
-        <span>Hem</span>
+        <Scissors size={12} strokeWidth={1.5} />
+        <span>Hem Guide</span>
       </button>
 
-      <div className="h-3.5 w-px bg-zinc-700" />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
 
-      <button
-        type="button"
-        onClick={onZoom100}
-        title="Zoom 100%"
-        className="rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-zinc-200 hover:bg-zinc-800"
-      >
-        {Math.round(zoom * 100)}%
-      </button>
       <button
         type="button"
         onClick={onFitView}
-        title="Fit Master Tile (F / Ctrl+0)"
-        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800"
+        title="Click to Fit Master Tile to View (F / Ctrl+0)"
+        style={{
+          height: '22px',
+          borderRadius: 'var(--radius-sm)',
+          color: 'var(--text-primary)',
+        }}
+        className="ui-control tabular-nums flex items-center gap-1 px-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
       >
-        <Maximize2 className="h-3 w-3" />
-        <span>Fit</span>
+        <Maximize2 size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+        <span>{Math.round(zoom * 100)}%</span>
       </button>
     </div>
   );

@@ -26,30 +26,42 @@ export function FloatingContextBar() {
   const isSubtract = selectedIds.some((id) => nodes[id]?.booleanOp === 'subtract');
 
   return (
-    <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-900/92 px-1.5 py-1 text-[10px] shadow-lg backdrop-blur">
+    <div
+      style={{
+        bottom: '12px',
+        zIndex: 'var(--z-floating)',
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-default)',
+        borderRadius: 'var(--radius-md)',
+      }}
+      className="ui-popover absolute left-1/2 flex -translate-x-1/2 items-center gap-1 px-1.5 py-1 text-[11px]"
+    >
       <button
         type="button"
         onClick={toggleSelectedSubtract}
         title="Toggle Hole / Subtract Cutout"
-        className={`flex items-center gap-1 rounded px-2 py-1 font-medium transition ${
-          isSubtract
-            ? 'bg-rose-600 text-white'
-            : 'text-zinc-200 hover:bg-zinc-800'
-        }`}
+        style={{
+          height: '22px',
+          backgroundColor: isSubtract ? 'rgba(239, 68, 68, 0.16)' : 'transparent',
+          color: isSubtract ? 'var(--semantic-danger)' : 'var(--text-primary)',
+          borderRadius: 'var(--radius-sm)',
+        }}
+        className="ui-control flex items-center gap-1 px-2 font-medium hover:bg-[var(--bg-control-hover)]"
       >
-        <MinusCircle className="h-3 w-3" />
+        <MinusCircle size={12} strokeWidth={1.5} />
         <span>{isSubtract ? 'Hole ON' : 'Hole'}</span>
       </button>
 
-      <div className="h-3.5 w-px bg-zinc-700" />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
 
       <button
         type="button"
         onClick={duplicateSelectedNodes}
         title="Duplicate (Alt+Drag)"
-        className="flex items-center gap-1 rounded px-1.5 py-1 text-zinc-200 hover:bg-zinc-800"
+        style={{ height: '22px', color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+        className="ui-control flex items-center gap-1 px-1.5 hover:bg-[var(--bg-control-hover)]"
       >
-        <Copy className="h-3 w-3" />
+        <Copy size={12} strokeWidth={1.5} />
         <span className="hidden sm:inline">Dup</span>
       </button>
 
@@ -57,27 +69,30 @@ export function FloatingContextBar() {
         type="button"
         onClick={() => flipSelectedNodes('h')}
         title="Flip Horizontal"
-        className="rounded p-1 text-zinc-200 hover:bg-zinc-800"
+        style={{ height: '22px', color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+        className="ui-control flex items-center px-1.5 hover:bg-[var(--bg-control-hover)]"
       >
-        <FlipHorizontal2 className="h-3 w-3" />
+        <FlipHorizontal2 size={12} strokeWidth={1.5} />
       </button>
 
       <button
         type="button"
         onClick={() => flipSelectedNodes('v')}
         title="Flip Vertical"
-        className="rounded p-1 text-zinc-200 hover:bg-zinc-800"
+        style={{ height: '22px', color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+        className="ui-control flex items-center px-1.5 hover:bg-[var(--bg-control-hover)]"
       >
-        <FlipVertical2 className="h-3 w-3" />
+        <FlipVertical2 size={12} strokeWidth={1.5} />
       </button>
 
       <button
         type="button"
         onClick={alignSelectedCenter}
         title="Center in Master Tile"
-        className="rounded p-1 text-zinc-200 hover:bg-zinc-800"
+        style={{ height: '22px', color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+        className="ui-control flex items-center px-1.5 hover:bg-[var(--bg-control-hover)]"
       >
-        <AlignCenterHorizontal className="h-3 w-3" />
+        <AlignCenterHorizontal size={12} strokeWidth={1.5} />
       </button>
 
       {selectedIds.length >= 2 && (
@@ -85,22 +100,24 @@ export function FloatingContextBar() {
           type="button"
           onClick={flattenSelectedBoolean}
           title="Flatten Boolean via Clipper2"
-          className="flex items-center gap-1 rounded px-1.5 py-1 text-amber-300 hover:bg-zinc-800"
+          style={{ height: '22px', color: 'var(--semantic-hem)', borderRadius: 'var(--radius-sm)' }}
+          className="ui-control flex items-center gap-1 px-1.5 hover:bg-[var(--bg-control-hover)]"
         >
-          <Combine className="h-3 w-3" />
+          <Combine size={12} strokeWidth={1.5} />
           <span>Bake</span>
         </button>
       )}
 
-      <div className="h-3.5 w-px bg-zinc-700" />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
 
       <button
         type="button"
         onClick={deleteSelectedNodes}
         title="Delete Selected (Del)"
-        className="rounded p-1 text-rose-300 hover:bg-rose-950/60"
+        style={{ height: '22px', color: 'var(--semantic-danger)', borderRadius: 'var(--radius-sm)' }}
+        className="ui-control flex items-center px-1.5 hover:bg-[rgba(239,68,68,0.14)]"
       >
-        <Trash2 className="h-3 w-3" />
+        <Trash2 size={12} strokeWidth={1.5} />
       </button>
     </div>
   );

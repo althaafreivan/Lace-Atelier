@@ -1,13 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Brush,
-  ChevronRight,
   Circle,
   Combine,
-  Eye,
   Flower2,
   Grid3x3,
-  Magnet,
+  Layers,
   Minus,
   MousePointer2,
   MoveHorizontal,
@@ -20,17 +18,16 @@ import {
   Waves,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { ProTooltip } from './primitives';
 
 type FlyoutGroup = 'pen' | 'shapes' | 'generators' | null;
 
 export function ToolbarLeft() {
   const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const showGrid = useAppStore((s) => s.viewport.showGrid);
-  const snapEnabled = useAppStore((s) => s.viewport.snapConfig.enabled);
+  const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
 
   const setActiveTool = useAppStore((s) => s.setActiveTool);
-  const setShowGrid = useAppStore((s) => s.setShowGrid);
-  const updateSnapConfig = useAppStore((s) => s.updateSnapConfig);
+  const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
   const addScallopLayer = useAppStore((s) => s.addScallopLayer);
   const addTulleLayer = useAppStore((s) => s.addTulleLayer);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
@@ -40,6 +37,7 @@ export function ToolbarLeft() {
   const [lastShapeTool, setLastShapeTool] = useState<'line' | 'ellipse' | 'rect' | 'petal'>(
     'line',
   );
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const selectPenVariant = (tool: 'pen' | 'curvature') => {
     setLastPenTool(tool);
@@ -70,7 +68,23 @@ export function ToolbarLeft() {
     activeTool === 'rect' ||
     activeTool === 'petal';
 
-  const slotBtn = (
+  const startHoldFlyout = (flyout?: FlyoutGroup) => {
+    if (!flyout) return;
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = setTimeout(() => {
+      setOpenFlyout(flyout);
+      holdTimerRef.current = null;
+    }, 240);
+  };
+
+  const cancelHoldFlyout = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  const slotButton = (
     active: boolean,
     label: string,
     shortcut: string,
@@ -78,170 +92,244 @@ export function ToolbarLeft() {
     Icon: typeof MousePointer2,
     flyout?: FlyoutGroup,
   ) => (
-    <div className="relative">
+    <ProTooltip label={label} shortcut={shortcut} side="right">
       <button
         type="button"
         onClick={onClick}
+        onPointerDown={() => startHoldFlyout(flyout)}
+        onPointerUp={cancelHoldFlyout}
+        onPointerLeave={cancelHoldFlyout}
         onContextMenu={(e) => {
           if (flyout) {
             e.preventDefault();
             setOpenFlyout((cur) => (cur === flyout ? null : flyout));
           }
         }}
-        title={`${label} (${shortcut})`}
         aria-label={`${label} (${shortcut})`}
-        className={`relative flex h-8 w-8 items-center justify-center rounded border transition ${
-          active
-            ? 'border-sky-400 bg-sky-600/35 text-sky-100 shadow-xs'
-            : 'border-zinc-800 bg-zinc-950 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100'
-        }`}
+        style={{
+          width: '32px',
+          height: '32px',
+          borderRadius: 'var(--radius-sm)',
+          backgroundColor: active ? 'var(--accent-subtle)' : 'transparent',
+          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+          border: active ? '1px solid var(--accent-border)' : '1px solid transparent',
+        }}
+        className="ui-control ui-btn-press relative flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
       >
-        <Icon className="h-3.5 w-3.5" />
-        <span className="absolute right-0.5 bottom-0 text-[8px] font-bold text-zinc-500">
-          {shortcut}
-        </span>
+        <Icon size={16} strokeWidth={1.5} />
         {flyout && (
-          <ChevronRight
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenFlyout((cur) => (cur === flyout ? null : flyout));
+          <span
+            aria-hidden="true"
+            style={{
+              width: 0,
+              height: 0,
+              borderLeft: '4px solid transparent',
+              borderBottom: `4px solid ${active ? 'var(--accent)' : 'var(--text-muted)'}`,
             }}
-            className="absolute right-0 top-0.5 h-2.5 w-2.5 text-zinc-500 hover:text-zinc-200"
+            className="pointer-events-none absolute right-[3px] bottom-[3px]"
           />
         )}
       </button>
-    </div>
+    </ProTooltip>
   );
 
+  const flyoutStyle = {
+    zIndex: 'var(--z-popover)',
+    backgroundColor: 'var(--bg-elevated)',
+    border: '1px solid var(--border-default)',
+    borderRadius: 'var(--radius-md)',
+  };
+
   return (
-    <aside className="relative z-20 flex w-12 shrink-0 flex-col items-center gap-1.5 border-r border-zinc-800 bg-zinc-900/95 py-2">
-      {/* Slot 1: Select & Transform (V) */}
-      {slotBtn(activeTool === 'select', 'Select & Transform', 'V', () => {
-        setActiveTool('select');
-        setOpenFlyout(null);
-      }, MousePointer2)}
+    <aside
+      style={{
+        width: '44px',
+        backgroundColor: 'var(--bg-panel)',
+        borderRight: '1px solid var(--border-subtle)',
+        zIndex: 'var(--z-panels)',
+      }}
+      className="relative flex shrink-0 flex-col items-center gap-[4px] py-2"
+    >
+      {/* 1. Select & Transform (V) */}
+      {slotButton(
+        activeTool === 'select',
+        'Select & Transform',
+        'V',
+        () => {
+          setActiveTool('select');
+          setOpenFlyout(null);
+        },
+        MousePointer2,
+      )}
 
-      {/* Slot 2: Direct Node & Segment Edit (A) */}
-      {slotBtn(activeTool === 'node-edit', 'Direct Node & Segment Edit', 'A', () => {
-        setActiveTool('node-edit');
-        setOpenFlyout(null);
-      }, Pointer)}
+      {/* 2. Direct Node & Segment Edit (A) */}
+      {slotButton(
+        activeTool === 'node-edit',
+        'Direct Node & Segment Edit',
+        'A',
+        () => {
+          setActiveTool('node-edit');
+          setOpenFlyout(null);
+        },
+        Pointer,
+      )}
 
-      {/* Slot 3: Pen / Curvature Flyout */}
+      {/* 3. Pen / Curvature Flyout */}
       <div className="relative">
-        {slotBtn(
+        {slotButton(
           isPenActive,
           lastPenTool === 'curvature' ? 'Curvature Spline' : 'Bezier Pen',
           lastPenTool === 'curvature' ? 'C' : 'P',
-          () => selectPenVariant(lastPenTool),
+          () => {
+            if (isPenActive) {
+              setOpenFlyout((cur) => (cur === 'pen' ? null : 'pen'));
+            } else {
+              selectPenVariant(lastPenTool);
+            }
+          },
           PenIcon,
           'pen',
         )}
         {openFlyout === 'pen' && (
-          <div className="absolute top-0 left-10 z-40 flex w-44 flex-col rounded-md border border-zinc-700 bg-zinc-900 p-1 text-[11px] shadow-xl">
+          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-44 flex-col p-1 text-[11px]">
             <button
               type="button"
               onClick={() => selectPenVariant('pen')}
-              className={`flex items-center justify-between rounded px-2 py-1.5 text-left ${
-                activeTool === 'pen' ? 'bg-sky-600/30 text-sky-100' : 'text-zinc-200 hover:bg-zinc-800'
-              }`}
+              style={{
+                backgroundColor: activeTool === 'pen' ? 'var(--accent-subtle)' : 'transparent',
+                color: activeTool === 'pen' ? 'var(--accent)' : 'var(--text-primary)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
             >
               <span className="flex items-center gap-2">
-                <PenTool className="h-3.5 w-3.5" /> Classic Pen
+                <PenTool size={14} strokeWidth={1.5} /> Classic Pen
               </span>
-              <span className="text-[10px] text-zinc-500">P</span>
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                P
+              </span>
             </button>
             <button
               type="button"
               onClick={() => selectPenVariant('curvature')}
-              className={`flex items-center justify-between rounded px-2 py-1.5 text-left ${
-                activeTool === 'curvature'
-                  ? 'bg-sky-600/30 text-sky-100'
-                  : 'text-zinc-200 hover:bg-zinc-800'
-              }`}
+              style={{
+                backgroundColor: activeTool === 'curvature' ? 'var(--accent-subtle)' : 'transparent',
+                color: activeTool === 'curvature' ? 'var(--accent)' : 'var(--text-primary)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
             >
               <span className="flex items-center gap-2">
-                <Spline className="h-3.5 w-3.5" /> Curvature
+                <Spline size={14} strokeWidth={1.5} /> Curvature Tool
               </span>
-              <span className="text-[10px] text-zinc-500">C</span>
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                C
+              </span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Slot 4: Shapes Flyout (Line L, Ellipse O, Rect R, Petal S) */}
+      {/* 4. Shapes Flyout */}
       <div className="relative">
-        {slotBtn(
+        {slotButton(
           isShapeActive,
-          lastShapeTool === 'line'
-            ? 'Line Segment'
-            : lastShapeTool === 'ellipse'
-              ? 'Ellipse / Eyelet'
-              : lastShapeTool === 'rect'
-                ? 'Rectangle'
-                : 'Petal / Teardrop',
-          lastShapeTool === 'line'
-            ? 'L'
-            : lastShapeTool === 'ellipse'
-              ? 'O'
-              : lastShapeTool === 'rect'
-                ? 'R'
-                : 'S',
-          () => selectShapeVariant(lastShapeTool),
+          lastShapeTool === 'ellipse'
+            ? 'Ellipse / Eyelet'
+            : lastShapeTool === 'rect'
+              ? 'Rectangle'
+              : lastShapeTool === 'petal'
+                ? 'Lace Petal / Teardrop'
+                : 'Straight Line',
+          lastShapeTool === 'ellipse'
+            ? 'O'
+            : lastShapeTool === 'rect'
+              ? 'R'
+              : lastShapeTool === 'petal'
+                ? 'S'
+                : 'L',
+          () => {
+            if (isShapeActive) {
+              setOpenFlyout((cur) => (cur === 'shapes' ? null : 'shapes'));
+            } else {
+              selectShapeVariant(lastShapeTool);
+            }
+          },
           ShapeIcon,
           'shapes',
         )}
         {openFlyout === 'shapes' && (
-          <div className="absolute top-0 left-10 z-40 flex w-44 flex-col rounded-md border border-zinc-700 bg-zinc-900 p-1 text-[11px] shadow-xl">
+          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-44 flex-col p-1 text-[11px]">
             {(
               [
-                { id: 'line', label: 'Line Segment', key: 'L', Icon: Minus },
-                { id: 'ellipse', label: 'Ellipse / Eyelet', key: 'O', Icon: Circle },
-                { id: 'rect', label: 'Rectangle', key: 'R', Icon: Square },
-                { id: 'petal', label: 'Petal / Teardrop', key: 'S', Icon: Flower2 },
+                ['line', 'Line', 'L', Minus],
+                ['ellipse', 'Ellipse / Eyelet', 'O', Circle],
+                ['rect', 'Rectangle', 'R', Square],
+                ['petal', 'Petal / Teardrop', 'S', Flower2],
               ] as const
-            ).map(({ id, label, key, Icon: SubIcon }) => (
+            ).map(([toolId, label, key, SubIcon]) => (
               <button
-                key={id}
+                key={toolId}
                 type="button"
-                onClick={() => selectShapeVariant(id)}
-                className={`flex items-center justify-between rounded px-2 py-1.5 text-left ${
-                  activeTool === id
-                    ? 'bg-sky-600/30 text-sky-100'
-                    : 'text-zinc-200 hover:bg-zinc-800'
-                }`}
+                onClick={() => selectShapeVariant(toolId)}
+                style={{
+                  backgroundColor: activeTool === toolId ? 'var(--accent-subtle)' : 'transparent',
+                  color: activeTool === toolId ? 'var(--accent)' : 'var(--text-primary)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+                className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
               >
                 <span className="flex items-center gap-2">
-                  <SubIcon className="h-3.5 w-3.5" /> {label}
+                  <SubIcon size={14} strokeWidth={1.5} /> {label}
                 </span>
-                <span className="text-[10px] text-zinc-500">{key}</span>
+                <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                  {key}
+                </span>
               </button>
             ))}
           </div>
         )}
       </div>
 
-      {/* Slot 5: Stabilized Brush (B) */}
-      {slotBtn(activeTool === 'brush', 'Stabilized Brush', 'B', () => {
-        setActiveTool('brush');
-        setOpenFlyout(null);
-      }, Brush)}
+      {/* 5. Stabilized Brush (B) */}
+      {slotButton(
+        activeTool === 'brush',
+        'Stabilized Brush',
+        'B',
+        () => {
+          setActiveTool('brush');
+          setOpenFlyout(null);
+        },
+        Brush,
+      )}
 
-      {/* Slot 6: Shape Builder (M) */}
-      {slotBtn(activeTool === 'shape-builder', 'Shape Builder (Union / Alt-Punch)', 'M', () => {
-        setActiveTool('shape-builder');
-        setOpenFlyout(null);
-      }, Combine)}
+      {/* 6. Shape Builder (M) */}
+      {slotButton(
+        activeTool === 'shape-builder',
+        'Shape Builder (Union / Alt-Punch)',
+        'M',
+        () => {
+          setActiveTool('shape-builder');
+          setOpenFlyout(null);
+        },
+        Combine,
+      )}
 
-      {/* Slot 7: Stroke Width / Taper (W) */}
-      {slotBtn(activeTool === 'width', 'Stroke Width / Taper', 'W', () => {
-        setActiveTool('width');
-        setOpenFlyout(null);
-      }, MoveHorizontal)}
+      {/* 7. Stroke Width / Taper (W) */}
+      {slotButton(
+        activeTool === 'width',
+        'Stroke Width / Taper',
+        'W',
+        () => {
+          setActiveTool('width');
+          setOpenFlyout(null);
+        },
+        MoveHorizontal,
+      )}
 
-      {/* Slot 8: Lace Generators Flyout (Scallop, Tulle, Stamp G) */}
+      {/* 8. Generators Flyout (Lace-Shui, Scallop, Tulle, Stamp) */}
       <div className="relative">
-        {slotBtn(
+        {slotButton(
           activeTool === 'stamp',
           'Lace Generators & Picot Stamp',
           'G',
@@ -250,28 +338,30 @@ export function ToolbarLeft() {
           'generators',
         )}
         {openFlyout === 'generators' && (
-          <div className="absolute top-0 left-10 z-40 flex w-48 flex-col rounded-md border border-zinc-700 bg-zinc-900 p-1 text-[11px] shadow-xl">
+          <div style={flyoutStyle} className="ui-popover absolute top-0 left-10 flex w-48 flex-col p-1 text-[11px]">
             <button
               type="button"
               onClick={() => {
                 setLaceShuiOpen(true);
                 setOpenFlyout(null);
               }}
-              className="flex items-center gap-2 rounded px-2 py-1.5 text-left font-medium text-violet-200 hover:bg-zinc-800"
+              style={{ color: 'var(--accent)', borderRadius: 'var(--radius-sm)' }}
+              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left font-medium hover:bg-[var(--bg-control-hover)]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-violet-400" />
+              <Sparkles size={14} strokeWidth={1.5} />
               <span>Lace-Shui Studio...</span>
             </button>
-            <div className="my-1 h-px bg-zinc-800" />
+            <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
             <button
               type="button"
               onClick={() => {
                 addScallopLayer();
                 setOpenFlyout(null);
               }}
-              className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-amber-200 hover:bg-zinc-800"
+              style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
             >
-              <Waves className="h-3.5 w-3.5" />
+              <Waves size={14} strokeWidth={1.5} />
               <span>Add Scallop Arch</span>
             </button>
             <button
@@ -280,9 +370,10 @@ export function ToolbarLeft() {
                 addTulleLayer();
                 setOpenFlyout(null);
               }}
-              className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-sky-200 hover:bg-zinc-800"
+              style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+              className="ui-control flex items-center gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
             >
-              <Grid3x3 className="h-3.5 w-3.5" />
+              <Grid3x3 size={14} strokeWidth={1.5} />
               <span>Add Tulle Netting</span>
             </button>
             <button
@@ -291,47 +382,43 @@ export function ToolbarLeft() {
                 setActiveTool('stamp');
                 setOpenFlyout(null);
               }}
-              className={`flex items-center justify-between rounded px-2 py-1.5 text-left ${
-                activeTool === 'stamp'
-                  ? 'bg-sky-600/30 text-sky-100'
-                  : 'text-zinc-200 hover:bg-zinc-800'
-              }`}
+              style={{
+                backgroundColor: activeTool === 'stamp' ? 'var(--accent-subtle)' : 'transparent',
+                color: activeTool === 'stamp' ? 'var(--accent)' : 'var(--text-primary)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+              className="ui-control flex items-center justify-between px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
             >
               <span className="flex items-center gap-2">
-                <Stamp className="h-3.5 w-3.5" /> Path Stamp / Picot
+                <Stamp size={14} strokeWidth={1.5} /> Path Stamp / Picot
               </span>
-              <span className="text-[10px] text-zinc-500">G</span>
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }} className="text-[10px]">
+                G
+              </span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Snap & Grid toggles at bottom */}
-      <div className="mt-auto flex flex-col items-center gap-1 border-t border-zinc-800 pt-2">
-        <button
-          type="button"
-          onClick={() => updateSnapConfig({ enabled: !snapEnabled })}
-          title={`Smart Snap: ${snapEnabled ? 'ON' : 'OFF'}`}
-          className={`flex h-7 w-8 items-center justify-center rounded border ${
-            snapEnabled
-              ? 'border-cyan-500/60 bg-cyan-950/40 text-cyan-300'
-              : 'border-zinc-800 bg-zinc-950 text-zinc-500'
-          }`}
-        >
-          <Magnet className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowGrid(!showGrid)}
-          title={`Grid Overlay: ${showGrid ? 'ON' : 'OFF'}`}
-          className={`flex h-7 w-8 items-center justify-center rounded border ${
-            showGrid
-              ? 'border-zinc-600 bg-zinc-800 text-zinc-200'
-              : 'border-zinc-800 bg-zinc-950 text-zinc-500'
-          }`}
-        >
-          <Eye className="h-3.5 w-3.5" />
-        </button>
+      {/* Bottom: Toggle Layer Drawer */}
+      <div className="mt-auto pt-2">
+        <ProTooltip label="Toggle Layer Drawer" side="right">
+          <button
+            type="button"
+            onClick={() => setLayerDrawerOpen(!layerDrawerOpen)}
+            aria-label="Toggle Layers Drawer"
+            style={{
+              width: '32px',
+              height: '32px',
+              borderRadius: 'var(--radius-sm)',
+              backgroundColor: layerDrawerOpen ? 'var(--bg-control-active)' : 'transparent',
+              color: layerDrawerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+          >
+            <Layers size={16} strokeWidth={1.5} />
+          </button>
+        </ProTooltip>
       </div>
     </aside>
   );

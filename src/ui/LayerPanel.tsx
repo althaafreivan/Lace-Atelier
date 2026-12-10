@@ -1,24 +1,47 @@
 import { useState, type DragEvent } from 'react';
 import {
-  ChevronLeft,
   Combine,
   Eye,
   EyeOff,
+  Folder,
   FolderPlus,
-  GripVertical,
+  Grid3x3,
   Lock,
+  Plus,
+  Sparkles,
+  Spline,
+  Stamp,
   Unlock,
+  Waves,
 } from 'lucide-react';
 import type { BooleanOp, NodeId, SceneNode } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
 
 const OP_CYCLE: BooleanOp[] = ['add', 'subtract', 'intersect', 'exclude'];
-const OP_BADGE: Record<BooleanOp, { glyph: string; label: string; cls: string }> = {
-  add: { glyph: '+', label: 'Add (Union)', cls: 'border-violet-500/50 bg-violet-950/60 text-violet-200' },
-  subtract: { glyph: '−', label: 'Subtract (Hole)', cls: 'border-rose-500/60 bg-rose-950/70 text-rose-200' },
-  intersect: { glyph: '∩', label: 'Intersect', cls: 'border-cyan-500/60 bg-cyan-950/60 text-cyan-200' },
-  exclude: { glyph: '⊕', label: 'Exclude (XOR)', cls: 'border-amber-500/60 bg-amber-950/60 text-amber-200' },
+const OP_GLYPH: Record<BooleanOp, { glyph: string; label: string }> = {
+  add: { glyph: '+', label: 'Add (Union)' },
+  subtract: { glyph: '−', label: 'Subtract (Hole)' },
+  intersect: { glyph: '∩', label: 'Intersect' },
+  exclude: { glyph: '⊕', label: 'Exclude (XOR)' },
 };
+
+function NodeTypeGlyph({ node }: { node: SceneNode }) {
+  const color = 'var(--text-secondary)';
+  switch (node.type) {
+    case 'group':
+      return <Folder size={13} strokeWidth={1.5} style={{ color }} />;
+    case 'procedural-laceshui':
+      return <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />;
+    case 'procedural-scallop':
+      return <Waves size={13} strokeWidth={1.5} style={{ color }} />;
+    case 'procedural-tulle':
+      return <Grid3x3 size={13} strokeWidth={1.5} style={{ color }} />;
+    case 'procedural-stamp':
+      return <Stamp size={13} strokeWidth={1.5} style={{ color }} />;
+    default:
+      return <Spline size={13} strokeWidth={1.5} style={{ color }} />;
+  }
+}
 
 export function LayerPanel() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -31,9 +54,9 @@ export function LayerPanel() {
   const toggleNodeLock = useAppStore((s) => s.toggleNodeLock);
   const setNodeBooleanOp = useAppStore((s) => s.setNodeBooleanOp);
   const reorderRootNode = useAppStore((s) => s.reorderRootNode);
+  const addBlankPathLayer = useAppStore((s) => s.addBlankPathLayer);
   const groupSelectedNodes = useAppStore((s) => s.groupSelectedNodes);
   const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
-  const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
 
   const reversedRootIndices = rootIds
     .map((id, rootIdx) => ({ id, rootIdx }))
@@ -71,8 +94,9 @@ export function LayerPanel() {
   ) => {
     const isSelected = selectedIds.includes(node.id);
     const isRoot = rootIdx !== null;
-    const badge = OP_BADGE[node.booleanOp];
+    const opInfo = OP_GLYPH[node.booleanOp];
     const elevPct = Math.round(Math.max(0, Math.min(1, node.style.elevation)) * 100);
+    const isSubtract = node.booleanOp === 'subtract';
 
     return (
       <div key={node.id} className="flex flex-col">
@@ -82,66 +106,94 @@ export function LayerPanel() {
           onDragOver={(e) => isRoot && e.preventDefault()}
           onDrop={(e) => isRoot && handleDrop(rootIdx, e)}
           onClick={(e) => handleSelect(node.id, e.shiftKey)}
-          style={{ paddingLeft: `${6 + depth * 12}px` }}
-          className={`flex flex-col gap-1 rounded border px-1.5 py-1 text-[11px] transition ${
-            isSelected
-              ? 'border-sky-500/70 bg-sky-950/45 text-sky-100'
-              : 'border-zinc-800/70 bg-zinc-950/60 text-zinc-300 hover:border-zinc-700'
-          }`}
+          style={{
+            height: '28px',
+            paddingLeft: `${8 + depth * 12}px`,
+            paddingRight: '6px',
+            backgroundColor: isSelected ? 'var(--accent-subtle)' : 'transparent',
+            borderBottom: '1px solid transparent',
+            color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
+          }}
+          className="group ui-control flex items-center gap-1.5 text-[11px] hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
         >
-          <div className="flex items-center gap-1.5">
-            {isRoot && <GripVertical className="h-3 w-3 shrink-0 cursor-grab text-zinc-600" />}
+          {/* Boolean Op Badge */}
+          <button
+            type="button"
+            title={`${opInfo.label} — click to cycle`}
+            onClick={(e) => {
+              e.stopPropagation();
+              cycleBooleanOp(node.id, node.booleanOp);
+            }}
+            style={{
+              width: '16px',
+              height: '16px',
+              borderRadius: '3px',
+              backgroundColor: isSubtract ? 'rgba(239, 68, 68, 0.14)' : 'var(--bg-control)',
+              color: isSubtract ? 'var(--semantic-danger)' : 'var(--text-secondary)',
+            }}
+            className="flex shrink-0 items-center justify-center text-[10px] font-semibold"
+          >
+            {opInfo.glyph}
+          </button>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleNodeVisibility(node.id);
-              }}
-              className="text-zinc-400 hover:text-zinc-100"
-              title={node.visible ? 'Hide' : 'Show'}
-            >
-              {node.visible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3 text-zinc-600" />}
-            </button>
+          {/* Node Type Icon */}
+          <span className="shrink-0">
+            <NodeTypeGlyph node={node} />
+          </span>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                toggleNodeLock(node.id);
-              }}
-              className="text-zinc-400 hover:text-zinc-100"
-              title={node.locked ? 'Unlock' : 'Lock'}
-            >
-              {node.locked ? (
-                <Lock className="h-3 w-3 text-amber-400" />
-              ) : (
-                <Unlock className="h-3 w-3 text-zinc-600" />
-              )}
-            </button>
+          {/* Layer Name */}
+          <span className="min-w-0 flex-1 truncate font-medium">{node.name}</span>
 
-            <span className="min-w-0 flex-1 truncate font-medium">{node.name}</span>
-
-            <button
-              type="button"
-              title={`${badge.label} — click to cycle`}
-              onClick={(e) => {
-                e.stopPropagation();
-                cycleBooleanOp(node.id, node.booleanOp);
-              }}
-              className={`flex h-4 w-5 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${badge.cls}`}
-            >
-              {badge.glyph}
-            </button>
-          </div>
-
-          {/* Subtle Elevation Progress Indicator */}
-          <div className="h-0.5 w-full overflow-hidden rounded bg-zinc-800">
+          {/* Mini Elevation Bar 24x3px */}
+          <div
+            title={`Elevation ${elevPct}%`}
+            style={{
+              width: '24px',
+              height: '3px',
+              backgroundColor: 'var(--bg-control)',
+              borderRadius: '2px',
+            }}
+            className="shrink-0 overflow-hidden"
+          >
             <div
-              className="h-full bg-violet-400/70"
-              style={{ width: `${elevPct}%` }}
+              style={{
+                width: `${elevPct}%`,
+                height: '100%',
+                backgroundColor: isSubtract ? 'var(--semantic-danger)' : 'var(--text-secondary)',
+              }}
             />
           </div>
+
+          {/* Hover / Active Lock & Eye */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleNodeLock(node.id);
+            }}
+            title={node.locked ? 'Unlock' : 'Lock'}
+            style={{ color: node.locked ? 'var(--semantic-hem)' : 'var(--text-muted)' }}
+            className={`shrink-0 transition-opacity ${
+              node.locked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {node.locked ? <Lock size={12} strokeWidth={1.5} /> : <Unlock size={12} strokeWidth={1.5} />}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleNodeVisibility(node.id);
+            }}
+            title={node.visible ? 'Hide' : 'Show'}
+            style={{ color: node.visible ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+            className={`shrink-0 transition-opacity ${
+              !node.visible ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {node.visible ? <Eye size={12} strokeWidth={1.5} /> : <EyeOff size={12} strokeWidth={1.5} />}
+          </button>
         </div>
 
         {node.type === 'group' &&
@@ -155,45 +207,80 @@ export function LayerPanel() {
   };
 
   return (
-    <aside className="flex h-full w-56 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900/95">
-      <div className="flex items-center justify-between border-b border-zinc-800 px-2.5 py-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          Layers ({rootIds.length})
+    <aside
+      style={{
+        width: '216px',
+        backgroundColor: 'var(--bg-panel)',
+        borderRight: '1px solid var(--border-subtle)',
+        zIndex: 'var(--z-panels)',
+      }}
+      className="flex h-full shrink-0 flex-col"
+    >
+      <div
+        style={{
+          height: '32px',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+        className="flex shrink-0 items-center justify-between px-2.5"
+      >
+        <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
+          Layers
         </span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={addBlankPathLayer}
+            title="Add Path Layer"
+            style={{
+              height: '20px',
+              backgroundColor: 'var(--bg-control)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control flex items-center gap-0.5 px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)]"
+          >
+            <Plus size={11} strokeWidth={1.5} />
+            <span>Path</span>
+          </button>
           <button
             type="button"
             disabled={selectedIds.length < 2}
             onClick={groupSelectedNodes}
             title="Group Selected"
-            className="rounded border border-zinc-700 bg-zinc-800 p-1 text-zinc-200 hover:bg-zinc-700 disabled:opacity-35"
+            style={{
+              height: '20px',
+              backgroundColor: 'var(--bg-control)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control flex items-center gap-0.5 px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
           >
-            <FolderPlus className="h-3 w-3" />
+            <FolderPlus size={11} strokeWidth={1.5} />
+            <span>Group</span>
           </button>
-          <button
-            type="button"
-            disabled={selectedIds.length < 2}
-            onClick={flattenSelectedBoolean}
-            title="Flatten Boolean (Clipper2)"
-            className="rounded border border-zinc-700 bg-zinc-800 p-1 text-amber-200 hover:bg-zinc-700 disabled:opacity-35"
-          >
-            <Combine className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setLayerDrawerOpen(false)}
-            title="Collapse Layer Drawer"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
+          {selectedIds.length >= 2 && (
+            <button
+              type="button"
+              onClick={flattenSelectedBoolean}
+              title="Flatten Boolean (Clipper2)"
+              style={{
+                height: '20px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--semantic-hem)',
+              }}
+              className="ui-control flex items-center px-1 hover:bg-[var(--bg-control-hover)]"
+            >
+              <Combine size={11} strokeWidth={1.5} />
+            </button>
+          )}
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-1 overflow-y-auto p-2">
+      <div className="flex flex-1 flex-col overflow-y-auto py-1">
         {reversedRootIndices.length === 0 ? (
-          <div className="rounded border border-dashed border-zinc-800 p-3 text-center text-[11px] text-zinc-500">
-            Blank canvas. Draw with Pen (P), Shapes (L/O/R/S), or open Lace-Shui.
+          <div style={{ color: 'var(--text-muted)' }} className="px-3 py-6 text-center text-[11px]">
+            Empty document. Draw on canvas or open Lace-Shui.
           </div>
         ) : (
           reversedRootIndices.map(({ id, rootIdx }) => {

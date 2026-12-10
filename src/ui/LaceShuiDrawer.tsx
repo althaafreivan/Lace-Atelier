@@ -3,6 +3,7 @@ import { Dices, Layers, Sparkles, Wand2, X } from 'lucide-react';
 import { generateLaceShuiLayers } from '../engine/procedural/laceShui/laceShuiEngine';
 import { LACE_SHUI_ARCHETYPES } from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
+import { FillSlider, ScrubInput } from './primitives';
 
 export function LaceShuiDrawer() {
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
@@ -10,6 +11,9 @@ export function LaceShuiDrawer() {
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
 
+  const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
+  const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
+  const cancelHistoryScrub = useAppStore((s) => s.cancelHistoryScrub);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
   const selectLaceShuiArchetype = useAppStore((s) => s.selectLaceShuiArchetype);
   const updateLaceShuiParams = useAppStore((s) => s.updateLaceShuiParams);
@@ -27,36 +31,60 @@ export function LaceShuiDrawer() {
   return (
     <section
       aria-label="Lace-Shui Procedural Studio"
-      className="absolute top-[60px] left-3 z-30 flex max-h-[calc(100%-72px)] w-[296px] flex-col overflow-hidden rounded-xl border border-violet-500/45 bg-zinc-900/95 shadow-2xl backdrop-blur"
+      style={{
+        top: '50px',
+        left: '12px',
+        width: '292px',
+        maxHeight: 'calc(100% - 62px)',
+        zIndex: 'var(--z-popover)',
+        backgroundColor: 'var(--bg-elevated)',
+        border: '1px solid var(--border-default)',
+        borderRadius: 'var(--radius-lg)',
+      }}
+      className="ui-popover absolute flex flex-col overflow-hidden"
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-zinc-800 px-3 py-2">
+      <div
+        style={{
+          height: '32px',
+          borderBottom: '1px solid var(--border-subtle)',
+        }}
+        className="flex shrink-0 items-center justify-between px-3"
+      >
         <div className="flex items-center gap-1.5">
-          <Sparkles className="h-3.5 w-3.5 text-violet-400" />
-          <h2 className="text-[11px] font-semibold tracking-wide text-violet-200 uppercase">
+          <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
+          <h2 style={{ color: 'var(--text-primary)' }} className="text-[11px] font-medium">
             Lace-Shui Studio
           </h2>
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300">
+          <span
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              color: 'var(--semantic-success)',
+              fontFamily: 'var(--font-mono)',
+              borderRadius: '3px',
+            }}
+            className="tabular-nums px-1.5 py-0.2 text-[10px]"
+          >
             {stats.generationMs.toFixed(1)}ms
           </span>
           <button
             type="button"
             onClick={() => setLaceShuiOpen(false)}
             aria-label="Close Lace-Shui Studio"
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+            style={{ color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }}
+            className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-3.5 w-3.5" />
+            <X size={14} strokeWidth={1.5} />
           </button>
         </div>
       </div>
 
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5 text-[11px]">
-        {/* 5 Archetype Presets (1-Click) */}
         <div className="flex flex-col gap-1">
-          <span className="text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+          <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
             Archetype Presets
           </span>
           <div className="flex flex-col gap-1">
@@ -67,14 +95,20 @@ export function LaceShuiDrawer() {
                   key={preset.id}
                   type="button"
                   onClick={() => selectLaceShuiArchetype(preset.id)}
-                  className={`flex flex-col rounded-md border px-2 py-1 text-left transition ${
-                    active
-                      ? 'border-violet-400 bg-violet-600/25 text-violet-100'
-                      : 'border-zinc-800 bg-zinc-950/75 text-zinc-300 hover:border-zinc-700 hover:bg-zinc-900'
-                  }`}
+                  style={{
+                    backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                    border: active
+                      ? '1px solid var(--accent-border)'
+                      : '1px solid transparent',
+                    borderRadius: 'var(--radius-sm)',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                  className="ui-control ui-btn-press flex flex-col px-2 py-1 text-left hover:bg-[var(--bg-control-hover)]"
                 >
-                  <span className="font-semibold leading-tight">{preset.name}</span>
-                  <span className="mt-0.5 text-[9.5px] leading-tight text-zinc-400">
+                  <span style={{ color: 'var(--text-primary)' }} className="font-medium leading-tight">
+                    {preset.name}
+                  </span>
+                  <span style={{ color: 'var(--text-secondary)' }} className="mt-0.5 text-[10px] leading-tight">
                     {preset.subtitle}
                   </span>
                 </button>
@@ -83,184 +117,181 @@ export function LaceShuiDrawer() {
           </div>
         </div>
 
-        {/* Macro Controls (Max 7 clean controls) */}
-        <div className="flex flex-col gap-2 border-t border-zinc-800/80 pt-2">
+        <div
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+          className="flex flex-col gap-1.5 pt-2"
+        >
           {/* 1. Seed + Roll Seed */}
-          <div className="flex items-center gap-1.5">
-            <label className="flex min-w-0 flex-1 items-center justify-between rounded border border-zinc-700/80 bg-zinc-950 px-2 py-1">
-              <span className="text-[10px] text-zinc-400">Seed</span>
-              <input
-                type="number"
-                min={1}
-                max={9999999}
-                value={params.seed}
-                onChange={(e) => {
-                  const val = Math.max(1, Math.round(Number(e.target.value) || 1));
-                  updateLaceShuiParams({ seed: val });
-                }}
-                className="w-20 bg-transparent text-right font-mono text-[11px] text-zinc-100 outline-none"
-              />
-            </label>
+          <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
+            <ScrubInput
+              label="Seed"
+              value={params.seed}
+              min={1}
+              max={9999999}
+              step={1}
+              defaultValue={4208}
+              onScrubStart={() => beginHistoryScrub('Scrub Lace-Shui Seed')}
+              onChange={(seed) => updateLaceShuiParams({ seed: Math.max(1, Math.round(seed)) })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
+            />
             <button
               type="button"
               onClick={rollLaceShuiSeed}
-              className="flex shrink-0 items-center gap-1 rounded border border-violet-500/60 bg-violet-600/25 px-2.5 py-1 font-semibold text-violet-100 transition hover:bg-violet-600/40"
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center gap-1 px-2 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
             >
-              <Dices className="h-3.5 w-3.5" />
+              <Dices size={13} strokeWidth={1.5} />
               <span>Roll Seed</span>
             </button>
           </div>
 
-          {/* 2. Arch Count (1-8) */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Arch Count</span>
-              <span className="font-mono text-zinc-400">{params.archCount}</span>
-            </div>
-            <input
-              type="range"
-              min={1}
-              max={8}
-              step={1}
-              value={params.archCount}
-              onChange={(e) =>
-                updateLaceShuiParams({ archCount: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          {/* 2. Arch Count */}
+          <FillSlider
+            label="Arch Count"
+            value={params.archCount}
+            min={1}
+            max={8}
+            step={1}
+            defaultValue={4}
+            onScrubStart={() => beginHistoryScrub('Adjust Arch Count')}
+            onChange={(archCount) => updateLaceShuiParams({ archCount })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
           {/* 3. Arch Pointiness (alpha) */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Arch Pointiness (α)</span>
-              <span className="font-mono text-zinc-400">
-                {params.archPointiness.toFixed(2)}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.45}
-              max={1.55}
-              step={0.05}
-              value={params.archPointiness}
-              onChange={(e) =>
-                updateLaceShuiParams({ archPointiness: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          <FillSlider
+            label="Arch Pointiness (α)"
+            value={params.archPointiness}
+            min={0.45}
+            max={1.55}
+            step={0.05}
+            precision={2}
+            defaultValue={1.0}
+            onScrubStart={() => beginHistoryScrub('Adjust Arch Pointiness')}
+            onChange={(archPointiness) => updateLaceShuiParams({ archPointiness })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
           {/* 4. Floral Density */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Floral Density</span>
-              <span className="font-mono text-zinc-400">
-                {Math.round(params.floralDensity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.15}
-              max={1.0}
-              step={0.01}
-              value={params.floralDensity}
-              onChange={(e) =>
-                updateLaceShuiParams({ floralDensity: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          <FillSlider
+            label="Floral Density"
+            value={params.floralDensity}
+            min={0.15}
+            max={1.0}
+            step={0.01}
+            defaultValue={0.72}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onScrubStart={() => beginHistoryScrub('Adjust Floral Density')}
+            onChange={(floralDensity) => updateLaceShuiParams({ floralDensity })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
           {/* 5. Vine Complexity */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Vine Complexity</span>
-              <span className="font-mono text-zinc-400">
-                {Math.round(params.vineComplexity * 100)}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.0}
-              max={1.0}
-              step={0.01}
-              value={params.vineComplexity}
-              onChange={(e) =>
-                updateLaceShuiParams({ vineComplexity: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          <FillSlider
+            label="Vine Complexity"
+            value={params.vineComplexity}
+            min={0}
+            max={1}
+            step={0.01}
+            defaultValue={0.68}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onScrubStart={() => beginHistoryScrub('Adjust Vine Complexity')}
+            onChange={(vineComplexity) => updateLaceShuiParams({ vineComplexity })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
           {/* 6. Bridge / Tulle Mix */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Bridge / Tulle Mix</span>
-              <span className="font-mono text-zinc-400">
-                {params.bridgeTulleMix <= 0.1
-                  ? 'Guipure'
-                  : `${Math.round(params.bridgeTulleMix * 100)}% Tulle`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.0}
-              max={1.0}
-              step={0.01}
-              value={params.bridgeTulleMix}
-              onChange={(e) =>
-                updateLaceShuiParams({ bridgeTulleMix: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          <FillSlider
+            label="Bridge / Tulle Mix"
+            value={params.bridgeTulleMix}
+            min={0}
+            max={1}
+            step={0.01}
+            defaultValue={0.62}
+            formatValue={(v) => (v <= 0.1 ? 'Guipure' : `${Math.round(v * 100)}%`)}
+            onScrubStart={() => beginHistoryScrub('Adjust Bridge / Tulle Mix')}
+            onChange={(bridgeTulleMix) => updateLaceShuiParams({ bridgeTulleMix })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
 
           {/* 7. Thread Weight */}
-          <label className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-zinc-300">
-              <span>Thread Weight</span>
-              <span className="font-mono text-zinc-400">
-                {params.threadWeight.toFixed(2)}×
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0.6}
-              max={1.6}
-              step={0.05}
-              value={params.threadWeight}
-              onChange={(e) =>
-                updateLaceShuiParams({ threadWeight: Number(e.target.value) })
-              }
-              className="w-full accent-violet-500"
-            />
-          </label>
+          <FillSlider
+            label="Thread Weight"
+            value={params.threadWeight}
+            min={0.6}
+            max={1.6}
+            step={0.05}
+            precision={2}
+            unit="×"
+            defaultValue={1.0}
+            onScrubStart={() => beginHistoryScrub('Adjust Thread Weight')}
+            onChange={(threadWeight) => updateLaceShuiParams({ threadWeight })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
         </div>
 
-        {/* Live Telemetry Summary */}
-        <div className="rounded border border-zinc-800/80 bg-zinc-950/70 px-2 py-1 text-[10px] text-zinc-400">
+        <div
+          style={{
+            backgroundColor: 'var(--bg-control)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--text-secondary)',
+            fontFamily: 'var(--font-mono)',
+          }}
+          className="tabular-nums px-2 py-1 text-[10px]"
+        >
           {stats.scrollCount} scrolls · {stats.botanicalCount} botanical ·{' '}
           {stats.bridgeCount} brides · {stats.eyeletCount} eyelets
         </div>
       </div>
 
-      {/* Footer Commit Modes */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-t border-zinc-800 bg-zinc-950/80 p-2.5">
+      {/* Footer */}
+      <div
+        style={{
+          borderTop: '1px solid var(--border-subtle)',
+          backgroundColor: 'var(--bg-panel)',
+        }}
+        className="flex shrink-0 flex-col gap-1.5 p-2.5"
+      >
         <button
           type="button"
           onClick={bakeLaceShuiToLayers}
-          className="flex items-center justify-center gap-1.5 rounded-md bg-violet-600 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-violet-500"
+          style={{
+            height: '28px',
+            backgroundColor: 'var(--accent)',
+            borderRadius: 'var(--radius-sm)',
+            color: '#FFFFFF',
+          }}
+          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-semibold hover:bg-[var(--accent-hover)]"
         >
-          <Layers className="h-3.5 w-3.5" />
+          <Layers size={13} strokeWidth={1.5} />
           <span>Bake to Editable Layers</span>
         </button>
         <button
           type="button"
           onClick={commitLiveLaceShui}
-          className="flex items-center justify-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800/90 px-2.5 py-1 text-[11px] font-medium text-zinc-200 transition hover:bg-zinc-700"
+          style={{
+            height: 'var(--control-h)',
+            backgroundColor: 'var(--bg-control)',
+            border: '1px solid var(--border-default)',
+            borderRadius: 'var(--radius-sm)',
+            color: 'var(--text-primary)',
+          }}
+          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
         >
-          <Wand2 className="h-3.5 w-3.5 text-cyan-300" />
+          <Wand2 size={13} strokeWidth={1.5} style={{ color: 'var(--semantic-seam)' }} />
           <span>Keep Live Procedural</span>
         </button>
       </div>

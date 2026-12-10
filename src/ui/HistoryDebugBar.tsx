@@ -1,15 +1,11 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import {
-  CheckCircle2,
   ChevronDown,
-  Cloud,
   Command,
   Download,
   FilePlus2,
   FileUp,
   FolderOpen,
-  Layers,
-  Loader2,
   PanelRight,
   Redo2,
   RotateCcw,
@@ -20,13 +16,14 @@ import {
 import type { WorkspaceMode } from '../engine/document/schema';
 import { decompressProjectBytes, downloadProjectFile } from '../export/projectIO';
 import { documentStore, useAppStore } from '../store/useAppStore';
+import { ProTooltip, SegmentedControl } from './primitives';
 
 interface HistoryDebugBarProps {
   onOpenExport?: () => void;
   onOpenPalette?: () => void;
 }
 
-const WORKSPACE_MODES: Array<{ id: WorkspaceMode; label: string }> = [
+const WORKSPACE_MODES: ReadonlyArray<{ id: WorkspaceMode; label: string }> = [
   { id: '2d-design', label: '2D Design' },
   { id: 'split', label: 'Split' },
   { id: '3d-lookdev', label: '3D LookDev' },
@@ -38,17 +35,13 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
   const canRedo = useAppStore((s) => s.canRedo);
   const undoLabel = useAppStore((s) => s.undoLabel);
   const redoLabel = useAppStore((s) => s.redoLabel);
-  const undoCount = useAppStore((s) => s.undoCount);
-  const redoCount = useAppStore((s) => s.redoCount);
   const persistenceStatus = useAppStore((s) => s.persistenceStatus);
   const recoveredFromStorage = useAppStore((s) => s.recoveredFromStorage);
   const docName = useAppStore((s) => s.doc.name);
-  const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
 
   const setWorkspaceMode = useAppStore((s) => s.setWorkspaceMode);
-  const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
   const renameDocument = useAppStore((s) => s.renameDocument);
@@ -88,30 +81,60 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
     setFileOpen(false);
   };
 
-  return (
-    <header className="relative z-30 flex h-11 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900/95 px-3 text-xs">
-      {/* Left: Brand, File Menu, Project Name, Undo/Redo, Auto-Save */}
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex shrink-0 items-center gap-1.5 font-semibold tracking-wide text-violet-300">
-          <span className="inline-block h-2 w-2 rounded-full bg-cyan-400" />
-          <span className="hidden lg:inline">LACE ATELIER</span>
-        </div>
+  const statusColor =
+    persistenceStatus === 'saving'
+      ? 'var(--semantic-hem)'
+      : persistenceStatus === 'error'
+        ? 'var(--semantic-danger)'
+        : 'var(--semantic-success)';
+  const statusLabel =
+    persistenceStatus === 'saving'
+      ? 'Saving changes...'
+      : persistenceStatus === 'error'
+        ? 'Auto-save error'
+        : recoveredFromStorage
+          ? 'Recovered from IndexedDB'
+          : 'All changes saved';
 
-        {/* File Dropdown */}
+  return (
+    <header
+      style={{
+        height: '40px',
+        backgroundColor: 'var(--bg-panel)',
+        borderBottom: '1px solid var(--border-subtle)',
+        zIndex: 'var(--z-panels)',
+      }}
+      className="relative flex shrink-0 items-center justify-between px-3 text-[12px]"
+    >
+      {/* Left: File menu, Inline project name, Vertical divider, Undo/Redo, Saved dot */}
+      <div className="flex min-w-0 items-center gap-2">
         <div className="relative">
           <button
             type="button"
             onClick={() => setFileOpen((o) => !o)}
-            className="flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-2 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-700"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control ui-btn-press flex items-center gap-1 px-2 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
           >
             <span>File</span>
-            <ChevronDown className="h-3 w-3 text-zinc-400" />
+            <ChevronDown size={12} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
           </button>
 
           {fileOpen && (
             <div
               onMouseLeave={() => setFileOpen(false)}
-              className="absolute top-full left-0 z-50 mt-1 flex w-48 flex-col rounded-md border border-zinc-700 bg-zinc-900 py-1 shadow-xl"
+              style={{
+                zIndex: 'var(--z-popover)',
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-md)',
+              }}
+              className="ui-popover absolute top-full left-0 mt-1 flex w-48 flex-col py-1"
             >
               <button
                 type="button"
@@ -119,9 +142,10 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
                   clearCanvasToEmpty();
                   setFileOpen(false);
                 }}
-                className="flex items-center gap-2 px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+                style={{ color: 'var(--text-primary)' }}
+                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
               >
-                <FilePlus2 className="h-3.5 w-3.5 text-zinc-400" />
+                <FilePlus2 size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
                 <span>New Blank Canvas</span>
               </button>
               <button
@@ -130,18 +154,20 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
                   resetDocument();
                   setFileOpen(false);
                 }}
-                className="flex items-center gap-2 px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+                style={{ color: 'var(--text-primary)' }}
+                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
               >
-                <RotateCcw className="h-3.5 w-3.5 text-violet-300" />
+                <RotateCcw size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
                 <span>Reset Starter Pattern</span>
               </button>
-              <div className="my-1 h-px bg-zinc-800" />
+              <div className="my-1 h-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
               <button
                 type="button"
                 onClick={() => projInputRef.current?.click()}
-                className="flex items-center gap-2 px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+                style={{ color: 'var(--text-primary)' }}
+                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
               >
-                <FolderOpen className="h-3.5 w-3.5 text-amber-300" />
+                <FolderOpen size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
                 <span>Open .laceproj</span>
               </button>
               <button
@@ -150,17 +176,19 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
                   void downloadProjectFile(documentStore.getDocument());
                   setFileOpen(false);
                 }}
-                className="flex items-center gap-2 px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+                style={{ color: 'var(--text-primary)' }}
+                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
               >
-                <Save className="h-3.5 w-3.5 text-sky-300" />
+                <Save size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
                 <span>Save .laceproj</span>
               </button>
               <button
                 type="button"
                 onClick={() => svgInputRef.current?.click()}
-                className="flex items-center gap-2 px-3 py-1.5 text-left text-zinc-200 hover:bg-zinc-800"
+                style={{ color: 'var(--text-primary)' }}
+                className="ui-control flex items-center gap-2 px-3 py-1.5 text-left text-[11px] hover:bg-[var(--bg-control-hover)]"
               >
-                <FileUp className="h-3.5 w-3.5 text-cyan-300" />
+                <FileUp size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
                 <span>Import SVG</span>
               </button>
             </div>
@@ -181,7 +209,6 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
           />
         </div>
 
-        {/* Editable Project Name */}
         {editingName ? (
           <input
             type="text"
@@ -200,7 +227,14 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
                 setEditingName(false);
               }
             }}
-            className="w-32 rounded border border-cyan-500 bg-zinc-950 px-1.5 py-0.5 text-[11px] text-zinc-100 outline-none"
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--accent)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="w-40 px-2 text-[11px] font-medium outline-none"
           />
         ) : (
           <button
@@ -210,141 +244,142 @@ export function HistoryDebugBar({ onOpenExport, onOpenPalette }: HistoryDebugBar
               setEditingName(true);
             }}
             title="Click to rename project"
-            className="hidden max-w-[130px] truncate rounded px-1.5 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800 md:inline"
+            style={{ color: 'var(--text-primary)', borderRadius: 'var(--radius-sm)' }}
+            className="ui-control max-w-[160px] truncate px-2 py-1 text-[12px] font-medium hover:bg-[var(--bg-control)]"
           >
             {docName}
           </button>
         )}
 
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={undo}
-            disabled={!canUndo}
-            title={undoLabel ? `Undo: ${undoLabel} (Ctrl+Z)` : 'Nothing to Undo'}
-            className="flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-1.5 py-1 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-            <span className="text-[10px] text-zinc-400">({undoCount})</span>
-          </button>
-          <button
-            type="button"
-            onClick={redo}
-            disabled={!canRedo}
-            title={redoLabel ? `Redo: ${redoLabel} (Ctrl+Y)` : 'Nothing to Redo'}
-            className="flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-1.5 py-1 text-zinc-200 hover:bg-zinc-700 disabled:opacity-40"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-            <span className="text-[10px] text-zinc-400">({redoCount})</span>
-          </button>
+        <div className="h-4 w-px shrink-0" style={{ backgroundColor: 'var(--border-default)' }} />
+
+        <div className="flex items-center gap-0.5">
+          <ProTooltip label={undoLabel ? `Undo: ${undoLabel}` : 'Undo'} shortcut="Ctrl+Z">
+            <button
+              type="button"
+              onClick={undo}
+              disabled={!canUndo}
+              aria-label="Undo"
+              style={{
+                height: 'var(--control-h)',
+                width: '28px',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] disabled:opacity-35"
+            >
+              <Undo2 size={14} strokeWidth={1.5} />
+            </button>
+          </ProTooltip>
+
+          <ProTooltip label={redoLabel ? `Redo: ${redoLabel}` : 'Redo'} shortcut="Ctrl+Y">
+            <button
+              type="button"
+              onClick={redo}
+              disabled={!canRedo}
+              aria-label="Redo"
+              style={{
+                height: 'var(--control-h)',
+                width: '28px',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] disabled:opacity-35"
+            >
+              <Redo2 size={14} strokeWidth={1.5} />
+            </button>
+          </ProTooltip>
         </div>
 
-        <div className="hidden items-center gap-1 text-[10px] text-zinc-400 xl:flex">
-          {persistenceStatus === 'saving' && (
-            <>
-              <Loader2 className="h-3 w-3 animate-spin text-amber-400" />
-              <span className="text-amber-300">Saving</span>
-            </>
-          )}
-          {persistenceStatus === 'saved' && (
-            <>
-              <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-              <span className="text-emerald-300">Auto-Saved</span>
-            </>
-          )}
-          {(persistenceStatus === 'idle' || persistenceStatus === 'error') && (
-            <>
-              <Cloud className="h-3 w-3 text-zinc-500" />
-              <span>{recoveredFromStorage ? 'Recovered' : 'Auto-Save'}</span>
-            </>
-          )}
-        </div>
+        <ProTooltip label={statusLabel}>
+          <span
+            aria-label={statusLabel}
+            style={{ backgroundColor: statusColor }}
+            className="ml-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+          />
+        </ProTooltip>
       </div>
 
-      {/* Center: 3 Workspace Modes Segmented Switcher */}
-      <nav
-        aria-label="Workspace Mode"
-        className="flex items-center rounded-md border border-zinc-700/80 bg-zinc-950 p-0.5"
-      >
-        {WORKSPACE_MODES.map(({ id, label }) => {
-          const active = workspaceMode === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setWorkspaceMode(id)}
-              className={`rounded px-2.5 py-1 text-[11px] font-semibold transition ${
-                active
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </nav>
+      {/* Center: Segmented Workspace Mode Switcher + Neutral Lace-Shui Button */}
+      <div className="flex items-center gap-2">
+        <SegmentedControl
+          ariaLabel="Workspace Mode"
+          options={WORKSPACE_MODES}
+          value={workspaceMode}
+          onChange={setWorkspaceMode}
+          size="md"
+        />
 
-      {/* Right: Lace-Shui + Drawer Toggles + Command Palette + Export */}
-      <div className="flex shrink-0 items-center gap-1.5">
         <button
           type="button"
           onClick={() => setLaceShuiOpen(!laceShuiOpen)}
-          title="Lace-Shui Procedural Grammar Studio"
-          className={`flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition ${
-            laceShuiOpen
-              ? 'border-violet-400 bg-violet-600/35 text-violet-100'
-              : 'border-violet-500/45 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
-          }`}
+          style={{
+            height: 'var(--control-h)',
+            backgroundColor: laceShuiOpen ? 'var(--accent-subtle)' : 'var(--bg-control)',
+            border: laceShuiOpen
+              ? '1px solid var(--accent-border)'
+              : '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            color: laceShuiOpen ? 'var(--accent)' : 'var(--text-primary)',
+          }}
+          className="ui-control ui-btn-press flex items-center gap-1.5 px-2.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
         >
-          <Sparkles className="h-3.5 w-3.5 text-violet-300" />
+          <Sparkles size={14} strokeWidth={1.5} />
           <span>Lace-Shui</span>
         </button>
+      </div>
 
-        {workspaceMode !== '3d-lookdev' && (
+      {/* Right: Command Palette, Inspector Toggle, Solid Accent Export */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <ProTooltip label="Command Palette" shortcut="Ctrl+K">
           <button
             type="button"
-            onClick={() => setLayerDrawerOpen(!layerDrawerOpen)}
-            title="Toggle Layers Drawer"
-            className={`rounded border p-1 transition ${
-              layerDrawerOpen
-                ? 'border-sky-500/60 bg-sky-950/50 text-sky-300'
-                : 'border-zinc-700/80 bg-zinc-800/70 text-zinc-400 hover:text-zinc-200'
-            }`}
+            onClick={onOpenPalette}
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-secondary)',
+            }}
+            className="ui-control ui-btn-press flex items-center gap-1.5 px-2 text-[11px] hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
           >
-            <Layers className="h-3.5 w-3.5" />
+            <Command size={12} strokeWidth={1.5} />
+            <span className="hidden lg:inline">Ctrl+K</span>
           </button>
-        )}
+        </ProTooltip>
 
-        <button
-          type="button"
-          onClick={() => setInspectorOpen(!inspectorOpen)}
-          title="Toggle Right Inspector (Tab Focus Mode)"
-          className={`rounded border p-1 transition ${
-            inspectorOpen
-              ? 'border-sky-500/60 bg-sky-950/50 text-sky-300'
-              : 'border-zinc-700/80 bg-zinc-800/70 text-zinc-400 hover:text-zinc-200'
-          }`}
-        >
-          <PanelRight className="h-3.5 w-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          title="Command Palette (Ctrl+K)"
-          className="flex items-center gap-1 rounded border border-zinc-700/80 bg-zinc-800/80 px-2 py-1 text-zinc-300 hover:bg-zinc-700"
-        >
-          <Command className="h-3 w-3" />
-          <span className="hidden lg:inline">Ctrl+K</span>
-        </button>
+        <ProTooltip label="Toggle Right Inspector" shortcut="Tab">
+          <button
+            type="button"
+            onClick={() => setInspectorOpen(!inspectorOpen)}
+            aria-label="Toggle Right Inspector"
+            style={{
+              height: 'var(--control-h)',
+              width: '28px',
+              backgroundColor: inspectorOpen ? 'var(--bg-control-active)' : 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: inspectorOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+          >
+            <PanelRight size={14} strokeWidth={1.5} />
+          </button>
+        </ProTooltip>
 
         <button
           type="button"
           onClick={onOpenExport}
-          className="flex items-center gap-1.5 rounded bg-violet-600 px-2.5 py-1 font-semibold text-white transition hover:bg-violet-500"
+          style={{
+            height: 'var(--control-h)',
+            backgroundColor: 'var(--accent)',
+            borderRadius: 'var(--radius-sm)',
+            color: '#FFFFFF',
+          }}
+          className="ui-control ui-btn-press flex items-center gap-1.5 px-3 text-[11px] font-semibold hover:bg-[var(--accent-hover)]"
         >
-          <Download className="h-3.5 w-3.5" />
+          <Download size={13} strokeWidth={1.75} />
           <span>Export</span>
         </button>
       </div>

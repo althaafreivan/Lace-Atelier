@@ -21,7 +21,6 @@ import { documentStore, persistenceManager, useAppStore } from '../store/useAppS
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
 import { CanvasMiniBar } from './CanvasMiniBar';
 import { CanvasRulers } from './CanvasRulers';
-import { CanvasZoomHud } from './CanvasZoomHud';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ContextInspector } from './ContextInspector';
 import { ExportModal } from './ExportModal';
@@ -432,9 +431,14 @@ export function AppShell() {
 
   const is2DVisible = workspaceMode !== '3d-lookdev';
   const isPiP = workspaceMode === '2d-design';
+  const displayMode = skirtParams.displayMode ?? 'hem-trim';
+  const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
+    <div
+      style={{ backgroundColor: 'var(--bg-well)', color: 'var(--text-primary)' }}
+      className="flex h-screen w-screen flex-col"
+    >
       <HistoryDebugBar
         onOpenExport={() => setExportOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
@@ -447,7 +451,8 @@ export function AppShell() {
         {/* Main Center Workspace: keeps BOTH 2D Canvas and 3D WebGL SkirtViewport mounted! */}
         <main
           ref={workspaceRef}
-          className="relative flex min-w-0 flex-1 overflow-hidden bg-zinc-950"
+          style={{ backgroundColor: 'var(--bg-well)' }}
+          className="relative flex min-w-0 flex-1 overflow-hidden"
         >
           <LaceShuiDrawer />
 
@@ -465,31 +470,29 @@ export function AppShell() {
             }
           >
             <CanvasRulers>
-              <div className="relative h-full w-full overflow-hidden bg-zinc-950">
+              <div
+                style={{ backgroundColor: 'var(--bg-well)' }}
+                className="relative h-full w-full overflow-hidden"
+              >
                 <canvas ref={canvasRef} className="block h-full w-full touch-none" />
                 <CanvasMiniBar
                   onZoom100={() => viewportRef.current?.setZoom100()}
                   onFitView={() => viewportRef.current?.fitMasterTile()}
                 />
                 <FloatingContextBar />
-                <CanvasZoomHud
-                  onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
-                  onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
-                  onZoom100={() => viewportRef.current?.setZoom100()}
-                  onFitView={() => viewportRef.current?.fitMasterTile()}
-                />
               </div>
             </CanvasRulers>
           </div>
 
-          {/* Split Resizable Divider */}
+          {/* Split Resizable Divider (Strict transition: none) */}
           {workspaceMode === 'split' && (
             <div
               role="separator"
               aria-orientation="vertical"
               onPointerDown={startSplitResize}
               title="Drag to resize 2D / 3D split"
-              className="w-1.5 shrink-0 cursor-col-resize bg-zinc-800/90 transition hover:bg-sky-500"
+              style={{ backgroundColor: 'var(--border-default)' }}
+              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
             />
           )}
 
@@ -500,10 +503,14 @@ export function AppShell() {
                 ? pipMinimized
                   ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none' }
                   : {
-                      right: `${14 - pipOffset.x}px`,
-                      bottom: `${14 - pipOffset.y}px`,
-                      width: '220px',
-                      height: '260px',
+                      right: `${12 - pipOffset.x}px`,
+                      bottom: `${12 - pipOffset.y}px`,
+                      width: '210px',
+                      height: '240px',
+                      zIndex: 'var(--z-floating)',
+                      backgroundColor: 'var(--bg-panel)',
+                      border: '1px solid var(--border-default)',
+                      borderRadius: 'var(--radius-lg)',
                     }
                 : workspaceMode === 'split'
                   ? { width: `${100 - splitPct}%` }
@@ -511,7 +518,7 @@ export function AppShell() {
             }
             className={
               isPiP
-                ? 'absolute z-20 flex flex-col overflow-hidden rounded-lg border border-zinc-700/90 bg-zinc-900 shadow-2xl'
+                ? 'absolute flex flex-col overflow-hidden'
                 : workspaceMode === 'split'
                   ? 'relative flex h-full min-w-[260px] flex-col overflow-hidden'
                   : 'relative flex h-full w-full flex-col overflow-hidden'
@@ -520,10 +527,17 @@ export function AppShell() {
             {isPiP && !pipMinimized && (
               <div
                 onPointerDown={startPipDrag}
-                className="flex h-6 shrink-0 cursor-grab items-center justify-between border-b border-zinc-800 bg-zinc-900/95 px-2 text-[10px] text-zinc-300 select-none active:cursor-grabbing"
+                style={{
+                  height: '24px',
+                  backgroundColor: 'var(--bg-panel)',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+                className="flex shrink-0 cursor-grab items-center justify-between px-2 text-[10px] select-none active:cursor-grabbing"
               >
-                <span className="flex items-center gap-1 font-semibold text-violet-300">
-                  <Move className="h-2.5 w-2.5" /> 3D Preview
+                <span style={{ color: 'var(--text-primary)' }} className="flex items-center gap-1 font-medium">
+                  <Move size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                  <span>3D Preview</span>
                 </span>
                 <div
                   className="flex items-center gap-1"
@@ -531,27 +545,37 @@ export function AppShell() {
                 >
                   <button
                     type="button"
-                    onClick={() => useAppStore.getState().setWorkspaceMode('split')}
-                    title="Expand to Split View"
-                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    onClick={() =>
+                      setSkirtDisplayMode(displayMode === 'hem-trim' ? 'full-skirt' : 'hem-trim')
+                    }
+                    title="Toggle Hem Trim vs Full Skirt"
+                    style={{
+                      backgroundColor:
+                        displayMode === 'full-skirt' ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      color: displayMode === 'full-skirt' ? 'var(--accent)' : 'var(--text-secondary)',
+                      borderRadius: '3px',
+                    }}
+                    className="ui-control px-1.5 py-0.2 text-[9px] font-medium hover:text-[var(--text-primary)]"
                   >
-                    <Columns2 className="h-3 w-3" />
+                    {displayMode === 'full-skirt' ? 'Full' : 'Hem'}
                   </button>
                   <button
                     type="button"
-                    onClick={() => useAppStore.getState().setWorkspaceMode('3d-lookdev')}
-                    title="Expand to 3D LookDev"
-                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    onClick={() => useAppStore.getState().setWorkspaceMode('split')}
+                    title="Expand to Split View"
+                    style={{ borderRadius: '3px', color: 'var(--text-secondary)' }}
+                    className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
                   >
-                    <Maximize2 className="h-3 w-3" />
+                    <Columns2 size={11} strokeWidth={1.5} />
                   </button>
                   <button
                     type="button"
                     onClick={() => setPipMinimized(true)}
                     title="Minimize 3D PiP"
-                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                    style={{ borderRadius: '3px', color: 'var(--text-secondary)' }}
+                    className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
                   >
-                    <Minimize2 className="h-3 w-3" />
+                    <Minimize2 size={11} strokeWidth={1.5} />
                   </button>
                 </div>
               </div>
@@ -573,10 +597,19 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setPipMinimized(false)}
-              className="absolute right-3.5 bottom-3.5 z-20 flex items-center gap-1.5 rounded-full border border-violet-500/60 bg-zinc-900/95 px-3 py-1.5 text-[11px] font-semibold text-violet-200 shadow-lg hover:bg-zinc-800"
+              style={{
+                right: '12px',
+                bottom: '12px',
+                zIndex: 'var(--z-floating)',
+                backgroundColor: 'var(--bg-elevated)',
+                border: '1px solid var(--border-default)',
+                borderRadius: 'var(--radius-md)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press absolute flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
             >
-              <Maximize2 className="h-3 w-3" />
-              <span>3D PiP</span>
+              <Maximize2 size={12} strokeWidth={1.5} />
+              <span>3D Preview</span>
             </button>
           )}
         </main>
