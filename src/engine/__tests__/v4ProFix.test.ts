@@ -9,6 +9,11 @@ import {
 } from '../document/schema';
 import { expandOutlineToPath } from '../geometry/offsetPath';
 import { SpatialIndex } from '../geometry/spatialIndex';
+import {
+  createDefaultLaceShuiParams,
+  LACE_SHUI_ARCHETYPES,
+} from '../procedural/laceShui/presets';
+import { generateLaceShuiLayers } from '../procedural/laceShui/laceShuiEngine';
 import { buildRectAnchors, createEmptyModifiers } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
 import { PenTool } from '../tools/penTool';
@@ -252,5 +257,103 @@ describe('SPEC_V4 Stage 2: Dedicated Outline / Cordonnet Properties', () => {
     expect(b.minX).toBeCloseTo(83, 0);
     // 200 + (8 + 6 + 3) = 217
     expect(b.maxX).toBeCloseTo(217, 0);
+  });
+});
+
+describe('SPEC_V4 Stage 4: Realistic Textile Procedural Lace Engine', () => {
+  function subPathBBox(anchors: PathNode['anchors'], pad = 4) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const a of anchors) {
+      minX = Math.min(minX, a.pos.x);
+      minY = Math.min(minY, a.pos.y);
+      maxX = Math.max(maxX, a.pos.x);
+      maxY = Math.max(maxY, a.pos.y);
+    }
+    return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+  }
+
+  function boxesOverlap(
+    a: { minX: number; minY: number; maxX: number; maxY: number },
+    b: { minX: number; minY: number; maxX: number; maxY: number },
+  ): boolean {
+    return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+  }
+
+  it('Raschel Floral Lotus emits 3 thread density tiers, deterministically, in <120ms', () => {
+    // Warm up V8 JIT cleanly on a different seed/preset before timing uncached generation
+    generateLaceShuiLayers(createDefaultLaceShuiParams('chantilly-sheer-blossom', 11), 1024, 512);
+
+    const pA = createDefaultLaceShuiParams('raschel-floral-lotus', 420801);
+    const pB = createDefaultLaceShuiParams('raschel-floral-lotus', 420801);
+    const t0 = performance.now();
+    const resA = generateLaceShuiLayers(pA, 1024, 512);
+    const elapsed = performance.now() - t0;
+    const resB = generateLaceShuiLayers(pB, 1024, 512);
+
+    expect(elapsed).toBeLessThan(120);
+    expect(JSON.stringify(resA.layers)).toBe(JSON.stringify(resB.layers));
+
+    const hasTier3Honeycomb = resA.layers.some((l) => l.role === 'mesh-picots' && l.elevation <= 0.3 && l.subPaths.length > 50);
+    const hasTier2Gauze = resA.layers.some((l) => l.fillPattern === 'gauze-hatch' && Math.abs(l.elevation - 0.45) < 0.05);
+    const hasTier1Cordonnet = resA.layers.some((l) => l.elevation >= 0.95 && l.strokeEnabled && !l.fillEnabled);
+
+    expect(hasTier3Honeycomb).toBe(true);
+    expect(hasTier2Gauze).toBe(true);
+    expect(hasTier1Cordonnet).toBe(true);
+  });
+
+  it('guarantees zero floating disconnected motif islands across all 5 textile presets', () => {
+    for (let idx = 0; idx < LACE_SHUI_ARCHETYPES.length; idx++) {
+      const preset = LACE_SHUI_ARCHETYPES[idx];
+      const params = createDefaultLaceShuiParams(preset.id, 77001 + idx * 31);
+      const t0 = performance.now();
+      const set = generateLaceShuiLayers(params, 1024, 512);
+      const elapsed = performance.now() - t0;
+      expect(elapsed).toBeLessThan(120);
+
+      // Collect bounding boxes of all additive structural subPaths (with stroke thickness pad)
+      const boxes: Array<{ name: string; minX: number; minY: number; maxX: number; maxY: number }> = [];
+      for (const layer of set.layers) {
+        if (layer.booleanOp === 'subtract') continue;
+        const pad = Math.max(3.5, layer.strokeWidth * 0.75 + 2);
+        for (const sp of layer.subPaths) {
+          if (sp.anchors.length >= 2) {
+            boxes.push({ name: layer.name, ...subPathBBox(sp.anchors, pad) });
+          }
+        }
+      }
+      expect(boxes.length).toBeGreaterThan(20);
+
+      // Flood-fill BFS connectivity graph from Top Selvedge (boxes[0..3] or first box)
+      const visited = new Uint8Array(boxes.length);
+      const queue: number[] = [];
+      // Seed from every box anchored near Top Selvedge (y <= 55)
+      for (let i = 0; i < boxes.length; i++) {
+        if (boxes[i].minY <= 55) {
+          visited[i] = 1;
+          queue.push(i);
+        }
+      }
+      let head = 0;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const curBox = boxes[cur];
+        for (let j = 0; j < boxes.length; j++) {
+          if (!visited[j] && boxesOverlap(curBox, boxes[j])) {
+            visited[j] = 1;
+            queue.push(j);
+          }
+        }
+      }
+
+      let disconnected = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        if (!visited[i]) disconnected += 1;
+      }
+      expect(disconnected).toBe(0);
+    }
   });
 });

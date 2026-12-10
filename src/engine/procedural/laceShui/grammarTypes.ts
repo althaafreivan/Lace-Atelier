@@ -7,6 +7,12 @@ import type {
 } from '../../document/schema';
 
 export type LaceShuiArchetypeId =
+  | 'raschel-floral-lotus'
+  | 'chantilly-sheer-blossom'
+  | 'venise-guipure-relief'
+  | 'gothic-rose-tracery'
+  | 'broderie-anglaise-eyelet'
+  // Backward-compatible aliases (normalized automatically via normalizeArchetypeId)
   | 'victorian-floral'
   | 'gothic-cathedral'
   | 'venise-guipure'
@@ -78,11 +84,33 @@ export interface GeneratedSubLayer {
   subPaths: Array<{ closed: boolean; anchors: BezierAnchor[] }>;
 }
 
+export interface FanPetalSpec {
+  origin: Vec2;
+  angleRad: number;
+  length: number;
+  width: number;
+  /** 'lotus' rounded fluted obovate petal, 'leaf' pointed openwork leaf, 'rose' broad rose petal */
+  kind: 'lotus' | 'leaf' | 'rose';
+  isSecondary?: boolean;
+  hasEyelet?: boolean;
+  bbox: { minX: number; minY: number; maxX: number; maxY: number };
+  poly: Vec2[];
+}
+
+export interface FanGroupSpec {
+  center: Vec2;
+  kind: 'primary-lotus' | 'secondary-valley' | 'upper-rosette';
+  archIndex: number;
+  petals: FanPetalSpec[];
+}
+
 export interface SilhouetteFrame {
   /** Closed polygon containing the interior lace field [top heading .. bottom scallop] */
   silhouettePoly: Vec2[];
   /** Polyline along the bottom scallop edge from x=0 to x=tileWidth */
   edgePolyline: Vec2[];
+  /** Uniformly sampled bottom envelope Y lookup across [0..tileWidth] for O(1) fast mesh clipping */
+  edgeYTable?: Float64Array;
   /** Vertical positions of arch peaks/valleys for motif placement */
   yHeadingTop: number;
   yHeadingBottom: number;
@@ -90,6 +118,12 @@ export interface SilhouetteFrame {
   archDepth: number;
   archWidth: number;
   medallionCenters: Vec2[];
+  /** Contour-driven floral fan clusters & closed petal polygons */
+  fanGroups?: FanGroupSpec[];
+  fanPetalPolys?: Array<{
+    bbox: { minX: number; minY: number; maxX: number; maxY: number };
+    poly: Vec2[];
+  }>;
 }
 
 export interface GeneratedLayerSet {

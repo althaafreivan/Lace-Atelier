@@ -1,5 +1,6 @@
 import { get, set } from 'idb-keyval';
 import type { DocumentStore } from './documentStore';
+import { normalizeArchetypeId } from '../procedural/laceShui/presets';
 import {
   createDefaultPBRConfig,
   createDefaultStyle,
@@ -58,10 +59,21 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
 
   const upgradedNodes: Record<string, SceneNode> = {};
   for (const [id, rawNode] of Object.entries(raw.nodes)) {
-    upgradedNodes[id] = {
-      ...rawNode,
-      style: createDefaultStyle(rawNode.style),
-    };
+    if (rawNode.type === 'procedural-laceshui') {
+      upgradedNodes[id] = {
+        ...rawNode,
+        style: createDefaultStyle(rawNode.style),
+        params: {
+          ...rawNode.params,
+          archetype: normalizeArchetypeId(rawNode.params.archetype),
+        },
+      };
+    } else {
+      upgradedNodes[id] = {
+        ...rawNode,
+        style: createDefaultStyle(rawNode.style),
+      };
+    }
   }
 
   return {

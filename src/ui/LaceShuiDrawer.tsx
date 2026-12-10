@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Dices, Layers, Sparkles, Wand2, X } from 'lucide-react';
 import { generateLaceShuiLayers } from '../engine/procedural/laceShui/laceShuiEngine';
-import { LACE_SHUI_ARCHETYPES } from '../engine/procedural/laceShui/presets';
+import { LACE_SHUI_ARCHETYPES, normalizeArchetypeId } from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
 import { FillSlider, ScrubInput } from './primitives';
 
@@ -86,7 +86,7 @@ export function LaceShuiDrawer() {
           </span>
           <div className="flex flex-col gap-1">
             {LACE_SHUI_ARCHETYPES.map((preset) => {
-              const active = params.archetype === preset.id;
+              const active = normalizeArchetypeId(params.archetype) === preset.id;
               return (
                 <button
                   key={preset.id}

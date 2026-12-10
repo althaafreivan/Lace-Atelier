@@ -6,7 +6,7 @@ import type {
   SilhouetteFrame,
 } from './grammarTypes';
 import type { BotanicalComponentHull } from './botanicalGen';
-import { fitClosedPolyToBeziers } from './organicStroke';
+import { normalizeArchetypeId } from './presets';
 import { pointInPolygon } from './skeletonGen';
 
 export interface BridgeEndpointSample {
@@ -147,26 +147,32 @@ function buildCordedBridgeSubPaths(
     { x: ax - nx * (halfWidth * 0.9), y: ay - ny * (halfWidth * 0.9) },
   ];
 
+  const directAnchors: BezierAnchor[] = poly.map((pt) => ({
+    id: nextId('br'),
+    pos: pt,
+    handleIn: { x: 0, y: 0 },
+    handleOut: { x: 0, y: 0 },
+    mode: 'corner' as const,
+  }));
+
   const out: Array<{ closed: boolean; anchors: BezierAnchor[] }> = [
     {
       closed: true,
-      anchors: fitClosedPolyToBeziers(poly, 0.85, 65).map((pt) => ({ ...pt, id: nextId('br') })),
+      anchors: directAnchors,
     },
   ];
 
   if (addMidPicot) {
     const picotR = Math.max(2.2, halfWidth * 1.45);
-    const knotPoly: Vec2[] = [];
-    for (let i = 0; i < 8; i++) {
-      const ang = (i / 8) * Math.PI * 2;
-      knotPoly.push({
-        x: midX + Math.cos(ang) * picotR,
-        y: midY + Math.sin(ang) * picotR,
-      });
-    }
+    const k = 0.5522847498 * picotR;
     out.push({
       closed: true,
-      anchors: fitClosedPolyToBeziers(knotPoly, 0.65, 70).map((pt) => ({ ...pt, id: nextId('bp') })),
+      anchors: [
+        { id: nextId('bp'), pos: { x: midX, y: midY - picotR }, handleIn: { x: -k, y: 0 }, handleOut: { x: k, y: 0 }, mode: 'mirrored' },
+        { id: nextId('bp'), pos: { x: midX + picotR, y: midY }, handleIn: { x: 0, y: -k }, handleOut: { x: 0, y: k }, mode: 'mirrored' },
+        { id: nextId('bp'), pos: { x: midX, y: midY + picotR }, handleIn: { x: k, y: 0 }, handleOut: { x: -k, y: 0 }, mode: 'mirrored' },
+        { id: nextId('bp'), pos: { x: midX - picotR, y: midY }, handleIn: { x: 0, y: k }, handleOut: { x: 0, y: -k }, mode: 'mirrored' },
+      ],
     });
   }
 
@@ -186,6 +192,7 @@ export function generateBridgeLayer(
   tileWidth: number,
 ): BridgeOutput {
   const nextId = createDeterministicIdGen(params.seed, 'l4');
+  const archetype = normalizeArchetypeId(params.archetype);
   const guipureBias = 1 - Math.max(0, Math.min(1, params.bridgeTulleMix));
 
   const layer: GeneratedSubLayer = {
@@ -209,7 +216,7 @@ export function generateBridgeLayer(
   }
 
   const dMin = 12;
-  const dMax = params.archetype === 'venise-guipure' ? 115 : 88;
+  const dMax = archetype === 'venise-guipure-relief' ? 125 : 92;
   const minAngleCos = Math.cos((26 * Math.PI) / 180);
 
   interface CandidateEdge {
@@ -229,32 +236,45 @@ export function generateBridgeLayer(
       const sB = samples[j];
       if (sA.componentId === sB.componentId) continue;
 
+      // Fast Y-distance rejection before toroidal X offsets & hypot
+      const dy = sB.pos.y - sA.pos.y;
+      if (Math.abs(dy) > dMax) continue;
+
       // Test primary and toroidal horizontal wrap offsets [-W, 0, +W]
       for (const shiftX of [0, -tileWidth, tileWidth]) {
         const bx = sB.pos.x + shiftX;
         const by = sB.pos.y;
         const dx = bx - sA.pos.x;
-        const dy = by - sA.pos.y;
-        const dist = Math.hypot(dx, dy);
-        if (dist < dMin || dist > dMax) continue;
+        if (Math.abs(dx) > dMax) continue;
+        const distSq = dx * dx + dy * dy;
+        if (distSq < dMin * dMin || distSq > dMax * dMax) continue;
+        const dist = Math.sqrt(distSq);
 
         // Avoid edges strictly straddling far outside the tile
         const midX = (sA.pos.x + bx) * 0.5;
         if (midX < -40 || midX > tileWidth + 40) continue;
 
-        // Verify interior points stay strictly inside P_silhouette
+        // Verify interior points stay strictly inside P_silhouette (O(1) table lookup when available)
         const wrapPt = (x: number, y: number): Vec2 => ({
           x: ((x % tileWidth) + tileWidth) % tileWidth,
           y,
         });
+        const insideFast = (pt: Vec2): boolean => {
+          const tbl = frame.edgeYTable;
+          if (tbl && tbl.length >= 2) {
+            if (pt.y < frame.yHeadingBottom || pt.y > tileWidth) return false;
+            const n = tbl.length - 1;
+            const f = (pt.x / tileWidth) * n;
+            const i0 = Math.min(n - 1, Math.max(0, Math.floor(f)));
+            const envY = tbl[i0] * (1 - (f - i0)) + tbl[i0 + 1] * (f - i0);
+            return pt.y <= envY - 3;
+          }
+          return pointInPolygon(pt, frame.silhouettePoly);
+        };
         const p25 = wrapPt(sA.pos.x + dx * 0.25, sA.pos.y + dy * 0.25);
         const p50 = wrapPt(sA.pos.x + dx * 0.50, sA.pos.y + dy * 0.50);
         const p75 = wrapPt(sA.pos.x + dx * 0.75, sA.pos.y + dy * 0.75);
-        if (
-          !pointInPolygon(p25, frame.silhouettePoly) ||
-          !pointInPolygon(p50, frame.silhouettePoly) ||
-          !pointInPolygon(p75, frame.silhouettePoly)
-        ) {
+        if (!insideFast(p25) || !insideFast(p50) || !insideFast(p75)) {
           continue;
         }
 
@@ -374,7 +394,7 @@ export function generateBridgeLayer(
 
   // Pass 2: Extra Venise/Guipure structural bar web based on guipureBias
   const targetMaxBridges = Math.round(
-    frame.medallionCenters.length * (params.archetype === 'venise-guipure' ? 18 : 3 + guipureBias * 12),
+    frame.medallionCenters.length * (archetype === 'venise-guipure-relief' ? 18 : 3 + guipureBias * 12),
   );
   if (guipureBias > 0.15) {
     for (const cand of candidates) {
@@ -401,9 +421,9 @@ export function generateBridgeLayer(
     }
   }
 
-  const halfBridgeW = Math.max(1.25, (params.archetype === 'venise-guipure' ? 2.1 : 1.55) * params.threadWeight);
+  const halfBridgeW = Math.max(1.25, (archetype === 'venise-guipure-relief' ? 2.1 : 1.55) * params.threadWeight);
   for (const seg of accepted) {
-    const addMidPicot = seg.length >= 34 && (params.archetype === 'venise-guipure' || guipureBias > 0.45);
+    const addMidPicot = seg.length >= 34 && (archetype === 'venise-guipure-relief' || guipureBias > 0.45);
     layer.subPaths.push(...buildCordedBridgeSubPaths(seg.a, seg.b, halfBridgeW, addMidPicot, nextId));
   }
 

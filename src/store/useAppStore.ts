@@ -78,7 +78,7 @@ import {
   type ProceduralPresetId,
 } from '../engine/procedural/laceComposer';
 
-const initialLaceShuiParams = createDefaultLaceShuiParams('victorian-floral', 4208);
+const initialLaceShuiParams = createDefaultLaceShuiParams('raschel-floral-lotus', 4208);
 
 function buildStarterLaceShuiDocument(params: LaceShuiParams = initialLaceShuiParams) {
   const preset = getArchetypePreset(params.archetype);
@@ -1076,7 +1076,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   resetDocument: () => {
-    const freshParams = createDefaultLaceShuiParams('victorian-floral', 4208);
+    const freshParams = createDefaultLaceShuiParams('raschel-floral-lotus', 4208);
     const fresh = buildStarterLaceShuiDocument(freshParams);
     documentStore.replaceDocument(fresh, true);
     set((state) => ({

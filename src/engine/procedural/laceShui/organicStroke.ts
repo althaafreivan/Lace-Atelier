@@ -120,7 +120,31 @@ export function expandSpineToOrganicBezier(
     ...rightPts.slice().reverse(),
   ];
 
-  return fitClosedPolyToBeziers(outline, opts.fitTolerancePx ?? 1.5, 65);
+  // Fast analytical C^1 Catmull-Rom Bezier conversion (eliminates iterative Schneider fitting bottleneck)
+  const stride = Math.max(1, Math.floor(outline.length / 28));
+  const sampled: Vec2[] = [];
+  for (let i = 0; i < outline.length; i += stride) {
+    sampled.push(outline[i]);
+  }
+  const n = sampled.length;
+  if (n < 3) return [];
+  const tension = 0.22;
+  const anchors: BezierAnchor[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = sampled[(i - 1 + n) % n];
+    const curr = sampled[i];
+    const next = sampled[(i + 1) % n];
+    const tx = (next.x - prev.x) * tension;
+    const ty = (next.y - prev.y) * tension;
+    anchors.push({
+      id: `os_${i}`,
+      pos: { x: curr.x, y: curr.y },
+      handleIn: { x: -tx, y: -ty },
+      handleOut: { x: tx, y: ty },
+      mode: 'mirrored',
+    });
+  }
+  return anchors;
 }
 
 /**

@@ -9,6 +9,7 @@ import type {
   SilhouetteFrame,
 } from './grammarTypes';
 import { expandSpineToOrganicBezier } from './organicStroke';
+import { normalizeArchetypeId } from './presets';
 import { pointInPolygon } from './skeletonGen';
 
 const GRID_CELL = 8;
@@ -80,6 +81,32 @@ class ToroidalCollisionGrid {
   }
 }
 
+function sampleFrameBottomY(frame: SilhouetteFrame, x: number, tileWidth: number): number {
+  const tbl = frame.edgeYTable;
+  if (!tbl || tbl.length < 2) return frame.yBaseline + frame.archDepth;
+  const n = tbl.length - 1;
+  const wx = ((x % tileWidth) + tileWidth) % tileWidth;
+  const f = (wx / tileWidth) * n;
+  const i0 = Math.min(n - 1, Math.max(0, Math.floor(f)));
+  return tbl[i0] * (1 - (f - i0)) + tbl[i0 + 1] * (f - i0);
+}
+
+function insideFrameFast(
+  pt: Vec2,
+  frame: SilhouetteFrame,
+  tileWidth: number,
+  marginPx: number,
+): boolean {
+  if (frame.edgeYTable && frame.edgeYTable.length >= 2) {
+    if (pt.y < frame.yHeadingBottom + marginPx) return false;
+    const bx = sampleFrameBottomY(frame, pt.x, tileWidth);
+    const bl = sampleFrameBottomY(frame, pt.x - marginPx, tileWidth);
+    const br = sampleFrameBottomY(frame, pt.x + marginPx, tileWidth);
+    return pt.y <= Math.min(bx, bl, br) - (3 + marginPx);
+  }
+  return insideSilhouetteWithMargin(pt, frame.silhouettePoly, tileWidth, marginPx);
+}
+
 function insideSilhouetteWithMargin(
   pt: Vec2,
   poly: Vec2[],
@@ -114,7 +141,7 @@ interface ClothoidSpec {
  */
 function traceClothoidSpiral(
   spec: ClothoidSpec,
-  poly: Vec2[],
+  frame: SilhouetteFrame,
   grid: ToroidalCollisionGrid,
   tileWidth: number,
 ): { spine: Vec2[]; tangents: Vec2[] } {
@@ -129,7 +156,7 @@ function traceClothoidSpiral(
   const b = spec.curvature0;
   let a = spec.curvatureSlope;
 
-  if (!insideSilhouetteWithMargin({ x, y }, poly, tileWidth, 6)) {
+  if (!insideFrameFast({ x, y }, frame, tileWidth, 6)) {
     return { spine, tangents };
   }
 
@@ -149,10 +176,10 @@ function traceClothoidSpiral(
 
     // Look slightly ahead to gracefully curl inward or stop before exiting P_silhouette
     const look = { x: nx + tx * 7, y: ny + ty * 7 };
-    if (!insideSilhouetteWithMargin({ x: nx, y: ny }, poly, tileWidth, 7)) {
+    if (!insideFrameFast({ x: nx, y: ny }, frame, tileWidth, 7)) {
       break;
     }
-    if (!insideSilhouetteWithMargin(look, poly, tileWidth, 8)) {
+    if (!insideFrameFast(look, frame, tileWidth, 8)) {
       // Tighten curl smoothly away from boundary
       a *= 1.35;
     }
@@ -251,7 +278,8 @@ export function generateScrollsLayer(
   }
 
   const k = frame.medallionCenters.length;
-  const maxWidth = (params.archetype === 'baroque-rinceaux' ? 7.8 : 5.4) * wScale;
+  const archetype = normalizeArchetypeId(params.archetype);
+  const maxWidth = (archetype === 'chantilly-sheer-blossom' ? 6.2 : 5.2) * wScale;
   const minWidth = Math.max(1.5, 2.0 * wScale);
 
   const commitHalfScroll = (
@@ -336,11 +364,11 @@ export function generateScrollsLayer(
         curvature0: 0.012,
         curvatureSlope: curlFactor,
         maxLength: sweepLen,
-        stepSize: 5,
+        stepSize: 6.5,
         minWidth,
         maxWidth,
       },
-      frame.silhouettePoly,
+      frame,
       grid,
       tileWidth,
     );
@@ -365,11 +393,11 @@ export function generateScrollsLayer(
           curvature0: -0.015,
           curvatureSlope: -curlFactor * 1.2,
           maxLength: sweepLen * 0.78,
-          stepSize: 5,
+          stepSize: 6.5,
           minWidth: minWidth * 0.9,
           maxWidth: maxWidth * 0.85,
         },
-        frame.silhouettePoly,
+        frame,
         grid,
         tileWidth,
       );
@@ -384,7 +412,7 @@ export function generateScrollsLayer(
     }
 
     // 3. Cross-Seam Cusp S-Scroll Volutes straddling arch valleys (including x=0 / x=tileWidth!)
-    if (complexity >= 0.5 || params.archetype === 'baroque-rinceaux') {
+    if (complexity >= 0.5 || archetype === 'chantilly-sheer-blossom') {
       const cuspY = frame.yHeadingBottom + (frame.yBaseline - frame.yHeadingBottom) * 0.54;
       const cuspRes = traceClothoidSpiral(
         {
@@ -393,11 +421,11 @@ export function generateScrollsLayer(
           curvature0: -0.018,
           curvatureSlope: -curlFactor * 1.35,
           maxLength: sweepLen * 0.62,
-          stepSize: 5,
+          stepSize: 6.5,
           minWidth: minWidth * 0.85,
           maxWidth: maxWidth * 0.8,
         },
-        frame.silhouettePoly,
+        frame,
         grid,
         tileWidth,
       );

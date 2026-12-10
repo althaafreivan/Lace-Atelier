@@ -90,17 +90,19 @@ export function generateLaceShuiLayers(
   // L5: Clipped Hex Tulle (0.20), Edge Picots (0.75), Eyelet Cutouts (subtract) & Rings (0.86)
   const meshPicots = generateMeshPicotLayers(params, skel.frame, tileWidth, tileHeight);
 
-  // Ordered bottom-to-top by elevation & boolean semantics
+  // Ordered bottom-to-top by Tier 3 (Honeycomb 0.25) -> Tier 2 (Gauze 0.45) -> Tier 1 (Cordonnet 1.0)
   const layers: GeneratedSubLayer[] = [];
   if (meshPicots.tulleLayer) layers.push(meshPicots.tulleLayer);
   if (bridges.layer.subPaths.length > 0) layers.push(bridges.layer);
-  if (scrolls.layer.subPaths.length > 0) layers.push(scrolls.layer);
-  if (meshPicots.picotLayer.subPaths.length > 0) layers.push(meshPicots.picotLayer);
-  layers.push(skel.layer);
-  if (meshPicots.eyeletRingLayer) layers.push(meshPicots.eyeletRingLayer);
   if (botanical.outerLayer.subPaths.length > 0) layers.push(botanical.outerLayer);
+  if (botanical.veinLayer.subPaths.length > 0) layers.push(botanical.veinLayer);
+  if (scrolls.layer.subPaths.length > 0) layers.push(scrolls.layer);
   if (botanical.crownLayer.subPaths.length > 0) layers.push(botanical.crownLayer);
+  if (meshPicots.picotLayer.subPaths.length > 0) layers.push(meshPicots.picotLayer);
+  if (botanical.cordonnetLayer.subPaths.length > 0) layers.push(botanical.cordonnetLayer);
+  layers.push(skel.layer);
   if (meshPicots.eyeletCutLayer) layers.push(meshPicots.eyeletCutLayer);
+  if (meshPicots.eyeletRingLayer) layers.push(meshPicots.eyeletRingLayer);
 
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const result: GeneratedLayerSet = {
