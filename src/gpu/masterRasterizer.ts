@@ -80,7 +80,11 @@ function booleanOpToComposite(op: BooleanOp): GlobalCompositeOperation {
 
 function computeEvaluatedBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
   let box = emptyBBox();
-  const all = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+  const all = [
+    ...(geo.fillSubPaths ?? []),
+    ...(geo.variableWidthSubPaths ?? []),
+    ...geo.subPaths,
+  ];
   for (const sp of all) {
     for (const a of sp.anchors) {
       box = expandBBoxPoint(box, a.pos);
@@ -234,6 +238,15 @@ export class MasterRasterizer {
           traceSubPath(ctx, sp.anchors, sp.closed);
         }
         ctx.fillStyle = fillStyle;
+        ctx.fill();
+      }
+
+      if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
+        ctx.beginPath();
+        for (const sp of geo.variableWidthSubPaths) {
+          traceSubPath(ctx, sp.anchors, sp.closed);
+        }
+        ctx.fillStyle = strokeStyle;
         ctx.fill();
       }
 

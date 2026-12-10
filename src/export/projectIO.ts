@@ -1,4 +1,4 @@
-import { isValidDocumentState } from '../engine/document/persistence';
+import { migrateDocumentState } from '../engine/document/persistence';
 import type { DocumentState } from '../engine/document/schema';
 import { sanitizeProjectFilename, triggerBrowserDownload } from './exportManager';
 
@@ -29,14 +29,19 @@ export function parseProjectJson(rawText: string): DocumentState {
 
   const candidate = parsed as Record<string, unknown>;
   if (candidate.format === LACEPROJ_FORMAT_TAG) {
-    if (candidate.schemaVersion !== 1 || !isValidDocumentState(candidate.document)) {
+    if (candidate.schemaVersion !== 1) {
       throw new Error('Unsupported or corrupted .laceproj schemaVersion.');
     }
-    return candidate.document;
+    const migrated = migrateDocumentState(candidate.document);
+    if (!migrated) {
+      throw new Error('Unsupported or corrupted .laceproj schemaVersion.');
+    }
+    return migrated;
   }
 
-  if (isValidDocumentState(parsed)) {
-    return parsed;
+  const migrated = migrateDocumentState(parsed);
+  if (migrated) {
+    return migrated;
   }
 
   throw new Error('File is not a valid Lace Atelier project (schemaVersion 1 required).');

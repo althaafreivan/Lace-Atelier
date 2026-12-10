@@ -3,15 +3,20 @@ import { useAppStore } from '../store/useAppStore';
 
 const TOOL_HINTS: Record<ActiveTool, string> = {
   select:
-    'Click/Marquee: Select | Shift+Drag: Axis Lock | Alt+Drag: Duplicate | Arrow: Nudge | Dbl-Click: Edit Nodes',
+    'Click/Marquee: Select | Shift+Drag: 45° Axis Lock | Alt+Drag: Duplicate | Ctrl: Bypass Snap | Esc: Clear',
   'node-edit':
-    'Click/Marquee: Select Nodes | Drag Curve: Direct Reshape | Dbl-Click Curve: Insert | Dbl-Click Node: Smooth/Corner | Del: Heal',
-  pen: 'Click: Straight Line | Shift: Lock 45/90° | Drag: Curve | Click Last Node: Straight | Alt: Break | Space: Move | Enter/Esc: Finish',
-  line: 'Drag: Straight Line | Shift: Lock 15°/45°/90° | Alt: Draw from Center',
-  rect: 'Drag: Rectangle | Shift: Perfect Square | Alt: Draw from Center',
+    'Click/Marquee: Select Nodes | Drag Curve: Reshape | Dbl-Click Curve: Insert | Dbl-Click Node: Smooth/Corner | Del: Heal',
+  pen: 'Click: Corner | Drag: Curve | Click Last Node: Retract Handle | Shift: Lock 45° | Alt: Break | Space: Move | Enter/Esc: Finish',
+  curvature:
+    'Click: Smooth Spline | Alt+Click: Sharp Corner | Shift: Lock 45° | Click Start: Close | Enter/Esc: Finish',
+  line: 'Drag: Straight Line | Shift: Lock 45° | Alt: Draw from Center | Ctrl: Bypass Snap',
   ellipse: 'Drag: Ellipse | Shift: Perfect Circle | Alt: Draw from Center',
-  curvature: 'Click: Smooth Point | Alt+Click: Sharp Corner | Shift: Lock 45° | Click Start: Close | Enter/Esc: Finish',
-  brush: 'Drag: Stabilized Freehand Stroke | Hold Shift: Straight Line Stroke',
+  rect: 'Drag: Rectangle | Shift: Perfect Square | Alt: Draw from Center',
+  petal: 'Drag: Lace Petal / Teardrop | Shift: Symmetric Square Proportions | Alt: Draw from Center',
+  brush: 'Drag: Stabilized Freehand Stroke | Shift: Straight Line Stroke',
+  'shape-builder':
+    'Drag Across Overlapping Regions: Union Merge | Alt+Click / Alt+Drag Region: Punch / Subtract Hole',
+  width: 'Click & Drag Perpendicular on Any Path: Taper / Vary Stroke Width Live',
   stamp: 'Click any Path or Scallop Arch to attach Picot / Pearl / Eyelet stamps',
 };
 

@@ -9,6 +9,7 @@ import type {
   SceneNode,
   SnapConfig,
   SnapGuide,
+  SymmetryConfig,
   Vec2,
 } from '../document/schema';
 import {
@@ -23,6 +24,7 @@ import {
   getWrapOffsets,
 } from '../geometry/symmetry';
 import {
+  applyMatrixToPoint,
   emptyBBox,
   expandBBoxPoint,
   getNodeWorldMatrix,
@@ -38,14 +40,47 @@ import { BrushTool } from '../tools/brushTool';
 import { createEmptyModifiers, type ModifierState } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
 import { PenTool } from '../tools/penTool';
-import { EllipseTool, LineTool, RectTool } from '../tools/primitiveTools';
+import { EllipseTool, LineTool, PetalTool, RectTool } from '../tools/primitiveTool';
 import { SelectTool } from '../tools/selectTool';
+import { ShapeBuilderTool } from '../tools/shapeBuilderTool';
 import { StampTool } from '../tools/stampTool';
 import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
+import { WidthTool } from '../tools/widthTool';
 
 export const HIT_RADIUS_SCREEN_PX = 9;
 export const MIN_ZOOM = 0.1;
 export const MAX_ZOOM = 32;
+
+/**
+ * Computes all real-time mirror / symmetry phantom cursor coordinates for a given
+ * cursor position inside the viewport (SPEC_V2_OVERHAUL.md §A.1.2).
+ */
+export function computePhantomMirrorPoints(
+  cursorWorld: Vec2,
+  symmetry: SymmetryConfig,
+  tileWidth: number,
+  tileHeight: number,
+): Vec2[] {
+  if (symmetry.mode === 'none') return [];
+  const matrices = getSymmetryMatrices(symmetry.mode, tileWidth, tileHeight);
+  const points: Vec2[] = [];
+
+  for (let i = 1; i < matrices.length; i++) {
+    const mapped = applyMatrixToPoint(matrices[i], cursorWorld);
+    if (
+      Math.hypot(mapped.x - cursorWorld.x, mapped.y - cursorWorld.y) > 1.0
+    ) {
+      points.push(mapped);
+    }
+  }
+
+  // Also show adjacent translational ghost cursors for periodic Frieze / Wallpaper modes
+  if (points.length === 0) {
+    points.push({ x: cursorWorld.x + tileWidth, y: cursorWorld.y });
+    points.push({ x: cursorWorld.x - tileWidth, y: cursorWorld.y });
+  }
+  return points;
+}
 
 export function screenToWorld(screen: Vec2, camera: Camera2D): Vec2 {
   return {
@@ -116,7 +151,11 @@ function booleanOpToCompositeOp(op: BooleanOp): GlobalCompositeOperation {
 
 function computeEvaluatedLocalBBox(geo: EvaluatedGeometry, strokePad: number): BBox {
   let box = emptyBBox();
-  const all = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+  const all = [
+    ...(geo.fillSubPaths ?? []),
+    ...(geo.variableWidthSubPaths ?? []),
+    ...geo.subPaths,
+  ];
   for (const sp of all) {
     for (const a of sp.anchors) {
       box = expandBBoxPoint(box, a.pos);
@@ -173,6 +212,9 @@ export class Viewport2D {
   private panPointerId: number | null = null;
   private lastScreenPos: Vec2 = { x: 0, y: 0 };
   private lastWorldPos: Vec2 | null = null;
+  private hoverWorldPos: Vec2 | null = null;
+  private telemetryText: string | null = null;
+  private telemetryScreenPos: Vec2 | null = null;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -212,6 +254,14 @@ export class Viewport2D {
         setActiveTool: this.callbacks.setActiveTool,
         setMarqueeRect: this.callbacks.setMarqueeRect,
         setSnapGuides: this.callbacks.setSnapGuides,
+        setTelemetry: (text, screenPos) => {
+          this.telemetryText = text;
+          if (screenPos !== undefined) {
+            this.telemetryScreenPos = screenPos;
+          } else if (text === null) {
+            this.telemetryScreenPos = null;
+          }
+        },
         requestRender: () => this.requestRender(),
         capturePointer: (pid) => {
           if (!this.canvas.hasPointerCapture(pid)) {
@@ -231,8 +281,11 @@ export class Viewport2D {
         new LineTool(),
         new RectTool(),
         new EllipseTool(),
+        new PetalTool(),
         new CurvatureTool(),
         new BrushTool(),
+        new ShapeBuilderTool(),
+        new WidthTool(),
         new StampTool(),
       ],
     );
@@ -254,6 +307,17 @@ export class Viewport2D {
     this.startLoop();
   }
 
+  public getPhantomCursors(): Vec2[] {
+    if (!this.hoverWorldPos) return [];
+    const doc = this.store.getDocument();
+    return computePhantomMirrorPoints(
+      this.hoverWorldPos,
+      doc.symmetry,
+      doc.tileWidth,
+      doc.tileHeight,
+    );
+  }
+
   public syncActiveTool(tool: ActiveTool): void {
     this.toolManager.setActiveTool(tool);
     this.updateCursorStyle();
@@ -265,7 +329,7 @@ export class Viewport2D {
       return;
     }
     const active = this.callbacks.getActiveTool();
-    if (this.modifiers.space && active !== 'pen') {
+    if (this.modifiers.space) {
       this.canvas.style.cursor = 'grab';
       return;
     }
@@ -274,6 +338,7 @@ export class Viewport2D {
       active === 'line' ||
       active === 'rect' ||
       active === 'ellipse' ||
+      active === 'petal' ||
       active === 'curvature' ||
       active === 'brush'
     ) {
@@ -369,6 +434,7 @@ export class Viewport2D {
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerup', this.onPointerUp);
     this.canvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.addEventListener('pointerleave', this.onPointerLeave);
     this.canvas.addEventListener('dblclick', this.onDoubleClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
@@ -384,6 +450,7 @@ export class Viewport2D {
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
+    this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
@@ -551,7 +618,7 @@ export class Viewport2D {
     const shouldPan =
       e.button === 1 ||
       e.button === 2 ||
-      (e.button === 0 && this.modifiers.space && this.callbacks.getActiveTool() !== 'pen');
+      (e.button === 0 && this.modifiers.space);
     if (shouldPan) {
       this.panning = true;
       this.panPointerId = e.pointerId;
@@ -569,6 +636,7 @@ export class Viewport2D {
     const cam = this.callbacks.getCamera();
     const worldPos = screenToWorld(local, cam);
     this.lastWorldPos = worldPos;
+    this.hoverWorldPos = worldPos;
     this.callbacks.onCursorMove?.(worldPos);
 
     if (this.panning && e.pointerId === this.panPointerId) {
@@ -585,6 +653,14 @@ export class Viewport2D {
     }
 
     this.toolManager.handlePointerMove(this.toToolEvent(e, e.pointerId));
+    // Re-render for live Phantom Mirror Cursors
+    this.requestRender();
+  };
+
+  private onPointerLeave = (): void => {
+    this.hoverWorldPos = null;
+    this.callbacks.onCursorMove?.(null);
+    this.requestRender();
   };
 
   private onPointerUp = (e: PointerEvent): void => {
@@ -710,6 +786,15 @@ export class Viewport2D {
         traceSubPath(ctx, sp.anchors, sp.closed);
       }
       ctx.fillStyle = fillColor;
+      ctx.fill();
+    }
+
+    if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
+      ctx.beginPath();
+      for (const sp of geo.variableWidthSubPaths) {
+        traceSubPath(ctx, sp.anchors, sp.closed);
+      }
+      ctx.fillStyle = strokeColor;
       ctx.fill();
     }
 
@@ -875,24 +960,95 @@ export class Viewport2D {
     ctx.fillText(labelText, pillX + 7, pillY + pillH * 0.5);
     ctx.restore();
 
-    const snapGuides = this.callbacks.getSnapGuides();
-    if (snapGuides.length > 0) {
+    // User draggable guides from rulers
+    if (doc.guides && doc.guides.length > 0) {
       ctx.save();
-      ctx.lineWidth = 1.25 / cam.zoom;
-      ctx.setLineDash([5 / cam.zoom, 4 / cam.zoom]);
-      for (const g of snapGuides) {
-        ctx.strokeStyle = g.kind === 'axis' ? '#e879f9' : '#22d3ee';
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.78)';
+      ctx.lineWidth = 1 / cam.zoom;
+      ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+      for (const g of doc.guides) {
         ctx.beginPath();
         if (g.axis === 'x') {
-          ctx.moveTo(g.value, -doc.tileHeight * 0.5);
-          ctx.lineTo(g.value, doc.tileHeight * 1.5);
+          ctx.moveTo(g.position, -doc.tileHeight * 2);
+          ctx.lineTo(g.position, doc.tileHeight * 3);
         } else {
-          ctx.moveTo(-doc.tileWidth * 0.5, g.value);
-          ctx.lineTo(doc.tileWidth * 1.5, g.value);
+          ctx.moveTo(-doc.tileWidth * 2, g.position);
+          ctx.lineTo(doc.tileWidth * 3, g.position);
         }
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    const snapGuides = this.callbacks.getSnapGuides();
+    if (snapGuides.length > 0) {
+      const invZoom = 1 / cam.zoom;
+      ctx.save();
+      ctx.lineWidth = 1 * invZoom;
+      for (const g of snapGuides) {
+        const isCyan = g.kind === 'tile' || g.kind === 'user-guide';
+        ctx.strokeStyle = isCyan ? '#22d3ee' : '#e879f9';
+        ctx.setLineDash(
+          g.kind === 'tangent' || g.kind === 'perpendicular'
+            ? [4 * invZoom, 3 * invZoom]
+            : [],
+        );
+        ctx.beginPath();
+        if (g.p1 && g.p2) {
+          ctx.moveTo(g.p1.x, g.p1.y);
+          ctx.lineTo(g.p2.x, g.p2.y);
+        } else if (g.axis === 'x') {
+          ctx.moveTo(g.value, -doc.tileHeight * 1.5);
+          ctx.lineTo(g.value, doc.tileHeight * 2.5);
+        } else {
+          ctx.moveTo(-doc.tileWidth * 1.5, g.value);
+          ctx.lineTo(doc.tileWidth * 2.5, g.value);
+        }
+        ctx.stroke();
+
+        if (g.snapPoint) {
+          const xs = 3.5 * invZoom;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(g.snapPoint.x - xs, g.snapPoint.y - xs);
+          ctx.lineTo(g.snapPoint.x + xs, g.snapPoint.y + xs);
+          ctx.moveTo(g.snapPoint.x + xs, g.snapPoint.y - xs);
+          ctx.lineTo(g.snapPoint.x - xs, g.snapPoint.y + xs);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // Real-time Phantom Mirror Cursors across symmetry transforms (SPEC_V2_OVERHAUL §A.1.2)
+    if (this.hoverWorldPos && doc.symmetry.mode !== 'none') {
+      const phantoms = computePhantomMirrorPoints(
+        this.hoverWorldPos,
+        doc.symmetry,
+        doc.tileWidth,
+        doc.tileHeight,
+      );
+      if (phantoms.length > 0) {
+        const invZoom = 1 / cam.zoom;
+        const arm = 5.5 * invZoom;
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        ctx.strokeStyle = '#e879f9';
+        ctx.fillStyle = '#e879f9';
+        ctx.lineWidth = 1.25 * invZoom;
+        for (const pt of phantoms) {
+          ctx.beginPath();
+          ctx.moveTo(pt.x - arm, pt.y);
+          ctx.lineTo(pt.x + arm, pt.y);
+          ctx.moveTo(pt.x, pt.y - arm);
+          ctx.lineTo(pt.x, pt.y + arm);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 2 * invZoom, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
 
     const marquee = this.callbacks.getMarqueeRect();
@@ -909,5 +1065,35 @@ export class Viewport2D {
     this.toolManager.renderOverlay(ctx, cam);
 
     ctx.restore();
+
+    // Cursor Telemetry HUD floating pill (SPEC_V2_OVERHAUL §A.1.5)
+    if (this.telemetryText && this.telemetryScreenPos) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.font = '500 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const padX = 7;
+      const pillH = 20;
+      const textW = ctx.measureText(this.telemetryText).width;
+      const pillW = textW + padX * 2;
+      const px = Math.min(
+        this.cssWidth - pillW - 6,
+        Math.max(6, this.telemetryScreenPos.x + 16),
+      );
+      const py = Math.min(
+        this.cssHeight - pillH - 6,
+        Math.max(6, this.telemetryScreenPos.y + 18),
+      );
+      ctx.fillStyle = 'rgba(15, 17, 23, 0.85)';
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pillW, pillH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(this.telemetryText, px + padX, py + pillH * 0.5);
+      ctx.restore();
+    }
   }
 }

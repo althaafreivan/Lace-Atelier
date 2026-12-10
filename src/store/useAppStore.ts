@@ -33,12 +33,16 @@ import {
   type SnapGuide,
   type SymmetryConfig,
   type SymmetryMode,
+  type TaperPresetId,
   type TulleNode,
+  type UserGuide,
   type Vec2,
   type Viewport3DChannel,
   type ViewportState,
 } from '../engine/document/schema';
 import { flattenBooleanNodes } from '../engine/geometry/booleanSolver';
+import { buildRectAnchors } from '../engine/interaction/constraints';
+import { createOffsetPathNode } from '../engine/geometry/offsetPath';
 import {
   convertProceduralToPathNode,
   createDefaultPathStampNode,
@@ -48,6 +52,7 @@ import {
 import { getBBoxForNodes } from '../engine/geometry/spatialIndex';
 import { importSvgString } from '../engine/geometry/svgImporter';
 import { isEmptyBBox } from '../engine/geometry/transform';
+import { getPresetWidthProfile } from '../engine/geometry/widthProfile';
 import {
   applyRecipeToDocument,
   composeProceduralLace,
@@ -121,6 +126,11 @@ interface AppStoreState extends DocumentStoreSnapshot {
   flipSelectedNodes: (axis: 'h' | 'v') => void;
   alignSelectedCenter: () => void;
   toggleSelectedSubtract: () => void;
+  offsetSelectedPath: (delta: number, joinStyle?: 'round' | 'miter') => void;
+  setSelectedTaperPreset: (preset: TaperPresetId) => void;
+  setSelectedCornerRadius: (radius: number) => void;
+  addUserGuide: (axis: 'x' | 'y', position: number) => void;
+  removeUserGuide: (id: string) => void;
 
   updateSymmetry: (partial: Partial<SymmetryConfig>) => void;
   setSymmetryMode: (mode: SymmetryMode) => void;
@@ -1035,6 +1045,126 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       }));
     }
   },
+
+  offsetSelectedPath: (delta, joinStyle = 'round') => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    const created: NonNullable<ReturnType<typeof createOffsetPathNode>>[] = [];
+    for (const id of sel) {
+      const node = doc.nodes[id];
+      if (!node || (node.type !== 'path' && node.type !== 'procedural-scallop')) continue;
+      const offsetNode = createOffsetPathNode(
+        node,
+        doc.nodes,
+        doc.tileWidth,
+        doc.tileHeight,
+        delta,
+        joinStyle,
+      );
+      if (offsetNode) created.push(offsetNode);
+    }
+    if (created.length === 0) return;
+    const newIds = created.map((c) => c.id);
+    documentStore.execute(
+      `Offset Path (${delta > 0 ? '+' : ''}${delta}px)`,
+      sel,
+      (draft) => {
+        for (const c of created) {
+          draft.nodes[c.id] = c;
+          draft.rootIds.push(c.id);
+        }
+      },
+      newIds,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: newIds },
+    }));
+  },
+
+  setSelectedTaperPreset: (preset) => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    documentStore.execute(
+      `Taper Preset (${preset})`,
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'path') continue;
+          n.taperPreset = preset;
+          n.widthProfile =
+            preset === 'uniform'
+              ? undefined
+              : getPresetWidthProfile(preset, n.style.strokeWidth);
+        }
+      },
+      sel,
+    );
+  },
+
+  setSelectedCornerRadius: (radius) => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    const clampedR = Math.max(0, radius);
+    documentStore.execute(
+      'Rectangle Corner Radius',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'path' || n.cornerRadius === undefined || n.anchors.length < 4) {
+            continue;
+          }
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          for (const a of n.anchors) {
+            if (a.pos.x < minX) minX = a.pos.x;
+            if (a.pos.y < minY) minY = a.pos.y;
+            if (a.pos.x > maxX) maxX = a.pos.x;
+            if (a.pos.y > maxY) maxY = a.pos.y;
+          }
+          const w = Math.max(2, maxX - minX);
+          const h = Math.max(2, maxY - minY);
+          n.cornerRadius = Math.min(clampedR, w * 0.5, h * 0.5);
+          n.anchors = buildRectAnchors(minX, minY, w, h, n.cornerRadius);
+        }
+      },
+      sel,
+      `rect-radius:${sel.join(',')}`,
+    );
+  },
+
+  addUserGuide: (axis, position) => {
+    const sel = get().ephemeral.selectedIds;
+    const guide: UserGuide = {
+      id: createNodeId('guide'),
+      axis,
+      position,
+    };
+    documentStore.execute(
+      'Add Ruler Guide',
+      sel,
+      (draft) => {
+        draft.guides = [...(draft.guides ?? []), guide];
+      },
+      sel,
+    );
+  },
+
+  removeUserGuide: (id) => {
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      'Remove Ruler Guide',
+      sel,
+      (draft) => {
+        draft.guides = (draft.guides ?? []).filter((g) => g.id !== id);
+      },
+      sel,
+    );
+  },
 }));
 
 documentStore.subscribe((snapshot) => {
@@ -1054,5 +1184,6 @@ if (typeof window !== 'undefined') {
     getCamera: () => useAppStore.getState().viewport.camera2D,
     getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
     getRecipe: () => useAppStore.getState().proceduralRecipe,
+    getPhantomCursors: () => [],
   };
 }

@@ -85,7 +85,11 @@ export function exportCleanClippedSvg(
         : getNodeWorldMatrix(node, doc.nodes);
 
     const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
-    const allSubPaths = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+    const allSubPaths = [
+      ...(geo.fillSubPaths ?? []),
+      ...(geo.variableWidthSubPaths ?? []),
+      ...geo.subPaths,
+    ];
     let localBox = emptyBBox();
     for (const sp of allSubPaths) {
       for (const a of sp.anchors) {
@@ -106,6 +110,12 @@ export function exportCleanClippedSvg(
 
         if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
           instanceFilled.push(...subPathsToClipperPaths(geo.fillSubPaths, finalMat, 0.4));
+        }
+
+        if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
+          instanceFilled.push(
+            ...subPathsToClipperPaths(geo.variableWidthSubPaths, finalMat, 0.4),
+          );
         }
 
         for (const sp of geo.subPaths) {

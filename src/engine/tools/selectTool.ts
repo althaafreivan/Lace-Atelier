@@ -25,7 +25,13 @@ import {
   isEmptyBBox,
   type BBox,
 } from '../geometry/transform';
-import { constrainAngle45, constrainAxisMove, type ModifierState } from './constraints';
+import {
+  applySymmetryTangentLock,
+  constrainAngle45,
+  constrainMove45,
+  type ModifierState,
+} from '../interaction/constraints';
+import { computeSmartSnap } from '../interaction/smartGuides';
 import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
 
 type ScaleHandleKey = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -88,6 +94,13 @@ type SelectDragState =
       startWorld: Vec2;
       p1OrigLocal: Vec2;
       p2OrigLocal: Vec2;
+    }
+  | {
+      kind: 'guide';
+      pointerId: number;
+      guideId: string;
+      axis: 'x' | 'y';
+      origPos: number;
     };
 
 function getSubPathRef(
@@ -118,6 +131,8 @@ export class SelectTool implements ITool {
   public readonly id: ActiveTool;
   private drag: SelectDragState = { kind: 'none' };
   private lastDragWorld: Vec2 | null = null;
+  private lastDragScreen: Vec2 | null = null;
+  private tangentLockWorldPos: Vec2 | null = null;
 
   constructor(mode: 'select' | 'node-edit' = 'select') {
     this.id = mode;
@@ -129,8 +144,11 @@ export class SelectTool implements ITool {
     }
     this.drag = { kind: 'none' };
     this.lastDragWorld = null;
+    this.lastDragScreen = null;
+    this.tangentLockWorldPos = null;
     ctx.setMarqueeRect(null);
     ctx.setSnapGuides([]);
+    ctx.setTelemetry(null);
   }
 
   public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
@@ -140,6 +158,8 @@ export class SelectTool implements ITool {
     const doc = ctx.store.getDocument();
     const selectedIds = ctx.getSelectedIds();
     this.lastDragWorld = e.worldPos;
+    this.lastDragScreen = e.screenPos;
+    this.tangentLockWorldPos = null;
 
     if (this.id === 'node-edit') {
       const anchorHit = ctx.spatialIndex.hitTestAnchorOrHandle(
@@ -269,7 +289,18 @@ export class SelectTool implements ITool {
         const cx = (box.minX + box.maxX) * 0.5;
         const cy = (box.minY + box.maxY) * 0.5;
         const rotHandle = { x: cx, y: box.minY - 24 / cam.zoom };
-        if (Math.hypot(e.worldPos.x - rotHandle.x, e.worldPos.y - rotHandle.y) <= handleRadius) {
+        const outerCornerRotZone = [
+          { x: box.minX - 14 / cam.zoom, y: box.minY - 14 / cam.zoom },
+          { x: box.maxX + 14 / cam.zoom, y: box.minY - 14 / cam.zoom },
+          { x: box.maxX + 14 / cam.zoom, y: box.maxY + 14 / cam.zoom },
+          { x: box.minX - 14 / cam.zoom, y: box.maxY + 14 / cam.zoom },
+        ];
+        const hitRot =
+          Math.hypot(e.worldPos.x - rotHandle.x, e.worldPos.y - rotHandle.y) <= handleRadius ||
+          outerCornerRotZone.some(
+            (rc) => Math.hypot(e.worldPos.x - rc.x, e.worldPos.y - rc.y) <= handleRadius * 1.15,
+          );
+        if (hitRot) {
           const initialTransforms: Record<NodeId, Transform2D> = {};
           for (const id of selectedIds) {
             const n = doc.nodes[id];
@@ -326,6 +357,32 @@ export class SelectTool implements ITool {
 
     const altPressed = e.altKey || ctx.getModifiers().alt;
     const shiftPressed = e.shiftKey || ctx.getModifiers().shift;
+
+    // Hit test draggable User Guides (created from Canvas Rulers)
+    const guideHitThresh = 6 / Math.max(0.1, cam.zoom);
+    for (const g of doc.guides ?? []) {
+      const dist =
+        g.axis === 'x'
+          ? Math.abs(e.worldPos.x - g.position)
+          : Math.abs(e.worldPos.y - g.position);
+      if (dist <= guideHitThresh) {
+        ctx.capturePointer(e.pointerId);
+        ctx.store.beginTransaction('Move Guide', selectedIds, `guide:${g.id}`);
+        this.drag = {
+          kind: 'guide',
+          pointerId: e.pointerId,
+          guideId: g.id,
+          axis: g.axis,
+          origPos: g.position,
+        };
+        ctx.setTelemetry(
+          `${g.axis.toUpperCase()}: ${g.position.toFixed(1)}px`,
+          e.screenPos,
+        );
+        ctx.requestRender();
+        return;
+      }
+    }
 
     // Hit test any node via RBush R-Tree
     const hitId = ctx.spatialIndex.hitTestPath(doc, e.worldPos, hitRadius);
@@ -433,12 +490,27 @@ export class SelectTool implements ITool {
     worldPos: Vec2,
     shiftKey: boolean,
     altKey: boolean,
+    bypassSnap: boolean,
     ctx: ToolContext,
   ): void {
     if (this.drag.kind === 'none') return;
     const cam = ctx.getCamera();
     const doc = ctx.store.getDocument();
-    const snapThresh = 8 / cam.zoom;
+
+    if (this.drag.kind === 'guide') {
+      const targetVal = this.drag.axis === 'x' ? worldPos.x : worldPos.y;
+      const gId = this.drag.guideId;
+      ctx.store.updateDraft((draft) => {
+        const g = (draft.guides ?? []).find((item) => item.id === gId);
+        if (g) g.position = targetVal;
+      });
+      ctx.setTelemetry(
+        `${this.drag.axis.toUpperCase()}: ${targetVal.toFixed(1)}px`,
+        this.lastDragScreen,
+      );
+      ctx.requestRender();
+      return;
+    }
 
     if (this.drag.kind === 'marquee') {
       const x = Math.min(this.drag.startWorld.x, worldPos.x);
@@ -453,17 +525,18 @@ export class SelectTool implements ITool {
     if (this.drag.kind === 'move') {
       let delta = vecSub(worldPos, this.drag.startWorld);
       if (shiftKey) {
-        delta = constrainAxisMove(delta);
+        delta = constrainMove45(delta);
         ctx.setSnapGuides([]);
       } else {
         const exclude = new Set(Object.keys(this.drag.initialTransforms));
-        const snap = ctx.spatialIndex.findSnapTargets(
-          worldPos,
+        const snap = computeSmartSnap(worldPos, {
           doc,
-          ctx.getSnapConfig(),
-          snapThresh,
-          exclude,
-        );
+          spatialIndex: ctx.spatialIndex,
+          snapConfig: ctx.getSnapConfig(),
+          zoom: cam.zoom,
+          bypassSnap,
+          excludeNodeIds: exclude,
+        });
         ctx.setSnapGuides(snap.guides);
         delta = vecSub(snap.snappedPos, this.drag.startWorld);
       }
@@ -482,6 +555,12 @@ export class SelectTool implements ITool {
           }
         }
       });
+      const signX = delta.x >= 0 ? '+' : '';
+      const signY = delta.y >= 0 ? '+' : '';
+      ctx.setTelemetry(
+        `ΔX: ${signX}${delta.x.toFixed(1)} · ΔY: ${signY}${delta.y.toFixed(1)}`,
+        this.lastDragScreen,
+      );
       ctx.requestRender();
       return;
     }
@@ -530,6 +609,10 @@ export class SelectTool implements ITool {
           n.transform.y = pivot.y + (orig.y - pivot.y) * sy;
         }
       });
+      ctx.setTelemetry(
+        `W: ${(origW * sx).toFixed(1)} × H: ${(origH * sy).toFixed(1)}`,
+        this.lastDragScreen,
+      );
       ctx.requestRender();
       return;
     }
@@ -556,6 +639,8 @@ export class SelectTool implements ITool {
           n.transform.y = center.y + dx * sin + dy * cos;
         }
       });
+      const deg = ((deltaAngle * 180) / Math.PI).toFixed(1);
+      ctx.setTelemetry(`∠ ${deg}°`, this.lastDragScreen);
       ctx.requestRender();
       return;
     }
@@ -569,13 +654,14 @@ export class SelectTool implements ITool {
         targetWorld = constrainAngle45(d.startWorld, worldPos).point;
         ctx.setSnapGuides([]);
       } else {
-        const snap = ctx.spatialIndex.findSnapTargets(
-          worldPos,
+        const snap = computeSmartSnap(worldPos, {
           doc,
-          ctx.getSnapConfig(),
-          snapThresh,
-          new Set([d.nodeId]),
-        );
+          spatialIndex: ctx.spatialIndex,
+          snapConfig: ctx.getSnapConfig(),
+          zoom: cam.zoom,
+          bypassSnap,
+          excludeNodeIds: new Set([d.nodeId]),
+        });
         ctx.setSnapGuides(snap.guides);
         targetWorld = snap.snappedPos;
       }
@@ -612,7 +698,21 @@ export class SelectTool implements ITool {
       if (shiftKey) {
         curLocal = constrainAngle45(d.origAnchorPos, curLocal).point;
       }
-      const rel = vecSub(curLocal, d.origAnchorPos);
+      const rawRel = vecSub(curLocal, d.origAnchorPos);
+      const symLock = applySymmetryTangentLock(
+        d.origAnchorPos,
+        rawRel,
+        doc.symmetry.mode,
+        doc.tileWidth,
+        doc.tileHeight,
+      );
+      const rel = symLock.handle;
+      this.tangentLockWorldPos = symLock.locked
+        ? applyMatrixToPoint(
+            getNodeWorldMatrix(node, doc.nodes),
+            vecAdd(d.origAnchorPos, rel),
+          )
+        : null;
       const movedSide = d.part === 'handleIn' ? 'in' : 'out';
 
       ctx.store.updateDraft((draft) => {
@@ -673,9 +773,16 @@ export class SelectTool implements ITool {
 
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
     this.lastDragWorld = e.worldPos;
+    this.lastDragScreen = e.screenPos;
     if (this.drag.kind === 'none' || e.pointerId !== this.drag.pointerId) return;
     const mods = ctx.getModifiers();
-    this.applyDragAt(e.worldPos, e.shiftKey || mods.shift, e.altKey || mods.alt, ctx);
+    this.applyDragAt(
+      e.worldPos,
+      e.shiftKey || mods.shift,
+      e.altKey || mods.alt,
+      e.ctrlKey || e.metaKey || mods.ctrl || mods.meta,
+      ctx,
+    );
   }
 
   public onModifiersChange(
@@ -686,13 +793,33 @@ export class SelectTool implements ITool {
     if (this.drag.kind === 'none') return;
     const pos = lastWorldPos ?? this.lastDragWorld;
     if (!pos) return;
-    this.applyDragAt(pos, mods.shift, mods.alt, ctx);
+    this.applyDragAt(pos, mods.shift, mods.alt, mods.ctrl || mods.meta, ctx);
   }
 
   public onPointerUp(e: ToolPointerEvent, ctx: ToolContext): void {
     if (this.drag.kind === 'none' || e.pointerId !== this.drag.pointerId) return;
     ctx.releasePointer(e.pointerId);
     ctx.setSnapGuides([]);
+    ctx.setTelemetry(null);
+    this.tangentLockWorldPos = null;
+
+    if (this.drag.kind === 'guide') {
+      const removedToRuler =
+        (this.drag.axis === 'x' && e.screenPos.x < 4) ||
+        (this.drag.axis === 'y' && e.screenPos.y < 4);
+      const gId = this.drag.guideId;
+      if (removedToRuler) {
+        ctx.store.updateDraft((draft) => {
+          draft.guides = (draft.guides ?? []).filter((item) => item.id !== gId);
+        });
+      }
+      if (ctx.store.getHistoryManager().isTransactionActive()) {
+        ctx.store.commitTransaction(ctx.getSelectedIds());
+      }
+      this.drag = { kind: 'none' };
+      ctx.requestRender();
+      return;
+    }
 
     if (this.drag.kind === 'marquee') {
       const x = Math.min(this.drag.startWorld.x, e.worldPos.x);
@@ -841,6 +968,12 @@ export class SelectTool implements ITool {
 
   public onKeyDown(e: KeyboardEvent, ctx: ToolContext): boolean {
     if (this.id === 'select') {
+      if (e.key === 'Escape' && ctx.getSelectedIds().length > 0) {
+        ctx.setSelectedIds([]);
+        ctx.setSelectedAnchorIds([]);
+        ctx.requestRender();
+        return true;
+      }
       const arrows: Record<string, Vec2> = {
         ArrowLeft: { x: -1, y: 0 },
         ArrowRight: { x: 1, y: 0 },
@@ -1028,6 +1161,18 @@ export class SelectTool implements ITool {
             }
           }
         }
+        renderCtx.restore();
+      }
+      if (this.tangentLockWorldPos) {
+        renderCtx.save();
+        const bx = this.tangentLockWorldPos.x + 8 * invZoom;
+        const by = this.tangentLockWorldPos.y - 18 * invZoom;
+        renderCtx.fillStyle = 'rgba(232, 121, 249, 0.92)';
+        renderCtx.fillRect(bx, by, 16 * invZoom, 14 * invZoom);
+        renderCtx.fillStyle = '#0f172a';
+        renderCtx.font = `700 ${10 * invZoom}px Inter, sans-serif`;
+        renderCtx.textBaseline = 'middle';
+        renderCtx.fillText('⊥', bx + 4 * invZoom, by + 7 * invZoom);
         renderCtx.restore();
       }
     }

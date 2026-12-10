@@ -110,7 +110,11 @@ export class SpatialIndex {
       }
 
       const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-      const allSp = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+      const allSp = [
+        ...(geo.fillSubPaths ?? []),
+        ...(geo.variableWidthSubPaths ?? []),
+        ...geo.subPaths,
+      ];
       if (allSp.length === 0) return;
 
       const strokePad = node.style.strokeEnabled
@@ -200,7 +204,11 @@ export class SpatialIndex {
       if (!inv) continue;
       const localQuery = applyMatrixToPoint(inv, worldPos);
       const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-      const allSp = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+      const allSp = [
+        ...(geo.fillSubPaths ?? []),
+        ...(geo.variableWidthSubPaths ?? []),
+        ...geo.subPaths,
+      ];
       const strokeHalf = node.style.strokeEnabled
         ? (geo.overrideStrokeWidth ?? node.style.strokeWidth) * 0.5
         : 0;
@@ -440,7 +448,11 @@ export function getBBoxForNodes(
     const node = doc.nodes[id];
     if (!node || node.type === 'group') continue;
     const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
-    const allSp = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+    const allSp = [
+      ...(geo.fillSubPaths ?? []),
+      ...(geo.variableWidthSubPaths ?? []),
+      ...geo.subPaths,
+    ];
     const worldMat =
       node.type === 'procedural-stamp'
         ? ([1, 0, 0, 1, 0, 0] as Mat2D)

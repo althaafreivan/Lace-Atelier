@@ -34,6 +34,7 @@ export interface ToolContext {
   setActiveTool: (tool: ActiveTool) => void;
   setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
+  setTelemetry: (text: string | null, screenPos?: Vec2 | null) => void;
   requestRender: () => void;
   capturePointer: (pointerId: number) => void;
   releasePointer: (pointerId: number) => void;
@@ -90,6 +91,7 @@ export class ToolManager {
     next?.onActivate?.(this.ctx);
     this.ctx.setSnapGuides([]);
     this.ctx.setMarqueeRect(null);
+    this.ctx.setTelemetry(null);
     this.ctx.requestRender();
   }
 

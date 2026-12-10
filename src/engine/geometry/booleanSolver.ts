@@ -130,7 +130,11 @@ export function flattenBooleanNodes(
   for (const node of nodes) {
     if (!node.visible || node.type === 'group') continue;
     const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight);
-    const subPaths = [...(geo.fillSubPaths ?? []), ...geo.subPaths];
+    const subPaths = [
+      ...(geo.fillSubPaths ?? []),
+      ...(geo.variableWidthSubPaths ?? []),
+      ...geo.subPaths,
+    ];
     const worldMat =
       node.type === 'procedural-stamp'
         ? undefined

@@ -18,13 +18,13 @@ describe('manual tool constraints & exact tulle clipping', () => {
     const horiz = constrainAngle45(origin, { x: 300, y: 218 });
     expect(horiz.angleDeg).toBe(0);
     expect(horiz.point.y).toBe(origin.y);
-    expect(horiz.point.x).toBeGreaterThan(300);
+    expect(horiz.point.x).toBe(300);
 
     // Slight tilt (+12, +150) -> exact vertical (dx === 0)
     const vert = constrainAngle45(origin, { x: 112, y: 350 });
     expect(vert.angleDeg).toBe(90);
     expect(vert.point.x).toBe(origin.x);
-    expect(vert.point.y).toBeGreaterThan(350);
+    expect(vert.point.y).toBe(350);
 
     // Near 45 deg (+100, +90) -> exact |dx| === |dy|
     const diag = constrainAngle45(origin, { x: 200, y: 290 });

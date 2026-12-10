@@ -1,5 +1,17 @@
-import type { HandleMode, PathStampNode, TulleNode } from '../engine/document/schema';
+import type {
+  HandleMode,
+  PathStampNode,
+  TaperPresetId,
+  TulleNode,
+} from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
+
+const TAPER_PRESETS: Array<{ id: TaperPresetId; label: string }> = [
+  { id: 'uniform', label: 'Uniform' },
+  { id: 'leaf', label: 'Leaf' },
+  { id: 'teardrop', label: 'Tear Drop' },
+  { id: 'ribbon', label: 'Ribbon' },
+];
 
 const HANDLE_MODES: Array<{ mode: HandleMode; label: string }> = [
   { mode: 'corner', label: 'Corner' },
@@ -20,6 +32,9 @@ export function NodeInspector() {
   const updateTulleParams = useAppStore((s) => s.updateTulleParams);
   const updateStampParams = useAppStore((s) => s.updateStampParams);
   const convertSelectedProceduralToPath = useAppStore((s) => s.convertSelectedProceduralToPath);
+  const offsetSelectedPath = useAppStore((s) => s.offsetSelectedPath);
+  const setSelectedTaperPreset = useAppStore((s) => s.setSelectedTaperPreset);
+  const setSelectedCornerRadius = useAppStore((s) => s.setSelectedCornerRadius);
 
   if (selectedIds.length === 0) {
     return (
@@ -128,6 +143,66 @@ export function NodeInspector() {
               className="w-full accent-violet-500"
             />
           </div>
+
+          {primary.type === 'path' && (
+            <div className="border-t border-zinc-800/80 pt-2">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                Taper & Offset Path
+              </div>
+              <div className="mb-1.5 grid grid-cols-4 gap-1">
+                {TAPER_PRESETS.map(({ id, label }) => {
+                  const active = (primary.taperPreset ?? 'uniform') === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setSelectedTaperPreset(id)}
+                      className={`rounded border py-1 text-[10px] ${
+                        active
+                          ? 'border-sky-400 bg-sky-600/25 text-sky-100'
+                          : 'border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-zinc-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => offsetSelectedPath(10, 'round')}
+                  className="rounded border border-zinc-700 bg-zinc-950 py-1 text-[10px] text-zinc-200 hover:border-cyan-500"
+                >
+                  Offset +10px
+                </button>
+                <button
+                  type="button"
+                  onClick={() => offsetSelectedPath(-10, 'round')}
+                  className="rounded border border-zinc-700 bg-zinc-950 py-1 text-[10px] text-zinc-200 hover:border-cyan-500"
+                >
+                  Inset −10px
+                </button>
+              </div>
+              {primary.cornerRadius !== undefined && (
+                <div className="mt-2">
+                  <div className="mb-0.5 flex justify-between text-zinc-400">
+                    <span>Corner Radius</span>
+                    <span className="tabular-nums">{Math.round(primary.cornerRadius)}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={120}
+                    step={1}
+                    value={primary.cornerRadius}
+                    onChange={(e) => setSelectedCornerRadius(Number(e.target.value))}
+                    className="w-full accent-sky-400"
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

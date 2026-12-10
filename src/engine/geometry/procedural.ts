@@ -20,6 +20,7 @@ import {
 } from './bezierMath';
 import { buildArcLengthLUT, sampleUniformBySpacing } from './pathSampler';
 import { applyMatrixToPoint, getNodeWorldMatrix, multiplyMatrix } from './transform';
+import { expandVariableWidthSubPath } from './widthProfile';
 
 export interface EvaluatedGeometry {
   subPaths: SubPathData[];
@@ -27,6 +28,8 @@ export interface EvaluatedGeometry {
   strokeOnly?: boolean;
   /** Separate filled body subPaths (e.g., Scallop fillBodyAbove) */
   fillSubPaths?: SubPathData[];
+  /** Closed outlines expanded from variable-width stroke spines (rendered with strokeColor fill) */
+  variableWidthSubPaths?: SubPathData[];
   /** Custom stroke width override if different from node.style.strokeWidth */
   overrideStrokeWidth?: number;
 }
@@ -550,13 +553,29 @@ export function evaluateNodeGeometry(
   tileHeight: number,
 ): EvaluatedGeometry {
   switch (node.type) {
-    case 'path':
-      return {
-        subPaths: [
-          { closed: node.closed, anchors: node.anchors },
-          ...(node.subPaths ?? []),
-        ],
-      };
+    case 'path': {
+      const baseSubPaths: SubPathData[] = [
+        { closed: node.closed, anchors: node.anchors },
+        ...(node.subPaths ?? []),
+      ];
+      if (node.widthProfile && node.widthProfile.length > 0 && node.style.strokeEnabled) {
+        const variableWidthSubPaths: SubPathData[] = [];
+        for (const sp of baseSubPaths) {
+          const expanded = expandVariableWidthSubPath(
+            sp,
+            node.widthProfile,
+            node.style.strokeWidth,
+          );
+          if (expanded) variableWidthSubPaths.push(expanded);
+        }
+        return {
+          subPaths: baseSubPaths,
+          variableWidthSubPaths,
+          overrideStrokeWidth: 0,
+        };
+      }
+      return { subPaths: baseSubPaths };
+    }
     case 'procedural-scallop':
       return generateScallopGeometry(node, tileWidth);
     case 'procedural-tulle':

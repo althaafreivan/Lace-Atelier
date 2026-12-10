@@ -8,7 +8,12 @@ import {
   type Vec2,
 } from '../document/schema';
 import { vecAdd, vecDist, vecSub } from '../geometry/bezierMath';
-import { constrainAngle45, type ModifierState } from './constraints';
+import {
+  applySymmetryTangentLock,
+  constrainAngle45,
+  type ModifierState,
+} from '../interaction/constraints';
+import { computeSmartSnap } from '../interaction/smartGuides';
 import type { ITool, ToolContext, ToolPointerEvent } from './toolFSM';
 
 const DRAG_DEADZONE_PX = 4;
@@ -20,15 +25,18 @@ export class PenTool implements ITool {
   private hasExceededDeadzone = false;
   private activePointerId: number | null = null;
   private downScreenPos: Vec2 = { x: 0, y: 0 };
+  private lastScreenPos: Vec2 = { x: 0, y: 0 };
   private rawHoverWorld: Vec2 | null = null;
   private hoverPos: Vec2 | null = null;
   private angleGuideDeg: number | null = null;
   private closeHover = false;
+  private tangentLockBadgePos: Vec2 | null = null;
   private lastAnchorDragWorld: Vec2 | null = null;
 
   public onDeactivate(ctx: ToolContext): void {
     this.resetState();
     ctx.setSnapGuides([]);
+    ctx.setTelemetry(null);
     ctx.requestRender();
   }
 
@@ -41,25 +49,18 @@ export class PenTool implements ITool {
     this.hoverPos = null;
     this.angleGuideDeg = null;
     this.closeHover = false;
+    this.tangentLockBadgePos = null;
     this.lastAnchorDragWorld = null;
   }
 
   private resolveTargetPos(
     worldPos: Vec2,
     shiftKey: boolean,
+    bypassSnap: boolean,
     ctx: ToolContext,
   ): { pos: Vec2; angleDeg: number | null; closing: boolean } {
     const cam = ctx.getCamera();
     const doc = ctx.store.getDocument();
-
-    // Close-path snap takes top priority when 3+ anchors exist
-    if (this.anchors.length >= 3) {
-      const first = this.anchors[0];
-      if (vecDist(worldPos, first.pos) <= 11 / cam.zoom) {
-        ctx.setSnapGuides([]);
-        return { pos: { ...first.pos }, angleDeg: null, closing: true };
-      }
-    }
 
     if (shiftKey && this.anchors.length > 0) {
       const last = this.anchors[this.anchors.length - 1];
@@ -68,21 +69,50 @@ export class PenTool implements ITool {
       return { pos: constrained.point, angleDeg: constrained.angleDeg, closing: false };
     }
 
-    const snapRes = ctx.spatialIndex.findSnapTargets(
-      worldPos,
+    const prevSeg =
+      this.anchors.length >= 2
+        ? {
+            from: this.anchors[this.anchors.length - 2].pos,
+            to: this.anchors[this.anchors.length - 1].pos,
+          }
+        : null;
+
+    const snapRes = computeSmartSnap(worldPos, {
       doc,
-      ctx.getSnapConfig(),
-      8 / cam.zoom,
-    );
+      spatialIndex: ctx.spatialIndex,
+      snapConfig: ctx.getSnapConfig(),
+      zoom: cam.zoom,
+      bypassSnap,
+      activePathStart: this.anchors.length >= 3 ? this.anchors[0].pos : null,
+      prevSegment: prevSeg,
+    });
     ctx.setSnapGuides(snapRes.guides);
-    return { pos: snapRes.snappedPos, angleDeg: null, closing: false };
+    return { pos: snapRes.snappedPos, angleDeg: null, closing: snapRes.closing };
+  }
+
+  private updateHoverTelemetry(target: Vec2 | null, ctx: ToolContext): void {
+    if (!target || this.anchors.length === 0) {
+      ctx.setTelemetry(null);
+      return;
+    }
+    const last = this.anchors[this.anchors.length - 1];
+    const len = Math.hypot(target.x - last.pos.x, target.y - last.pos.y);
+    const deg =
+      (((Math.atan2(target.y - last.pos.y, target.x - last.pos.x) * 180) / Math.PI) % 360 +
+        360) %
+      360;
+    ctx.setTelemetry(`L: ${len.toFixed(1)}px · ${deg.toFixed(1)}°`, this.lastScreenPos);
   }
 
   public onPointerDown(e: ToolPointerEvent, ctx: ToolContext): void {
     if (e.button !== 0) return;
     const cam = ctx.getCamera();
+    const mods = ctx.getModifiers();
+    const shift = e.shiftKey || mods.shift;
+    const bypass = e.ctrlKey || e.metaKey || mods.ctrl || mods.meta;
+    this.lastScreenPos = e.screenPos;
 
-    // Standard Illustrator/Figma: clicking active last anchor converts curve-to-straight
+    // Retract outgoing handle on clicking active last anchor (SPEC_V2_OVERHAUL §A.2.2)
     if (this.anchors.length > 0) {
       const last = this.anchors[this.anchors.length - 1];
       if (vecDist(e.worldPos, last.pos) <= 8 / cam.zoom) {
@@ -99,7 +129,7 @@ export class PenTool implements ITool {
       }
     }
 
-    const resolved = this.resolveTargetPos(e.worldPos, e.shiftKey, ctx);
+    const resolved = this.resolveTargetPos(e.worldPos, shift, bypass, ctx);
     if (resolved.closing) {
       this.commitPath(ctx, true);
       return;
@@ -120,15 +150,70 @@ export class PenTool implements ITool {
     this.lastAnchorDragWorld = e.worldPos;
     this.hoverPos = resolved.pos;
     this.angleGuideDeg = resolved.angleDeg;
+    this.tangentLockBadgePos = null;
     ctx.capturePointer(e.pointerId);
     ctx.requestRender();
   }
 
+  private updateActiveHandleDrag(
+    worldPos: Vec2,
+    shift: boolean,
+    alt: boolean,
+    space: boolean,
+    ctx: ToolContext,
+  ): void {
+    const cur = this.anchors[this.anchors.length - 1];
+    if (space && this.lastAnchorDragWorld) {
+      const delta = vecSub(worldPos, this.lastAnchorDragWorld);
+      cur.pos = vecAdd(cur.pos, delta);
+      this.lastAnchorDragWorld = worldPos;
+      this.tangentLockBadgePos = null;
+      return;
+    }
+
+    let target = worldPos;
+    if (shift) {
+      const c = constrainAngle45(cur.pos, target);
+      target = c.point;
+      this.angleGuideDeg = c.angleDeg;
+    } else {
+      this.angleGuideDeg = null;
+    }
+
+    const doc = ctx.store.getDocument();
+    const rawHandleOut = vecSub(target, cur.pos);
+    const symLock = applySymmetryTangentLock(
+      cur.pos,
+      rawHandleOut,
+      doc.symmetry.mode,
+      doc.tileWidth,
+      doc.tileHeight,
+    );
+    const handleOut = symLock.handle;
+    this.tangentLockBadgePos = symLock.locked ? vecAdd(cur.pos, handleOut) : null;
+
+    cur.handleOut = handleOut;
+    if (alt) {
+      cur.mode = 'corner';
+    } else {
+      cur.mode = 'mirrored';
+      cur.handleIn = { x: -handleOut.x, y: -handleOut.y };
+    }
+    this.lastAnchorDragWorld = worldPos;
+
+    const hLen = Math.hypot(handleOut.x, handleOut.y);
+    const hDeg =
+      (((Math.atan2(handleOut.y, handleOut.x) * 180) / Math.PI) % 360 + 360) % 360;
+    ctx.setTelemetry(`L: ${hLen.toFixed(1)}px · ${hDeg.toFixed(1)}°`, this.lastScreenPos);
+  }
+
   public onPointerMove(e: ToolPointerEvent, ctx: ToolContext): void {
     this.rawHoverWorld = e.worldPos;
+    this.lastScreenPos = e.screenPos;
     const mods = ctx.getModifiers();
     const shift = e.shiftKey || mods.shift;
     const alt = e.altKey || mods.alt;
+    const bypass = e.ctrlKey || e.metaKey || mods.ctrl || mods.meta;
 
     if (this.isDraggingHandle && e.pointerId === this.activePointerId && this.anchors.length > 0) {
       const screenMove = Math.hypot(
@@ -139,39 +224,17 @@ export class PenTool implements ITool {
         return;
       }
       this.hasExceededDeadzone = true;
-
-      const cur = this.anchors[this.anchors.length - 1];
-      if (mods.space && this.lastAnchorDragWorld) {
-        const delta = vecSub(e.worldPos, this.lastAnchorDragWorld);
-        cur.pos = vecAdd(cur.pos, delta);
-        this.lastAnchorDragWorld = e.worldPos;
-      } else {
-        let target = e.worldPos;
-        if (shift) {
-          const c = constrainAngle45(cur.pos, target);
-          target = c.point;
-          this.angleGuideDeg = c.angleDeg;
-        } else {
-          this.angleGuideDeg = null;
-        }
-        const handleOut = vecSub(target, cur.pos);
-        cur.handleOut = handleOut;
-        if (alt) {
-          cur.mode = 'corner';
-        } else {
-          cur.mode = 'mirrored';
-          cur.handleIn = { x: -handleOut.x, y: -handleOut.y };
-        }
-        this.lastAnchorDragWorld = e.worldPos;
-      }
+      this.updateActiveHandleDrag(e.worldPos, shift, alt, mods.space, ctx);
       ctx.requestRender();
       return;
     }
 
-    const resolved = this.resolveTargetPos(e.worldPos, shift, ctx);
+    const resolved = this.resolveTargetPos(e.worldPos, shift, bypass, ctx);
     this.hoverPos = resolved.pos;
     this.angleGuideDeg = resolved.angleDeg;
     this.closeHover = resolved.closing;
+    this.tangentLockBadgePos = null;
+    this.updateHoverTelemetry(resolved.pos, ctx);
     ctx.requestRender();
   }
 
@@ -183,6 +246,7 @@ export class PenTool implements ITool {
       this.activePointerId = null;
       this.lastAnchorDragWorld = null;
       this.angleGuideDeg = null;
+      this.tangentLockBadgePos = null;
       ctx.requestRender();
     }
   }
@@ -195,30 +259,16 @@ export class PenTool implements ITool {
     const world = lastWorldPos ?? this.rawHoverWorld;
     if (!world || this.anchors.length === 0) return;
     this.rawHoverWorld = world;
+    const bypass = mods.ctrl || mods.meta;
 
     if (this.isDraggingHandle && this.hasExceededDeadzone) {
-      const cur = this.anchors[this.anchors.length - 1];
-      let target = world;
-      if (mods.shift) {
-        const c = constrainAngle45(cur.pos, target);
-        target = c.point;
-        this.angleGuideDeg = c.angleDeg;
-      } else {
-        this.angleGuideDeg = null;
-      }
-      const handleOut = vecSub(target, cur.pos);
-      cur.handleOut = handleOut;
-      if (mods.alt) {
-        cur.mode = 'corner';
-      } else {
-        cur.mode = 'mirrored';
-        cur.handleIn = { x: -handleOut.x, y: -handleOut.y };
-      }
+      this.updateActiveHandleDrag(world, mods.shift, mods.alt, mods.space, ctx);
     } else if (!this.isDraggingHandle) {
-      const resolved = this.resolveTargetPos(world, mods.shift, ctx);
+      const resolved = this.resolveTargetPos(world, mods.shift, bypass, ctx);
       this.hoverPos = resolved.pos;
       this.angleGuideDeg = resolved.angleDeg;
       this.closeHover = resolved.closing;
+      this.updateHoverTelemetry(resolved.pos, ctx);
     }
     ctx.requestRender();
   }
@@ -238,6 +288,7 @@ export class PenTool implements ITool {
       if (this.anchors.length > 0) {
         this.resetState();
         ctx.setSnapGuides([]);
+        ctx.setTelemetry(null);
         ctx.requestRender();
         return true;
       }
@@ -286,6 +337,7 @@ export class PenTool implements ITool {
     ctx.setSelectedIds([node.id]);
     this.resetState();
     ctx.setSnapGuides([]);
+    ctx.setTelemetry(null);
     ctx.requestRender();
   }
 
@@ -317,7 +369,8 @@ export class PenTool implements ITool {
     if (this.hoverPos && !this.isDraggingHandle) {
       const last = this.anchors[this.anchors.length - 1];
       renderCtx.save();
-      renderCtx.strokeStyle = this.angleGuideDeg !== null ? '#22d3ee' : 'rgba(56, 189, 248, 0.78)';
+      renderCtx.strokeStyle =
+        this.angleGuideDeg !== null ? '#22d3ee' : 'rgba(56, 189, 248, 0.78)';
       renderCtx.setLineDash(this.angleGuideDeg !== null ? [] : [5 * invZoom, 4 * invZoom]);
       renderCtx.lineWidth = 1.5 * invZoom;
       renderCtx.beginPath();
@@ -331,22 +384,6 @@ export class PenTool implements ITool {
         this.hoverPos.y,
       );
       renderCtx.stroke();
-
-      if (this.angleGuideDeg !== null) {
-        renderCtx.fillStyle = 'rgba(15, 23, 42, 0.9)';
-        renderCtx.strokeStyle = '#22d3ee';
-        renderCtx.lineWidth = 1 * invZoom;
-        const badgeW = 34 * invZoom;
-        const badgeH = 16 * invZoom;
-        const bx = this.hoverPos.x + 10 * invZoom;
-        const by = this.hoverPos.y - 22 * invZoom;
-        renderCtx.fillRect(bx, by, badgeW, badgeH);
-        renderCtx.strokeRect(bx, by, badgeW, badgeH);
-        renderCtx.fillStyle = '#67e8f9';
-        renderCtx.font = `600 ${10 * invZoom}px Inter, sans-serif`;
-        renderCtx.textBaseline = 'middle';
-        renderCtx.fillText(`${this.angleGuideDeg}°`, bx + 5 * invZoom, by + badgeH * 0.5);
-      }
       renderCtx.restore();
     }
 
@@ -392,6 +429,17 @@ export class PenTool implements ITool {
       const s = 4 * invZoom;
       renderCtx.fillRect(a.pos.x - s, a.pos.y - s, s * 2, s * 2);
       renderCtx.strokeRect(a.pos.x - s, a.pos.y - s, s * 2, s * 2);
+    }
+
+    if (this.tangentLockBadgePos) {
+      const bx = this.tangentLockBadgePos.x + 8 * invZoom;
+      const by = this.tangentLockBadgePos.y - 18 * invZoom;
+      renderCtx.fillStyle = 'rgba(232, 121, 249, 0.92)';
+      renderCtx.fillRect(bx, by, 16 * invZoom, 14 * invZoom);
+      renderCtx.fillStyle = '#0f172a';
+      renderCtx.font = `700 ${10 * invZoom}px Inter, sans-serif`;
+      renderCtx.textBaseline = 'middle';
+      renderCtx.fillText('⊥', bx + 4 * invZoom, by + 7 * invZoom);
     }
 
     renderCtx.restore();

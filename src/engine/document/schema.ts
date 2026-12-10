@@ -59,12 +59,32 @@ export interface BaseSceneNode {
   style: NodeStyle;
 }
 
+export interface UserGuide {
+  id: string;
+  /** 'x' = vertical line at x = position; 'y' = horizontal line at y = position */
+  axis: 'x' | 'y';
+  position: number;
+}
+
+export interface WidthProfilePoint {
+  t: number;
+  width: number;
+}
+
+export type TaperPresetId = 'uniform' | 'leaf' | 'teardrop' | 'ribbon' | 'custom';
+
 export interface PathNode extends BaseSceneNode {
   type: 'path';
   closed: boolean;
   anchors: BezierAnchor[];
   /** Mendukung compound path (misal hasil import SVG atau Bake Boolean) */
   subPaths?: { closed: boolean; anchors: BezierAnchor[] }[];
+  /** Opsional: profil ketebalan variabel sepanjang kurva [0..1] */
+  widthProfile?: WidthProfilePoint[];
+  /** Opsional: preset taper aktif */
+  taperPreset?: TaperPresetId;
+  /** Opsional: corner radius untuk bentuk Rectangle */
+  cornerRadius?: number;
 }
 
 export interface GroupNode extends BaseSceneNode {
@@ -149,6 +169,7 @@ export interface DocumentState {
   nodes: Record<NodeId, SceneNode>;
   symmetry: SymmetryConfig;
   pbr: PBRConfig;
+  guides?: UserGuide[];
 }
 
 // ============================================================================
@@ -167,11 +188,14 @@ export type ActiveTool =
   | 'select'
   | 'node-edit'
   | 'pen'
-  | 'line'
-  | 'rect'
-  | 'ellipse'
   | 'curvature'
+  | 'line'
+  | 'ellipse'
+  | 'rect'
+  | 'petal'
   | 'brush'
+  | 'shape-builder'
+  | 'width'
   | 'stamp';
 
 export interface SnapConfig {
@@ -209,7 +233,19 @@ export interface ViewportState {
 export interface SnapGuide {
   axis: 'x' | 'y';
   value: number;
-  kind: 'axis' | 'tile' | 'anchor' | 'grid';
+  kind:
+    | 'axis'
+    | 'tile'
+    | 'anchor'
+    | 'grid'
+    | 'user-guide'
+    | 'align'
+    | 'tangent'
+    | 'perpendicular'
+    | 'close';
+  p1?: Vec2;
+  p2?: Vec2;
+  snapPoint?: Vec2;
 }
 
 export interface EphemeralState {
@@ -642,6 +678,7 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     },
     symmetry: createDefaultSymmetryConfig('frieze-p1m1'),
     pbr: createDefaultPBRConfig(),
+    guides: [],
   };
 }
 

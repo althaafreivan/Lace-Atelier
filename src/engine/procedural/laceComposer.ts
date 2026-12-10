@@ -981,6 +981,7 @@ export function applyRecipeToDocument(
       previewTilesX: symDefaults.previewTilesX,
       previewTilesY: symDefaults.previewTilesY,
     },
+    guides: doc.guides ?? [],
   };
 }
 

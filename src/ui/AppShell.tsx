@@ -12,6 +12,7 @@ import { exportCleanClippedSvg } from '../export/svgExporter';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { CanvasRulers } from './CanvasRulers';
 import { CanvasZoomHud } from './CanvasZoomHud';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ExportModal } from './ExportModal';
@@ -104,6 +105,9 @@ export function AppShell() {
         useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
     });
     viewportRef.current = vp;
+    if (window.__LACE_ATELIER__) {
+      window.__LACE_ATELIER__.getPhantomCursors = () => vp.getPhantomCursors();
+    }
 
     return () => {
       vp.destroy();
@@ -196,9 +200,12 @@ export function AppShell() {
         else if (k === 'l') useAppStore.getState().setActiveTool('line');
         else if (k === 'r') useAppStore.getState().setActiveTool('rect');
         else if (k === 'o') useAppStore.getState().setActiveTool('ellipse');
+        else if (k === 's') useAppStore.getState().setActiveTool('petal');
         else if (k === 'c') useAppStore.getState().setActiveTool('curvature');
         else if (k === 'b') useAppStore.getState().setActiveTool('brush');
-        else if (k === 's') useAppStore.getState().setActiveTool('stamp');
+        else if (k === 'm') useAppStore.getState().setActiveTool('shape-builder');
+        else if (k === 'w') useAppStore.getState().setActiveTool('width');
+        else if (k === 'g') useAppStore.getState().setActiveTool('stamp');
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -354,16 +361,18 @@ export function AppShell() {
   );
 
   const leftCanvasPane = (
-    <div className="relative h-full w-full overflow-hidden bg-zinc-950">
-      <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-      <FloatingContextBar />
-      <CanvasZoomHud
-        onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
-        onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
-        onZoom100={() => viewportRef.current?.setZoom100()}
-        onFitView={() => viewportRef.current?.fitMasterTile()}
-      />
-    </div>
+    <CanvasRulers>
+      <div className="relative h-full w-full overflow-hidden bg-zinc-950">
+        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+        <FloatingContextBar />
+        <CanvasZoomHud
+          onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
+          onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
+          onZoom100={() => viewportRef.current?.setZoom100()}
+          onFitView={() => viewportRef.current?.fitMasterTile()}
+        />
+      </div>
+    </CanvasRulers>
   );
 
   return (

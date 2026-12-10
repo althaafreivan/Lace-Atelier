@@ -1,6 +1,11 @@
 import { get, set } from 'idb-keyval';
 import type { DocumentStore } from './documentStore';
-import type { DocumentState } from './schema';
+import {
+  createDefaultPBRConfig,
+  createDefaultSymmetryConfig,
+  type DocumentState,
+  type UserGuide,
+} from './schema';
 
 export const AUTOSAVE_STORAGE_KEY = 'lace-atelier:autosave:v1';
 export const AUTOSAVE_DEBOUNCE_MS = 1500;
@@ -28,14 +33,46 @@ export function isValidDocumentState(value: unknown): value is DocumentState {
   );
 }
 
+/**
+ * Safely migrates legacy IndexedDB or .laceproj DocumentState objects (e.g. missing `guides`)
+ * without mutating the input or discarding valid v1 fields. Returns null if corrupted/incompatible.
+ */
+export function migrateDocumentState(raw: unknown): DocumentState | null {
+  if (!isValidDocumentState(raw)) return null;
+  const candidate = raw as unknown as Record<string, unknown>;
+  const symRaw = candidate.symmetry as Record<string, unknown>;
+  const pbrRaw = candidate.pbr as Record<string, unknown>;
+  const guidesRaw = Array.isArray(candidate.guides)
+    ? candidate.guides.filter(
+        (g): g is UserGuide =>
+          typeof g === 'object' &&
+          g !== null &&
+          typeof (g as UserGuide).id === 'string' &&
+          ((g as UserGuide).axis === 'x' || (g as UserGuide).axis === 'y') &&
+          typeof (g as UserGuide).position === 'number' &&
+          Number.isFinite((g as UserGuide).position),
+      )
+    : [];
+
+  return {
+    ...raw,
+    symmetry: {
+      ...createDefaultSymmetryConfig(),
+      ...(symRaw as unknown as DocumentState['symmetry']),
+    },
+    pbr: {
+      ...createDefaultPBRConfig(),
+      ...(pbrRaw as unknown as DocumentState['pbr']),
+    },
+    guides: guidesRaw,
+  };
+}
+
 export async function loadRecoveredDocument(): Promise<DocumentState | null> {
   if (typeof indexedDB === 'undefined') return null;
   try {
     const raw = await get<unknown>(AUTOSAVE_STORAGE_KEY);
-    if (isValidDocumentState(raw)) {
-      return raw;
-    }
-    return null;
+    return migrateDocumentState(raw);
   } catch {
     return null;
   }
