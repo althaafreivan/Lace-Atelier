@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { Columns2, Maximize2, Minimize2, Move } from 'lucide-react';
 import { Viewport2D } from '../engine/renderer/viewport2d';
 import {
   copySelectionToSystemClipboard,
@@ -12,19 +19,16 @@ import { exportCleanClippedSvg } from '../export/svgExporter';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { CanvasMiniBar } from './CanvasMiniBar';
 import { CanvasRulers } from './CanvasRulers';
 import { CanvasZoomHud } from './CanvasZoomHud';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { ContextInspector } from './ContextInspector';
 import { ExportModal } from './ExportModal';
 import { FloatingContextBar } from './FloatingContextBar';
 import { HistoryDebugBar } from './HistoryDebugBar';
 import { LayerPanel } from './LayerPanel';
-import { NodeInspector } from './NodeInspector';
-import { PBRSkirtInspector } from './PBRSkirtInspector';
-import { ProceduralStudioPanel } from './ProceduralStudioPanel';
-import { SplitWorkspace } from './SplitWorkspace';
 import { StatusBar } from './StatusBar';
-import { SymmetryInspector } from './SymmetryInspector';
 import { ToolbarLeft } from './ToolbarLeft';
 
 export function AppShell() {
@@ -32,7 +36,6 @@ export function AppShell() {
   const viewportRef = useRef<Viewport2D | null>(null);
   const pbrRef = useRef<PBRPipeline | null>(null);
 
-  const [symmetryOpen, setSymmetryOpen] = useState(false);
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
   const [pbrVersion, setPbrVersion] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
@@ -41,7 +44,17 @@ export function AppShell() {
   const [fps, setFps] = useState(60);
   const [floatFboActive, setFloatFboActive] = useState(true);
 
-  const appMode = useAppStore((s) => s.viewport.appMode);
+  const [splitPct, setSplitPct] = useState(60);
+  const [pipMinimized, setPipMinimized] = useState(false);
+  const [pipOffset, setPipOffset] = useState({ x: 0, y: 0 });
+  const workspaceRef = useRef<HTMLElement | null>(null);
+
+  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
+  const seamOffset50 = useAppStore((s) => s.viewport.seamOffset50);
+  const showHemLine = useAppStore((s) => s.viewport.showHemLine);
+  const skirtParams = useAppStore((s) => s.viewport.skirtParams);
+  const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
+  const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
@@ -92,6 +105,9 @@ export function AppShell() {
       setActiveTool: (tool) => useAppStore.getState().setActiveTool(tool),
       getSnapConfig: () => useAppStore.getState().viewport.snapConfig,
       getShowGrid: () => useAppStore.getState().viewport.showGrid,
+      getSeamOffset50: () => useAppStore.getState().viewport.seamOffset50,
+      getShowHemLine: () => useAppStore.getState().viewport.showHemLine,
+      getSkirtParams: () => useAppStore.getState().viewport.skirtParams,
       getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
       setSelectedIds: (ids) => useAppStore.getState().setSelectedIds(ids),
       getSelectedAnchorIds: () => useAppStore.getState().ephemeral.selectedAnchorIds,
@@ -121,7 +137,16 @@ export function AppShell() {
 
   useEffect(() => {
     viewportRef.current?.requestRender();
-  }, [selectedIds, selectedAnchorIds, showGrid, snapEnabled, appMode]);
+  }, [
+    selectedIds,
+    selectedAnchorIds,
+    showGrid,
+    snapEnabled,
+    workspaceMode,
+    seamOffset50,
+    showHemLine,
+    skirtParams,
+  ]);
 
   const handleFpsUpdate = useCallback((nextFps: number) => {
     setFps(nextFps);
@@ -146,6 +171,15 @@ export function AppShell() {
       }
 
       if (isInput) return;
+
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const st = useAppStore.getState();
+        const bothOpen = st.viewport.layerDrawerOpen && st.viewport.inspectorOpen;
+        st.setLayerDrawerOpen(!bothOpen);
+        st.setInspectorOpen(!bothOpen);
+        return;
+      }
 
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -182,18 +216,10 @@ export function AppShell() {
 
       if (!mod && !e.altKey) {
         const k = e.key.toLowerCase();
-        const mode = useAppStore.getState().viewport.appMode;
-
         if (k === 'f') {
           viewportRef.current?.fitMasterTile();
           return;
         }
-
-        if (mode === 'procedural' && k === 'r') {
-          useAppStore.getState().randomizeProcedural();
-          return;
-        }
-
         if (k === 'v') useAppStore.getState().setActiveTool('select');
         else if (k === 'a') useAppStore.getState().setActiveTool('node-edit');
         else if (k === 'p') useAppStore.getState().setActiveTool('pen');
@@ -265,29 +291,31 @@ export function AppShell() {
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
       {
-        id: 'mode-procedural',
-        category: 'Mode',
-        label: 'Switch to Procedural Studio',
-        run: () => useAppStore.getState().setAppMode('procedural'),
+        id: 'mode-2d',
+        category: 'Workspace',
+        label: 'Switch to 2D Design Mode',
+        run: () => useAppStore.getState().setWorkspaceMode('2d-design'),
       },
       {
-        id: 'mode-vector',
-        category: 'Mode',
-        label: 'Switch to Vector Editor',
-        run: () => useAppStore.getState().setAppMode('vector'),
+        id: 'mode-split',
+        category: 'Workspace',
+        label: 'Switch to Split Mode (60% / 40%)',
+        run: () => useAppStore.getState().setWorkspaceMode('split'),
       },
       {
-        id: 'bake-procedural',
-        category: 'Procedural',
-        label: 'Bake Procedural Lace to Vector Editor',
-        run: () => useAppStore.getState().bakeProceduralToVector(),
+        id: 'mode-3d',
+        category: 'Workspace',
+        label: 'Switch to 3D LookDev Mode',
+        run: () => useAppStore.getState().setWorkspaceMode('3d-lookdev'),
       },
       {
-        id: 'randomize-procedural',
-        category: 'Procedural',
-        label: 'Randomize Procedural Lace',
-        shortcut: 'R',
-        run: () => useAppStore.getState().randomizeProcedural(),
+        id: 'seam-50',
+        category: 'View',
+        label: 'Toggle Seam Check: Offset 50%',
+        run: () => {
+          const cur = useAppStore.getState().viewport.seamOffset50;
+          useAppStore.getState().setSeamOffset50(!cur);
+        },
       },
       {
         id: 'export-modal',
@@ -360,20 +388,43 @@ export function AppShell() {
     [],
   );
 
-  const leftCanvasPane = (
-    <CanvasRulers>
-      <div className="relative h-full w-full overflow-hidden bg-zinc-950">
-        <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-        <FloatingContextBar />
-        <CanvasZoomHud
-          onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
-          onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
-          onZoom100={() => viewportRef.current?.setZoom100()}
-          onFitView={() => viewportRef.current?.fitMasterTile()}
-        />
-      </div>
-    </CanvasRulers>
-  );
+  const startSplitResize = () => {
+    const onMove = (e: PointerEvent) => {
+      const el = workspaceRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+      setSplitPct(Math.max(32, Math.min(70, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const startPipDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...pipOffset };
+    const onMove = (ev: PointerEvent) => {
+      setPipOffset({
+        x: Math.max(-600, Math.min(20, orig.x + (ev.clientX - startX))),
+        y: Math.max(-420, Math.min(20, orig.y + (ev.clientY - startY))),
+      });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const is2DVisible = workspaceMode !== '3d-lookdev';
+  const isPiP = workspaceMode === '2d-design';
 
   return (
     <div className="flex h-screen w-screen flex-col bg-zinc-950 text-zinc-100">
@@ -382,54 +433,145 @@ export function AppShell() {
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
-      <div className="flex min-h-0 flex-1">
-        {appMode === 'procedural' ? <ProceduralStudioPanel /> : <ToolbarLeft />}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {is2DVisible && <ToolbarLeft />}
+        {is2DVisible && layerDrawerOpen && <LayerPanel />}
 
-        <SplitWorkspace
-          leftPane={leftCanvasPane}
-          rightPane={
-            <SkirtViewport
-              canvases={pbrCanvases}
-              pbrVersion={pbrVersion}
-              resetSignal={reset3DSignal}
-              onFpsUpdate={handleFpsUpdate}
-            />
-          }
-        />
-
-        {/* Right Progressive Disclosure Inspector Sidebar */}
-        <aside className="flex h-full w-72 shrink-0 flex-col overflow-y-auto border-l border-zinc-800 bg-zinc-900/95 p-3">
-          {appMode === 'vector' && (
-            <div className="mb-3 flex flex-col gap-3 border-b border-zinc-800 pb-3">
-              <LayerPanel />
-              <div className="border-t border-zinc-800 pt-2.5">
-                <NodeInspector />
+        {/* Main Center Workspace: keeps BOTH 2D Canvas and 3D WebGL SkirtViewport mounted! */}
+        <main
+          ref={workspaceRef}
+          className="relative flex min-w-0 flex-1 overflow-hidden bg-zinc-950"
+        >
+          {/* 2D Canvas Pane */}
+          <div
+            style={
+              workspaceMode === 'split' ? { width: `${splitPct}%` } : undefined
+            }
+            className={
+              workspaceMode === '3d-lookdev'
+                ? 'hidden'
+                : workspaceMode === 'split'
+                  ? 'relative flex h-full min-w-[280px] flex-col overflow-hidden'
+                  : 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden'
+            }
+          >
+            <CanvasRulers>
+              <div className="relative h-full w-full overflow-hidden bg-zinc-950">
+                <canvas ref={canvasRef} className="block h-full w-full touch-none" />
+                <CanvasMiniBar
+                  onZoom100={() => viewportRef.current?.setZoom100()}
+                  onFitView={() => viewportRef.current?.fitMasterTile()}
+                />
+                <FloatingContextBar />
+                <CanvasZoomHud
+                  onZoomIn={() => viewportRef.current?.zoomByFactor(1.25)}
+                  onZoomOut={() => viewportRef.current?.zoomByFactor(0.8)}
+                  onZoom100={() => viewportRef.current?.setZoom100()}
+                  onFitView={() => viewportRef.current?.fitMasterTile()}
+                />
               </div>
-            </div>
+            </CanvasRulers>
+          </div>
+
+          {/* Split Resizable Divider */}
+          {workspaceMode === 'split' && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={startSplitResize}
+              title="Drag to resize 2D / 3D split"
+              className="w-1.5 shrink-0 cursor-col-resize bg-zinc-800/90 transition hover:bg-sky-500"
+            />
           )}
 
-          <PBRSkirtInspector />
-
-          <div className="mt-3 border-t border-zinc-800 pt-2">
-            <button
-              type="button"
-              onClick={() => setSymmetryOpen((v) => !v)}
-              className="flex w-full items-center justify-between py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
-            >
-              <span>Symmetry & Master Tile</span>
-              {symmetryOpen ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </button>
-            {symmetryOpen && (
-              <div className="mt-1">
-                <SymmetryInspector />
+          {/* Persistent Single Three.js 3D Viewport Wrapper (PiP in 2D Design, Pane in Split/3D LookDev) */}
+          <div
+            style={
+              isPiP
+                ? pipMinimized
+                  ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none' }
+                  : {
+                      right: `${14 - pipOffset.x}px`,
+                      bottom: `${14 - pipOffset.y}px`,
+                      width: '220px',
+                      height: '260px',
+                    }
+                : workspaceMode === 'split'
+                  ? { width: `${100 - splitPct}%` }
+                  : undefined
+            }
+            className={
+              isPiP
+                ? 'absolute z-20 flex flex-col overflow-hidden rounded-lg border border-zinc-700/90 bg-zinc-900 shadow-2xl'
+                : workspaceMode === 'split'
+                  ? 'relative flex h-full min-w-[260px] flex-col overflow-hidden'
+                  : 'relative flex h-full w-full flex-col overflow-hidden'
+            }
+          >
+            {isPiP && !pipMinimized && (
+              <div
+                onPointerDown={startPipDrag}
+                className="flex h-6 shrink-0 cursor-grab items-center justify-between border-b border-zinc-800 bg-zinc-900/95 px-2 text-[10px] text-zinc-300 select-none active:cursor-grabbing"
+              >
+                <span className="flex items-center gap-1 font-semibold text-violet-300">
+                  <Move className="h-2.5 w-2.5" /> 3D Preview
+                </span>
+                <div
+                  className="flex items-center gap-1"
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <button
+                    type="button"
+                    onClick={() => useAppStore.getState().setWorkspaceMode('split')}
+                    title="Expand to Split View"
+                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <Columns2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => useAppStore.getState().setWorkspaceMode('3d-lookdev')}
+                    title="Expand to 3D LookDev"
+                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPipMinimized(true)}
+                    title="Minimize 3D PiP"
+                    className="rounded p-0.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                  >
+                    <Minimize2 className="h-3 w-3" />
+                  </button>
+                </div>
               </div>
             )}
+
+            <div className="relative min-h-0 flex-1">
+              <SkirtViewport
+                canvases={pbrCanvases}
+                pbrVersion={pbrVersion}
+                resetSignal={reset3DSignal}
+                compact={isPiP}
+                onFpsUpdate={handleFpsUpdate}
+              />
+            </div>
           </div>
-        </aside>
+
+          {isPiP && pipMinimized && (
+            <button
+              type="button"
+              onClick={() => setPipMinimized(false)}
+              className="absolute right-3.5 bottom-3.5 z-20 flex items-center gap-1.5 rounded-full border border-violet-500/60 bg-zinc-900/95 px-3 py-1.5 text-[11px] font-semibold text-violet-200 shadow-lg hover:bg-zinc-800"
+            >
+              <Maximize2 className="h-3 w-3" />
+              <span>3D PiP</span>
+            </button>
+          )}
+        </main>
+
+        {inspectorOpen && <ContextInspector />}
       </div>
 
       <StatusBar fps={fps} floatFboActive={floatFboActive} />

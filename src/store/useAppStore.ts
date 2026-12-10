@@ -15,7 +15,6 @@ import {
   createNodeId,
   createSampleMotifNode,
   type ActiveTool,
-  type AppMode,
   type BooleanOp,
   type Camera2D,
   type EphemeralState,
@@ -39,7 +38,9 @@ import {
   type Vec2,
   type Viewport3DChannel,
   type ViewportState,
+  type WorkspaceMode,
 } from '../engine/document/schema';
+import { healDeletedAnchor } from '../engine/geometry/bezierMath';
 import { flattenBooleanNodes } from '../engine/geometry/booleanSolver';
 import { buildRectAnchors } from '../engine/interaction/constraints';
 import { createOffsetPathNode } from '../engine/geometry/offsetPath';
@@ -93,7 +94,12 @@ interface AppStoreState extends DocumentStoreSnapshot {
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
 
-  setAppMode: (mode: AppMode) => void;
+  setWorkspaceMode: (mode: WorkspaceMode) => void;
+  setSeamOffset50: (enabled: boolean) => void;
+  setShowHemLine: (enabled: boolean) => void;
+  setLayerDrawerOpen: (open: boolean) => void;
+  setInspectorOpen: (open: boolean) => void;
+  renameDocument: (name: string) => void;
   setCamera2D: (camera: Camera2D) => void;
   setActiveTool: (tool: ActiveTool) => void;
   updateSnapConfig: (partial: Partial<SnapConfig>) => void;
@@ -145,7 +151,9 @@ interface AppStoreState extends DocumentStoreSnapshot {
   flattenSelectedBoolean: () => void;
   convertSelectedProceduralToPath: () => void;
   updateSelectedStyle: (partial: Partial<NodeStyle>) => void;
+  updateSelectedTransform: (partial: { x?: number; y?: number; scaleX?: number; scaleY?: number; rotation?: number }) => void;
   updateSelectedAnchorHandleMode: (mode: HandleMode) => void;
+  healDeleteSelectedAnchors: () => void;
   updateScallopParams: (id: NodeId, partial: Partial<ScallopNode['params']>) => void;
   updateTulleParams: (id: NodeId, partial: Partial<TulleNode['params']>) => void;
   updateStampParams: (id: NodeId, partial: Partial<PathStampNode['params']>) => void;
@@ -186,21 +194,68 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   lastSavedAt: null,
   recoveredFromStorage: false,
 
-  setAppMode: (mode) => {
+  setWorkspaceMode: (mode) => {
     set((state) => ({
       viewport: {
         ...state.viewport,
-        appMode: mode,
-        activeTool: mode === 'procedural' ? 'select' : state.viewport.activeTool,
+        workspaceMode: mode,
       },
       ephemeral: {
         ...state.ephemeral,
-        selectedIds: mode === 'procedural' ? [] : state.ephemeral.selectedIds,
-        selectedAnchorIds: [],
         snapGuides: [],
         marqueeRect: null,
       },
     }));
+  },
+
+  setSeamOffset50: (enabled) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        seamOffset50: enabled,
+      },
+    }));
+  },
+
+  setShowHemLine: (enabled) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        showHemLine: enabled,
+      },
+    }));
+  },
+
+  setLayerDrawerOpen: (open) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        layerDrawerOpen: open,
+      },
+    }));
+  },
+
+  setInspectorOpen: (open) => {
+    set((state) => ({
+      viewport: {
+        ...state.viewport,
+        inspectorOpen: open,
+      },
+    }));
+  },
+
+  renameDocument: (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      'Rename Project',
+      sel,
+      (draft) => {
+        draft.name = trimmed;
+      },
+      sel,
+    );
   },
 
   setCamera2D: (camera) => {
@@ -216,7 +271,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       viewport: {
         ...state.viewport,
-        appMode: 'vector',
         activeTool: tool,
       },
       ephemeral: {
@@ -356,7 +410,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       viewport: {
         ...state.viewport,
-        appMode: 'vector',
         activeTool: 'select',
       },
       ephemeral: {
@@ -505,7 +558,6 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       [group.id],
     );
     set((state) => ({
-      viewport: { ...state.viewport, appMode: 'vector' },
       ephemeral: {
         ...state.ephemeral,
         selectedIds: [group.id],
@@ -924,6 +976,55 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     );
   },
 
+  updateSelectedTransform: (partial) => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    documentStore.execute(
+      'Transform Selection',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.locked) continue;
+          if (partial.x !== undefined) n.transform.x = partial.x;
+          if (partial.y !== undefined) n.transform.y = partial.y;
+          if (partial.scaleX !== undefined) n.transform.scaleX = partial.scaleX;
+          if (partial.scaleY !== undefined) n.transform.scaleY = partial.scaleY;
+          if (partial.rotation !== undefined) n.transform.rotation = partial.rotation;
+        }
+      },
+      sel,
+      `xform:${sel.join(',')}`,
+    );
+  },
+
+  healDeleteSelectedAnchors: () => {
+    const sel = get().ephemeral.selectedIds;
+    const ancIds = new Set(get().ephemeral.selectedAnchorIds);
+    if (sel.length === 0 || ancIds.size === 0) return;
+    documentStore.execute(
+      'Heal & Delete Anchor',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n || n.type !== 'path') continue;
+          const indices: number[] = [];
+          n.anchors.forEach((a, idx) => {
+            if (ancIds.has(a.id)) indices.push(idx);
+          });
+          for (let k = indices.length - 1; k >= 0; k--) {
+            n.anchors = healDeletedAnchor(n.anchors, n.closed, indices[k]);
+          }
+        }
+      },
+      sel,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedAnchorIds: [] },
+    }));
+  },
+
   updateSelectedAnchorHandleMode: (mode) => {
     const sel = get().ephemeral.selectedIds;
     const ancIds = new Set(get().ephemeral.selectedAnchorIds);
@@ -1182,6 +1283,7 @@ if (typeof window !== 'undefined') {
   window.__LACE_ATELIER__ = {
     getDoc: () => documentStore.getDocument(),
     getCamera: () => useAppStore.getState().viewport.camera2D,
+    getViewport: () => useAppStore.getState().viewport,
     getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
     getRecipe: () => useAppStore.getState().proceduralRecipe,
     getPhantomCursors: () => [],

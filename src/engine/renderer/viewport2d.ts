@@ -7,6 +7,7 @@ import type {
   DocumentState,
   NodeId,
   SceneNode,
+  SkirtParams,
   SnapConfig,
   SnapGuide,
   SymmetryConfig,
@@ -21,8 +22,14 @@ import {
   getPreviewTileOffsets,
   getSymmetryAxes,
   getSymmetryMatrices,
+  getWrapAxes,
   getWrapOffsets,
 } from '../geometry/symmetry';
+import {
+  getSeamShift,
+  viewWorldToLogicalWorld,
+  wrapModulo,
+} from '../geometry/toroidal';
 import {
   applyMatrixToPoint,
   emptyBBox,
@@ -173,6 +180,9 @@ export interface Viewport2DCallbacks {
   setActiveTool: (tool: ActiveTool) => void;
   getSnapConfig: () => SnapConfig;
   getShowGrid: () => boolean;
+  getSeamOffset50?: () => boolean;
+  getShowHemLine?: () => boolean;
+  getSkirtParams?: () => SkirtParams;
   getSelectedIds: () => NodeId[];
   setSelectedIds: (ids: NodeId[]) => void;
   getSelectedAnchorIds: () => string[];
@@ -489,12 +499,24 @@ export class Viewport2D {
     };
   }
 
+  private toLogicalWorld(viewWorld: Vec2): Vec2 {
+    const doc = this.store.getDocument();
+    const seam50 = this.callbacks.getSeamOffset50?.() ?? false;
+    return viewWorldToLogicalWorld(
+      viewWorld,
+      seam50,
+      doc.symmetry.mode,
+      doc.tileWidth,
+      doc.tileHeight,
+    );
+  }
+
   private toToolEvent(e: PointerEvent | MouseEvent, pointerId = 0): ToolPointerEvent {
     const local = this.getCanvasLocalPos(e);
     const cam = this.callbacks.getCamera();
     return {
       screenPos: local,
-      worldPos: screenToWorld(local, cam),
+      worldPos: this.toLogicalWorld(screenToWorld(local, cam)),
       button: e.button,
       shiftKey: e.shiftKey,
       altKey: e.altKey,
@@ -613,7 +635,7 @@ export class Viewport2D {
     const local = this.getCanvasLocalPos(e);
     this.lastScreenPos = local;
     const cam = this.callbacks.getCamera();
-    this.lastWorldPos = screenToWorld(local, cam);
+    this.lastWorldPos = this.toLogicalWorld(screenToWorld(local, cam));
 
     const shouldPan =
       e.button === 1 ||
@@ -634,7 +656,7 @@ export class Viewport2D {
     this.syncModifiersFromEvent(e);
     const local = this.getCanvasLocalPos(e);
     const cam = this.callbacks.getCamera();
-    const worldPos = screenToWorld(local, cam);
+    const worldPos = this.toLogicalWorld(screenToWorld(local, cam));
     this.lastWorldPos = worldPos;
     this.hoverWorldPos = worldPos;
     this.callbacks.onCursorMove?.(worldPos);
@@ -702,7 +724,27 @@ export class Viewport2D {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private renderMasterTileToBuffer(doc: DocumentState, scale: number): void {
+  private renderTileContentShifted(
+    ctx: CanvasRenderingContext2D,
+    doc: DocumentState,
+    shift: Vec2,
+  ): void {
+    const W = doc.tileWidth;
+    const H = doc.tileHeight;
+    const { wrapY } = getWrapAxes(doc.symmetry.mode);
+    const dxOffsets = shift.x > 0 ? [shift.x - W, shift.x] : [0];
+    const dyOffsets = wrapY && shift.y > 0 ? [shift.y - H, shift.y] : [0];
+    for (const dy of dyOffsets) {
+      for (const dx of dxOffsets) {
+        ctx.save();
+        ctx.translate(dx, dy);
+        this.renderTileContent(ctx, doc);
+        ctx.restore();
+      }
+    }
+  }
+
+  private renderMasterTileToBuffer(doc: DocumentState, scale: number, shift: Vec2): void {
     const bufW = Math.max(1, Math.round(doc.tileWidth * scale));
     const bufH = Math.max(1, Math.round(doc.tileHeight * scale));
     if (this.tileBuffer.width !== bufW || this.tileBuffer.height !== bufH) {
@@ -715,7 +757,10 @@ export class Viewport2D {
     ctx.clearRect(0, 0, bufW, bufH);
     ctx.save();
     ctx.scale(scale, scale);
-    this.renderTileContent(ctx, doc);
+    ctx.beginPath();
+    ctx.rect(0, 0, doc.tileWidth, doc.tileHeight);
+    ctx.clip();
+    this.renderTileContentShifted(ctx, doc, shift);
     ctx.restore();
   }
 
@@ -834,8 +879,12 @@ export class Viewport2D {
     ctx.fillStyle = '#0c0c10';
     ctx.fillRect(0, 0, pixelW, pixelH);
 
+    const seam50 = this.callbacks.getSeamOffset50?.() ?? false;
+    const shift = getSeamShift(seam50, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
+    const showHem = this.callbacks.getShowHemLine?.() ?? true;
+
     const bufferScale = Math.min(2, Math.max(0.5, cam.zoom * this.dpr));
-    this.renderMasterTileToBuffer(doc, bufferScale);
+    this.renderMasterTileToBuffer(doc, bufferScale, shift);
 
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
@@ -881,12 +930,21 @@ export class Viewport2D {
     mCtx.beginPath();
     mCtx.rect(0, 0, doc.tileWidth, doc.tileHeight);
     mCtx.clip();
-    this.renderTileContent(mCtx, doc);
+    this.renderTileContentShifted(mCtx, doc, shift);
     mCtx.restore();
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.masterOverlayBuffer, 0, 0);
+    ctx.restore();
+
+    // Subtle dimming veil outside Master Tile so primary work area reads immediately (SPEC_V2_OVERHAUL §B.3.2)
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.38)';
+    ctx.beginPath();
+    ctx.rect(-doc.tileWidth * 4, -doc.tileHeight * 4, doc.tileWidth * 9, doc.tileHeight * 9);
+    ctx.rect(0, 0, doc.tileWidth, doc.tileHeight);
+    ctx.fill('evenodd');
     ctx.restore();
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -913,52 +971,98 @@ export class Viewport2D {
       ctx.stroke();
     }
 
+    // Symmetry Axes (Magenta #E879F9 dashed 4,4, wrapped with seamShift if Seam Check 50% active)
     if (doc.symmetry.showAxes) {
       const axes = getSymmetryAxes(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
       ctx.save();
-      ctx.setLineDash([8 / cam.zoom, 6 / cam.zoom]);
+      ctx.setLineDash([4 / cam.zoom, 4 / cam.zoom]);
       ctx.lineWidth = 1.5 / cam.zoom;
+      ctx.strokeStyle = 'rgba(232, 121, 249, 0.72)';
       for (const axis of axes) {
-        ctx.strokeStyle =
-          axis.kind === 'mirror'
-            ? 'rgba(167, 139, 250, 0.65)'
-            : axis.kind === 'glide'
-              ? 'rgba(56, 189, 248, 0.65)'
-              : 'rgba(244, 114, 182, 0.55)';
         ctx.beginPath();
-        ctx.moveTo(axis.x1, axis.y1);
-        ctx.lineTo(axis.x2, axis.y2);
+        if (Math.abs(axis.x1 - axis.x2) < 1e-3) {
+          const sx = wrapModulo(axis.x1 + shift.x, doc.tileWidth);
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx, doc.tileHeight);
+        } else if (Math.abs(axis.y1 - axis.y2) < 1e-3) {
+          const sy = wrapModulo(axis.y1 + shift.y, doc.tileHeight);
+          ctx.moveTo(0, sy);
+          ctx.lineTo(doc.tileWidth, sy);
+        } else {
+          ctx.moveTo(axis.x1, axis.y1);
+          ctx.lineTo(axis.x2, axis.y2);
+        }
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    ctx.strokeStyle = 'rgba(167, 139, 250, 0.9)';
-    ctx.lineWidth = 2 / cam.zoom;
+    // Hem Line Guide (Gold #F59E0B dashed) synced with 3D skirt trim overhang ratio
+    if (showHem && !doc.symmetry.mode.startsWith('wall-')) {
+      const skirt = this.callbacks.getSkirtParams?.();
+      const trimH = skirt?.trimHeight ?? 0.22;
+      const overH = skirt?.overhangHeight ?? 0.14;
+      const ratio = trimH / Math.max(0.05, trimH + overH);
+      const hemY = doc.tileHeight * Math.min(0.88, Math.max(0.2, ratio));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+      ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+      ctx.lineWidth = 1.25 / cam.zoom;
+      ctx.beginPath();
+      ctx.moveTo(0, hemY);
+      ctx.lineTo(doc.tileWidth, hemY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Master Tile & Seam Lines in crisp Cyan (#22D3EE)
+    ctx.save();
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.92)';
+    ctx.lineWidth = 1.5 / cam.zoom;
     ctx.strokeRect(0, 0, doc.tileWidth, doc.tileHeight);
+    if (seam50) {
+      ctx.setLineDash([7 / cam.zoom, 4 / cam.zoom]);
+      ctx.beginPath();
+      if (shift.x > 0) {
+        ctx.moveTo(doc.tileWidth * 0.5, 0);
+        ctx.lineTo(doc.tileWidth * 0.5, doc.tileHeight);
+      }
+      if (shift.y > 0) {
+        ctx.moveTo(0, doc.tileHeight * 0.5);
+        ctx.lineTo(doc.tileWidth, doc.tileHeight * 0.5);
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
 
     // Master Tile crisp label pill above top-left corner
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const labelAnchor = worldToScreen({ x: 0, y: 0 }, cam);
-    const labelText = `Master Tile ${doc.tileWidth}×${doc.tileHeight} · ${doc.symmetry.mode}`;
+    const labelText = seam50
+      ? `Seam Check 50% · ${doc.tileWidth}×${doc.tileHeight}`
+      : `Master Tile · ${doc.tileWidth}×${doc.tileHeight}`;
     ctx.font = '600 10px Inter, ui-sans-serif, system-ui, sans-serif';
     const textW = ctx.measureText(labelText).width;
     const pillW = textW + 14;
     const pillH = 20;
     const pillX = Math.max(8, labelAnchor.x);
     const pillY = Math.max(8, labelAnchor.y - pillH - 6);
-    ctx.fillStyle = 'rgba(30, 27, 46, 0.92)';
-    ctx.strokeStyle = 'rgba(167, 139, 250, 0.75)';
+    ctx.fillStyle = 'rgba(13, 19, 28, 0.92)';
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.78)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.roundRect(pillX, pillY, pillW, pillH, 4);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = '#ddd6fe';
+    ctx.fillStyle = '#a5f3fc';
     ctx.textBaseline = 'middle';
     ctx.fillText(labelText, pillX + 7, pillY + pillH * 0.5);
     ctx.restore();
+
+    // Logical World overlays (User Guides, Smart Guides, Phantoms, Marquee, Tool Gizmos) shifted by seamShift
+    ctx.save();
+    ctx.translate(shift.x, shift.y);
 
     // User draggable guides from rulers
     if (doc.guides && doc.guides.length > 0) {
@@ -1063,6 +1167,8 @@ export class Viewport2D {
     }
 
     this.toolManager.renderOverlay(ctx, cam);
+
+    ctx.restore(); // end seamShift Logical World translation
 
     ctx.restore();
 

@@ -117,21 +117,30 @@ export function getWrapOffsets(
   }
 
   const candidateOffsets: Vec2[] = [];
+  const centerX = (transformedBBox.minX + transformedBBox.maxX) * 0.5;
+  const centerY = (transformedBBox.minY + transformedBBox.maxY) * 0.5;
+  const baseShiftKx = wrapX ? -Math.floor(centerX / tileWidth) : 0;
+  const baseShiftKy = wrapY ? -Math.floor(centerY / tileHeight) : 0;
 
   if (mode === 'wall-halfdrop') {
-    const dyList = [-tileHeight, 0, tileHeight];
-    for (const dy of dyList) {
-      const dxList =
-        dy === 0
-          ? [-tileWidth, 0, tileWidth]
-          : [-1.5 * tileWidth, -0.5 * tileWidth, 0.5 * tileWidth, 1.5 * tileWidth];
-      for (const dx of dxList) {
+    const dyIndices = [-1, 0, 1].map((d) => baseShiftKy + d);
+    for (const kyShift of dyIndices) {
+      const dy = kyShift * tileHeight;
+      const isOddShift = Math.abs(kyShift % 2) === 1;
+      const halfDrop = isOddShift ? 0.5 * tileWidth : 0;
+      const dxBase = [-1, 0, 1].map((d) => (baseShiftKx + d) * tileWidth - halfDrop);
+      const dxExtra = isOddShift ? [(baseShiftKx + 2) * tileWidth - halfDrop] : [];
+      for (const dx of [...dxBase, ...dxExtra]) {
         candidateOffsets.push({ x: dx, y: dy });
       }
     }
   } else {
-    const dxList = wrapX ? [-tileWidth, 0, tileWidth] : [0];
-    const dyList = wrapY ? [-tileHeight, 0, tileHeight] : [0];
+    const dxList = wrapX
+      ? [-1, 0, 1].map((d) => (baseShiftKx + d) * tileWidth)
+      : [0];
+    const dyList = wrapY
+      ? [-1, 0, 1].map((d) => (baseShiftKy + d) * tileHeight)
+      : [0];
     for (const dy of dyList) {
       for (const dx of dxList) {
         candidateOffsets.push({ x: dx, y: dy });

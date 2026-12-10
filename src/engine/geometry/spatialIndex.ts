@@ -17,7 +17,11 @@ import {
   vecDist,
 } from './bezierMath';
 import { evaluateNodeGeometry } from './procedural';
-import { getSymmetryMatrices, getWrapOffsets } from './symmetry';
+import {
+  getPreviewTileOffsets,
+  getSymmetryMatrices,
+  getWrapOffsets,
+} from './symmetry';
 import {
   applyMatrixToPoint,
   bboxesIntersect,
@@ -98,6 +102,7 @@ export class SpatialIndex {
     this.tree.clear();
     const items: SpatialNodeItem[] = [];
     const symMatrices = getSymmetryMatrices(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
+    const previewTiles = getPreviewTileOffsets(doc.symmetry, doc.tileWidth, doc.tileHeight);
 
     const visit = (node: SceneNode) => {
       if (!node.visible) return;
@@ -131,13 +136,16 @@ export class SpatialIndex {
         const symBox = transformBBox(localBox, combined);
         const wraps = getWrapOffsets(symBox, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
         for (const wOff of wraps) {
-          const finalMat = multiplyMatrix(translateMatrix(wOff.x, wOff.y), combined);
-          const worldBox = transformBBox(localBox, finalMat);
-          items.push({
-            ...worldBox,
-            nodeId: node.id,
-            instanceMatrix: finalMat,
-          });
+          const wrappedMat = multiplyMatrix(translateMatrix(wOff.x, wOff.y), combined);
+          for (const tile of previewTiles) {
+            const finalMat = multiplyMatrix(translateMatrix(tile.x, tile.y), wrappedMat);
+            const worldBox = transformBBox(localBox, finalMat);
+            items.push({
+              ...worldBox,
+              nodeId: node.id,
+              instanceMatrix: finalMat,
+            });
+          }
         }
       }
     };

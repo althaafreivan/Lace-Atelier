@@ -21,6 +21,7 @@ export interface SkirtViewportProps {
   canvases: PBRTransferCanvases | null;
   pbrVersion: number;
   resetSignal?: number;
+  compact?: boolean;
   onFpsUpdate?: (fps: number) => void;
 }
 
@@ -43,6 +44,7 @@ export function SkirtViewport({
   canvases,
   pbrVersion,
   resetSignal = 0,
+  compact = false,
   onFpsUpdate,
 }: SkirtViewportProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -409,42 +411,44 @@ export function SkirtViewport({
     >
       <div ref={mountRef} className="h-full w-full" />
 
-      {/* Responsive Top HUD Bar (Camera Presets + Channel Inspector, never collides) */}
-      <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5">
-        <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
-          {CAMERA_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => handleCameraPreset(p.id)}
-              className={`rounded px-2 py-1 font-medium transition ${
-                cameraPreset === p.id
-                  ? 'bg-violet-600 text-white'
-                  : 'text-zinc-300 hover:bg-zinc-800'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+      {/* Responsive Top HUD Bar (Camera Presets + Channel Inspector, hidden in compact PiP) */}
+      {!compact && (
+        <div className="pointer-events-none absolute top-2.5 right-2.5 left-2.5 flex flex-wrap items-center justify-between gap-1.5">
+          <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
+            {CAMERA_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => handleCameraPreset(p.id)}
+                className={`rounded px-2 py-1 font-medium transition ${
+                  cameraPreset === p.id
+                    ? 'bg-violet-600 text-white'
+                    : 'text-zinc-300 hover:bg-zinc-800'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
 
-        <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
-          {CHANNEL_BUTTONS.map((ch) => (
-            <button
-              key={ch.id}
-              type="button"
-              onClick={() => setViewport3DChannel(ch.id)}
-              className={`rounded px-2 py-1 font-medium transition ${
-                channel === ch.id
-                  ? 'bg-sky-600 text-white'
-                  : 'text-zinc-300 hover:bg-zinc-800'
-              }`}
-            >
-              {ch.label}
-            </button>
-          ))}
+          <div className="pointer-events-auto flex flex-wrap gap-0.5 rounded border border-zinc-800/80 bg-zinc-900/90 p-0.5 text-[10px] backdrop-blur">
+            {CHANNEL_BUTTONS.map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => setViewport3DChannel(ch.id)}
+                className={`rounded px-2 py-1 font-medium transition ${
+                  channel === ch.id
+                    ? 'bg-sky-600 text-white'
+                    : 'text-zinc-300 hover:bg-zinc-800'
+                }`}
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Custom Model Material Slot Picker */}
       {customModelInfo && (
@@ -487,9 +491,11 @@ export function SkirtViewport({
         </div>
       )}
 
-      <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate rounded border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur">
-        Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
-      </div>
+      {!compact && (
+        <div className="pointer-events-none absolute bottom-3 left-3 max-w-[calc(100%-6.5rem)] truncate rounded border border-zinc-800/80 bg-zinc-900/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur">
+          Drop .glb/.obj here · Drag: Orbit · Right-Drag: Pan · Wheel: Zoom
+        </div>
+      )}
     </div>
   );
 }

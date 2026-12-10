@@ -10,7 +10,7 @@ import {
 import { useAppStore } from '../store/useAppStore';
 
 export function FloatingContextBar() {
-  const appMode = useAppStore((s) => s.viewport.appMode);
+  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const nodes = useAppStore((s) => s.doc.nodes);
 
@@ -21,12 +21,12 @@ export function FloatingContextBar() {
   const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
   const deleteSelectedNodes = useAppStore((s) => s.deleteSelectedNodes);
 
-  if (appMode !== 'vector' || selectedIds.length === 0) return null;
+  if (workspaceMode === '3d-lookdev' || selectedIds.length === 0) return null;
 
   const isSubtract = selectedIds.some((id) => nodes[id]?.booleanOp === 'subtract');
 
   return (
-    <div className="absolute top-2.5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-900/92 px-1.5 py-1 text-[10px] shadow-lg backdrop-blur">
+    <div className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-md border border-zinc-700/80 bg-zinc-900/92 px-1.5 py-1 text-[10px] shadow-lg backdrop-blur">
       <button
         type="button"
         onClick={toggleSelectedSubtract}

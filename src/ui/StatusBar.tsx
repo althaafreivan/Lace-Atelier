@@ -26,7 +26,7 @@ interface StatusBarProps {
 }
 
 export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
-  const appMode = useAppStore((s) => s.viewport.appMode);
+  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
@@ -34,15 +34,15 @@ export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
   const previewRes = useAppStore((s) => s.doc.pbr.previewResolution);
 
   const hintText =
-    appMode === 'procedural'
-      ? 'Procedural Studio: Choose Preset, Lock Layers, Randomize (R), or Bake to Vector Editor · Right/Mid-Drag: Pan · Wheel: Zoom'
+    workspaceMode === '3d-lookdev'
+      ? '3D LookDev: Drag: Orbit | Right-Drag: Pan | Wheel: Zoom | Drop .glb/.obj to wrap custom garment mesh'
       : TOOL_HINTS[activeTool];
 
   return (
     <footer className="flex h-7 shrink-0 items-center justify-between border-t border-zinc-800 bg-zinc-900/95 px-3 text-[11px] text-zinc-400">
       <div className="flex min-w-0 items-center gap-2.5 truncate">
-        <span className="rounded border border-violet-700/50 bg-violet-950/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-violet-300">
-          {appMode === 'procedural' ? 'PROCEDURAL' : activeTool}
+        <span className="rounded border border-sky-700/50 bg-sky-950/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+          {workspaceMode === '3d-lookdev' ? '3D LOOKDEV' : activeTool}
         </span>
         <span className="truncate text-zinc-300">{hintText}</span>
       </div>

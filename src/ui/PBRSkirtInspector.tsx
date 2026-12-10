@@ -9,10 +9,12 @@ const PRESET_LIST = Object.values(SKIRT_PRESETS);
 export function PBRSkirtInspector() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const pbr = useAppStore((s) => s.doc.pbr);
   const skirt = useAppStore((s) => s.viewport.skirtParams);
   const updatePBR = useAppStore((s) => s.updatePBR);
   const updateSkirtParams = useAppStore((s) => s.updateSkirtParams);
+  const isAdvancedVisible = advancedOpen || workspaceMode === '3d-lookdev';
 
   return (
     <div className="flex flex-col gap-3 text-xs">
@@ -112,21 +114,41 @@ export function PBRSkirtInspector() {
               className="w-full accent-violet-500"
             />
           </div>
+
+          <div>
+            <div className="flex justify-between text-zinc-400">
+              <span>Trim Overhang</span>
+              <span className="tabular-nums">{skirt.overhangHeight.toFixed(2)}</span>
+            </div>
+            <input
+              type="range"
+              min={0.02}
+              max={0.35}
+              step={0.01}
+              value={skirt.overhangHeight}
+              onChange={(e) => updateSkirtParams({ overhangHeight: Number(e.target.value) })}
+              className="w-full accent-amber-400"
+            />
+          </div>
         </div>
       </div>
 
-      {/* Collapsible Advanced PBR Accordion (Closed by Default) */}
+      {/* Collapsible PBR Synthesis (Auto-open in 3D LookDev) */}
       <div className="border-t border-zinc-800 pt-2">
         <button
           type="button"
           onClick={() => setAdvancedOpen((v) => !v)}
           className="flex w-full items-center justify-between py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400 hover:text-zinc-200"
         >
-          <span>Advanced PBR</span>
-          {advancedOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          <span>PBR Synthesis</span>
+          {isAdvancedVisible ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
         </button>
 
-        {advancedOpen && (
+        {isAdvancedVisible && (
           <div className="mt-2 flex flex-col gap-2 text-[11px]">
             <div className="flex items-center justify-between">
               <span className="text-zinc-300">Preview Resolution</span>
