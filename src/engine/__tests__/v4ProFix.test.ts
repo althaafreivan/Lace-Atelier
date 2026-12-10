@@ -14,6 +14,7 @@ import {
   LACE_SHUI_ARCHETYPES,
 } from '../procedural/laceShui/presets';
 import { generateLaceShuiLayers } from '../procedural/laceShui/laceShuiEngine';
+import { generateProceduralSkirtGeometries } from '../../viewport3d/skirtGenerator';
 import { buildRectAnchors, createEmptyModifiers } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
 import { PenTool } from '../tools/penTool';
@@ -355,5 +356,71 @@ describe('SPEC_V4 Stage 4: Realistic Textile Procedural Lace Engine', () => {
       }
       expect(disconnected).toBe(0);
     }
+  });
+});
+
+describe('SPEC_V4 Stage 5: Tiered Lace Petticoat & Single Gathered Ruffle Strip 3D Geometries', () => {
+  it('generates 4-tier gathered lace petticoat geometry with hoop cage and high repeatU', () => {
+    const vp = createDefaultViewportState();
+    vp.skirtParams.displayMode = 'ruffle-petticoat';
+    vp.skirtParams.repeatCount = 16;
+
+    const { skirtGeometry, laceGeometry } = generateProceduralSkirtGeometries(
+      vp.skirtParams,
+      1024,
+      512,
+    );
+
+    expect(skirtGeometry.groups).toHaveLength(2);
+    expect(skirtGeometry.getAttribute('position').count).toBeGreaterThan(2000);
+    expect(laceGeometry.getAttribute('position').count).toBeGreaterThan(15000);
+
+    const uvAttr = laceGeometry.getAttribute('uv');
+    const posAttr = laceGeometry.getAttribute('position');
+    const normAttr = laceGeometry.getAttribute('normal');
+    let maxU = 0;
+    for (let i = 0; i < uvAttr.count; i++) {
+      const u = uvAttr.getX(i);
+      if (u > maxU) maxU = u;
+      expect(Number.isFinite(posAttr.getX(i))).toBe(true);
+      expect(Number.isFinite(posAttr.getY(i))).toBe(true);
+      expect(Number.isFinite(posAttr.getZ(i))).toBe(true);
+      expect(Number.isFinite(normAttr.getX(i))).toBe(true);
+    }
+    expect(maxU).toBeGreaterThanOrEqual(12);
+
+    skirtGeometry.dispose();
+    laceGeometry.dispose();
+  });
+
+  it('generates single gathered ruffle strip geometry for macro lace inspection', () => {
+    const vp = createDefaultViewportState();
+    vp.skirtParams.displayMode = 'single-strip';
+    vp.skirtParams.repeatCount = 16;
+
+    const { skirtGeometry, laceGeometry } = generateProceduralSkirtGeometries(
+      vp.skirtParams,
+      1024,
+      512,
+    );
+
+    expect(skirtGeometry.getAttribute('position').count).toBeGreaterThan(500);
+    expect(laceGeometry.getAttribute('position').count).toBeGreaterThan(4000);
+    expect(laceGeometry.getIndex()!.count).toBeGreaterThan(12000);
+
+    const posAttr = laceGeometry.getAttribute('position');
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < posAttr.count; i++) {
+      const z = posAttr.getZ(i);
+      expect(Number.isFinite(z)).toBe(true);
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    // Gathered wave depth > 0.05m
+    expect(maxZ - minZ).toBeGreaterThan(0.05);
+
+    skirtGeometry.dispose();
+    laceGeometry.dispose();
   });
 });

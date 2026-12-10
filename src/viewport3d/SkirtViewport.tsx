@@ -21,6 +21,7 @@ import {
 } from './skirtGenerator';
 import {
   applyCameraPreset,
+  applyStudioTheme,
   createStudioRig,
   type CameraPresetId,
   type StudioRig,
@@ -97,9 +98,11 @@ export function SkirtViewport({
     rig: StudioRig;
     skirtMesh: THREE.Mesh;
     laceMesh: THREE.Mesh;
-    skirtBodyMat: THREE.MeshStandardMaterial;
-    skirtSatinMat: THREE.MeshStandardMaterial;
+    laceSheerMesh: THREE.Mesh;
+    skirtBodyMat: THREE.MeshPhysicalMaterial;
+    skirtSatinMat: THREE.MeshPhysicalMaterial;
     lacePbrMat: THREE.MeshPhysicalMaterial;
+    laceSheerMat: THREE.MeshPhysicalMaterial;
     laceInspectMat: THREE.MeshBasicMaterial;
     texAlbedo: THREE.CanvasTexture | null;
     texAlpha: THREE.CanvasTexture | null;
@@ -166,6 +169,13 @@ export function SkirtViewport({
         ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
         ctx.lacePbrMat.needsUpdate = true;
 
+        ctx.laceSheerMat.map = ctx.texAlbedo;
+        ctx.laceSheerMat.alphaMap = ctx.texAlpha;
+        ctx.laceSheerMat.normalMap = ctx.texNormal;
+        ctx.laceSheerMat.aoMap = ctx.texAo;
+        ctx.laceSheerMat.roughnessMap = ctx.texRoughness;
+        ctx.laceSheerMat.needsUpdate = true;
+
         const activeCh = useAppStore.getState().viewport.viewport3DChannel;
         if (activeCh !== 'final' && activeCh !== 'wireframe') {
           ctx.laceInspectMat.map =
@@ -228,33 +238,62 @@ export function SkirtViewport({
     controls.maxDistance = 10.0;
 
     const rig = createStudioRig(renderer, scene);
+    const initDisplay = state.viewport.skirtParams.displayMode ?? 'ruffle-petticoat';
     const initCam = state.viewport.camera3DPreset ?? 'front-full';
-    applyCameraPreset(initCam, camera, controls.target, rig);
+    applyStudioTheme(initTheme, scene, renderer, rig, presetCfg.backdropColor);
+    applyCameraPreset(initCam, camera, controls.target, rig, initDisplay);
     controls.update();
 
-    const skirtBodyMat = new THREE.MeshStandardMaterial({
-      color: presetCfg.skirtColor,
-      roughness: presetCfg.skirtRoughness,
+    const isCageModeInit = initDisplay === 'ruffle-petticoat' || initDisplay === 'single-strip';
+    const skirtBodyMat = new THREE.MeshPhysicalMaterial({
+      color: isCageModeInit
+        ? initTheme === 'bright'
+          ? '#B8BCC4'
+          : '#252730'
+        : presetCfg.skirtColor,
+      roughness: isCageModeInit ? 0.88 : Math.max(0.55, presetCfg.skirtRoughness),
       metalness: 0.0,
+      sheen: 0.45,
+      sheenRoughness: 0.6,
       side: THREE.DoubleSide,
     });
-    const skirtSatinMat = new THREE.MeshStandardMaterial({
-      color: presetCfg.satinColor,
-      roughness: presetCfg.satinRoughness,
-      metalness: 0.08,
+    const skirtSatinMat = new THREE.MeshPhysicalMaterial({
+      color: isCageModeInit ? '#F3F0EA' : presetCfg.satinColor,
+      roughness: 0.55,
+      metalness: 0.0,
+      sheen: 0.6,
+      sheenRoughness: 0.45,
       side: THREE.DoubleSide,
     });
 
+    // Two-pass sheer translucent fabric PBR (Pass 1: crisp opaque cordonnet/thread core; Pass 2: sheer gauze/tulle blend)
     const lacePbrMat = new THREE.MeshPhysicalMaterial({
       color: '#ffffff',
-      roughness: 1.0,
+      roughness: 0.72,
       metalness: 0.0,
-      alphaTest: 0.12,
-      transparent: true,
+      alphaTest: 0.50,
+      transparent: false,
+      depthWrite: true,
       side: THREE.DoubleSide,
-      sheen: 0.45,
-      sheenRoughness: 0.5,
-      sheenColor: new THREE.Color('#fffbeb'),
+      sheen: 0.85,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color('#fffcf5'),
+      transmission: 0.0,
+    });
+
+    const laceSheerMat = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      roughness: 0.72,
+      metalness: 0.0,
+      alphaTest: 0.04,
+      transparent: true,
+      depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
+      side: THREE.DoubleSide,
+      sheen: 0.85,
+      sheenRoughness: 0.55,
+      sheenColor: new THREE.Color('#fffcf5'),
+      transmission: 0.0,
     });
 
     const laceInspectMat = new THREE.MeshBasicMaterial({
@@ -270,8 +309,12 @@ export function SkirtViewport({
 
     const skirtMesh = new THREE.Mesh(skirtGeometry, [skirtBodyMat, skirtSatinMat]);
     const laceMesh = new THREE.Mesh(laceGeometry, lacePbrMat);
+    laceMesh.renderOrder = 1;
+    const laceSheerMesh = new THREE.Mesh(laceGeometry, laceSheerMat);
+    laceSheerMesh.renderOrder = 2;
     scene.add(skirtMesh);
     scene.add(laceMesh);
+    scene.add(laceSheerMesh);
 
     threeRef.current = {
       renderer,
@@ -281,9 +324,11 @@ export function SkirtViewport({
       rig,
       skirtMesh,
       laceMesh,
+      laceSheerMesh,
       skirtBodyMat,
       skirtSatinMat,
       lacePbrMat,
+      laceSheerMat,
       laceInspectMat,
       texAlbedo: null,
       texAlpha: null,
@@ -302,6 +347,18 @@ export function SkirtViewport({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      const vpState = useAppStore.getState().viewport;
+      const curPreset = vpState.camera3DPreset ?? 'front-full';
+      if (curPreset === 'front-full') {
+        applyCameraPreset(
+          curPreset,
+          camera,
+          controls.target,
+          rig,
+          vpState.skirtParams.displayMode ?? 'ruffle-petticoat',
+        );
+        controls.update();
+      }
     });
     resizeObs.observe(container);
 
@@ -343,6 +400,7 @@ export function SkirtViewport({
         ctx.skirtBodyMat.dispose();
         ctx.skirtSatinMat.dispose();
         ctx.lacePbrMat.dispose();
+        ctx.laceSheerMat.dispose();
         ctx.laceInspectMat.dispose();
         ctx.texAlbedo?.dispose();
         ctx.texAlpha?.dispose();
@@ -372,22 +430,32 @@ export function SkirtViewport({
     ctx.laceMesh.geometry.dispose();
     ctx.skirtMesh.geometry = skirtGeometry;
     ctx.laceMesh.geometry = laceGeometry;
+    ctx.laceSheerMesh.geometry = laceGeometry;
 
     const preset = SKIRT_PRESETS[skirtParams.presetId];
-    ctx.scene.background = new THREE.Color(
-      studioTheme === 'bright' ? '#D8DBE0' : preset.backdropColor,
+    const mode = skirtParams.displayMode ?? 'ruffle-petticoat';
+    const isCageMode = mode === 'ruffle-petticoat' || mode === 'single-strip';
+    applyStudioTheme(studioTheme, ctx.scene, ctx.renderer, ctx.rig, preset.backdropColor);
+    applyCameraPreset(cameraPreset, ctx.camera, ctx.controls.target, ctx.rig, mode);
+    ctx.controls.update();
+
+    ctx.skirtBodyMat.color.set(
+      isCageMode
+        ? studioTheme === 'bright'
+          ? '#B8BCC4'
+          : '#252730'
+        : preset.skirtColor,
     );
-    ctx.skirtBodyMat.color.set(preset.skirtColor);
-    ctx.skirtBodyMat.roughness = preset.skirtRoughness;
-    ctx.skirtSatinMat.color.set(preset.satinColor);
-    ctx.skirtSatinMat.roughness = preset.satinRoughness;
+    ctx.skirtBodyMat.roughness = isCageMode ? 0.88 : Math.max(0.55, preset.skirtRoughness);
+    ctx.skirtSatinMat.color.set(isCageMode ? '#F3F0EA' : preset.satinColor);
+    ctx.skirtSatinMat.roughness = 0.55;
 
     if (canvases) {
       syncTexturesToThree(canvases, false);
     } else {
       ctx.renderer.render(ctx.scene, ctx.camera);
     }
-  }, [skirtParams, tileWidth, tileHeight, studioTheme, canvases, syncTexturesToThree]);
+  }, [skirtParams, tileWidth, tileHeight, studioTheme, cameraPreset, canvases, syncTexturesToThree]);
 
   // Direct pipeline subscription (SPEC_V3 §1.1.4): ensures both Main 3D & Floating PiP stay synchronized on resize & edit
   useEffect(() => {
@@ -410,13 +478,16 @@ export function SkirtViewport({
     const ctx = threeRef.current;
     if (!ctx) return;
 
+    const nScale = Math.max(0.2, normalStrength * 0.45);
     ctx.lacePbrMat.sheen = sheenIntensity;
     ctx.lacePbrMat.roughness = roughnessBase;
-    ctx.lacePbrMat.normalScale.set(
-      Math.max(0.2, normalStrength * 0.45),
-      Math.max(0.2, normalStrength * 0.45),
-    );
+    ctx.lacePbrMat.normalScale.set(nScale, nScale);
     ctx.lacePbrMat.wireframe = channel === 'wireframe';
+
+    ctx.laceSheerMat.sheen = sheenIntensity;
+    ctx.laceSheerMat.roughness = roughnessBase;
+    ctx.laceSheerMat.normalScale.set(nScale, nScale);
+    ctx.laceSheerMat.wireframe = false;
 
     const activeLaceMat =
       channel === 'final' || channel === 'wireframe' ? ctx.lacePbrMat : ctx.laceInspectMat;
@@ -436,11 +507,13 @@ export function SkirtViewport({
     if (customModelRef.current && customModelInfo) {
       ctx.skirtMesh.visible = false;
       ctx.laceMesh.visible = false;
+      ctx.laceSheerMesh.visible = false;
       customModelRef.current.applyLaceToSlot(customModelInfo.selectedSlotId, activeLaceMat);
     } else {
       ctx.skirtMesh.visible = true;
       ctx.laceMesh.visible = true;
       ctx.laceMesh.material = activeLaceMat;
+      ctx.laceSheerMesh.visible = channel === 'final';
     }
     ctx.renderer.render(ctx.scene, ctx.camera);
   }, [channel, roughnessBase, sheenIntensity, normalStrength, pbrVersion, customModelInfo]);
@@ -448,24 +521,27 @@ export function SkirtViewport({
   useEffect(() => {
     const ctx = threeRef.current;
     if (!ctx) return;
-    applyCameraPreset(cameraPreset, ctx.camera, ctx.controls.target, ctx.rig);
+    const mode = skirtParams.displayMode ?? 'ruffle-petticoat';
+    applyCameraPreset(cameraPreset, ctx.camera, ctx.controls.target, ctx.rig, mode);
     ctx.controls.update();
-  }, [cameraPreset]);
+  }, [cameraPreset, skirtParams.displayMode]);
 
   useEffect(() => {
     if (resetSignal === 0) return;
     const ctx = threeRef.current;
     if (!ctx) return;
+    const mode = skirtParams.displayMode ?? 'ruffle-petticoat';
     setCamera3DPreset('front-full');
-    applyCameraPreset('front-full', ctx.camera, ctx.controls.target, ctx.rig);
+    applyCameraPreset('front-full', ctx.camera, ctx.controls.target, ctx.rig, mode);
     ctx.controls.update();
-  }, [resetSignal, setCamera3DPreset]);
+  }, [resetSignal, skirtParams.displayMode, setCamera3DPreset]);
 
   const handleCameraPreset = (preset: Camera3DPresetId) => {
     setCamera3DPreset(preset);
     const ctx = threeRef.current;
     if (!ctx) return;
-    applyCameraPreset(preset, ctx.camera, ctx.controls.target, ctx.rig);
+    const mode = skirtParams.displayMode ?? 'ruffle-petticoat';
+    applyCameraPreset(preset, ctx.camera, ctx.controls.target, ctx.rig, mode);
     ctx.controls.update();
   };
 
@@ -477,6 +553,7 @@ export function SkirtViewport({
       customModelRef.current = null;
       ctx.skirtMesh.visible = true;
       ctx.laceMesh.visible = true;
+      ctx.laceSheerMesh.visible = channel === 'final';
     }
     setCustomModelInfo(null);
     setModelError(null);

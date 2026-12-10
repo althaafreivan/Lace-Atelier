@@ -372,8 +372,8 @@ export function createDefaultPBRConfig(): PBRConfig {
     aoRadiusPx: 14,
     dilationPx: 12,
     baseColorHex: '#F4EFE6',
-    roughnessBase: 0.62,
-    sheenIntensity: 0.45,
+    roughnessBase: 0.72,
+    sheenIntensity: 0.85,
   };
 }
 
