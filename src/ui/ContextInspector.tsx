@@ -10,7 +10,10 @@ import {
 } from 'lucide-react';
 import type {
   BooleanOp,
+  FillPattern,
   HandleMode,
+  NodeStyle,
+  StrokeAlign,
   SymmetryMode,
   TaperPresetId,
 } from '../engine/document/schema';
@@ -70,6 +73,73 @@ const SPLIT_TABS: ReadonlyArray<{ id: 'selection' | 'lookdev'; label: string }> 
   { id: 'lookdev', label: '3D & PBR' },
 ];
 
+const STROKE_ALIGNS: ReadonlyArray<{ id: StrokeAlign; label: string }> = [
+  { id: 'inside', label: 'In' },
+  { id: 'center', label: 'Center' },
+  { id: 'outside', label: 'Out' },
+];
+
+const FILL_PATTERNS: ReadonlyArray<{ id: FillPattern; label: string }> = [
+  { id: 'solid', label: 'Solid' },
+  { id: 'gauze-hatch', label: 'Gauze' },
+  { id: 'fine-mesh', label: 'Mesh' },
+];
+
+const STYLE_QUICK_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  patch: Partial<NodeStyle>;
+}> = [
+  {
+    id: 'solid',
+    label: 'Solid',
+    patch: {
+      fillEnabled: true,
+      fillPattern: 'solid',
+      fillOpacity: 1,
+      strokeEnabled: false,
+      doubleOutline: false,
+    },
+  },
+  {
+    id: 'outline',
+    label: 'Outline',
+    patch: {
+      fillEnabled: false,
+      strokeEnabled: true,
+      strokeWidth: 6,
+      strokeAlign: 'outside',
+    },
+  },
+  {
+    id: 'fill-out',
+    label: 'Fill + Out',
+    patch: {
+      fillEnabled: true,
+      fillPattern: 'solid',
+      fillOpacity: 1,
+      strokeEnabled: true,
+      strokeWidth: 4,
+      strokeAlign: 'center',
+    },
+  },
+  {
+    id: 'lace-petal',
+    label: 'Lace Petal',
+    patch: {
+      fillEnabled: true,
+      fillPattern: 'gauze-hatch',
+      fillOpacity: 0.65,
+      fillHatchSpacing: 5,
+      fillHatchAngleDeg: 45,
+      strokeEnabled: true,
+      strokeWidth: 5,
+      strokeAlign: 'outside',
+      elevation: 0.95,
+    },
+  },
+];
+
 export function ContextInspector() {
   const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
@@ -98,6 +168,7 @@ export function ContextInspector() {
   const healDeleteSelectedAnchors = useAppStore((s) => s.healDeleteSelectedAnchors);
   const setNodeBooleanOp = useAppStore((s) => s.setNodeBooleanOp);
   const offsetSelectedPath = useAppStore((s) => s.offsetSelectedPath);
+  const expandSelectedOutlineToPath = useAppStore((s) => s.expandSelectedOutlineToPath);
   const setSelectedTaperPreset = useAppStore((s) => s.setSelectedTaperPreset);
   const setSelectedCornerRadius = useAppStore((s) => s.setSelectedCornerRadius);
   const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
@@ -476,7 +547,29 @@ export function ContextInspector() {
           />
         </CollapsibleSection>
 
-        <CollapsibleSection title="Appearance" defaultOpen>
+        <CollapsibleSection title="Appearance & Outline" defaultOpen>
+          {/* 4 Flat Quick Style Presets */}
+          <div className="grid grid-cols-4 gap-1" role="group" aria-label="Quick Style Presets">
+            {STYLE_QUICK_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`style-preset-${preset.id}`}
+                onClick={() => updateSelectedStyle(preset.patch)}
+                style={{
+                  height: '24px',
+                  backgroundColor: 'var(--bg-control)',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--text-primary)',
+                }}
+                className="ui-control ui-btn-press px-1 text-[10px] font-medium hover:bg-[var(--bg-control-hover)]"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-[auto_1fr] items-center gap-2">
             <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
               <input
@@ -506,6 +599,67 @@ export function ContextInspector() {
               />
             </div>
           </div>
+
+          {primary.style.fillEnabled && (
+            <>
+              <SegmentedControl
+                ariaLabel="Fill Pattern"
+                options={FILL_PATTERNS}
+                value={primary.style.fillPattern ?? 'solid'}
+                onChange={(fillPattern) => updateSelectedStyle({ fillPattern })}
+                size="sm"
+                fullWidth
+              />
+
+              <FillSlider
+                label="Fill Opacity"
+                value={primary.style.fillOpacity ?? 1}
+                min={0}
+                max={1}
+                step={0.05}
+                defaultValue={1}
+                formatValue={(v) => `${Math.round(v * 100)}%`}
+                onScrubStart={() => beginHistoryScrub('Adjust Fill Opacity')}
+                onChange={(fillOpacity) => updateSelectedStyle({ fillOpacity })}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
+
+              {(primary.style.fillPattern === 'gauze-hatch' ||
+                primary.style.fillPattern === 'fine-mesh') && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <ScrubInput
+                    label="Gap"
+                    value={primary.style.fillHatchSpacing ?? 5}
+                    min={2.5}
+                    max={24}
+                    step={0.5}
+                    precision={1}
+                    unit="px"
+                    defaultValue={5}
+                    onScrubStart={() => beginHistoryScrub('Hatch Spacing')}
+                    onChange={(fillHatchSpacing) => updateSelectedStyle({ fillHatchSpacing })}
+                    onScrubEnd={commitHistoryScrub}
+                    onScrubCancel={cancelHistoryScrub}
+                  />
+                  <ScrubInput
+                    label="Ang"
+                    value={primary.style.fillHatchAngleDeg ?? 45}
+                    min={-180}
+                    max={180}
+                    step={5}
+                    precision={0}
+                    unit="°"
+                    defaultValue={45}
+                    onScrubStart={() => beginHistoryScrub('Hatch Angle')}
+                    onChange={(fillHatchAngleDeg) => updateSelectedStyle({ fillHatchAngleDeg })}
+                    onScrubEnd={commitHistoryScrub}
+                    onScrubCancel={cancelHistoryScrub}
+                  />
+                </div>
+              )}
+            </>
+          )}
 
           <div className="grid grid-cols-[auto_1fr_auto] items-center gap-1.5">
             <label className="flex items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
@@ -545,6 +699,81 @@ export function ContextInspector() {
               className="cursor-pointer bg-transparent p-0"
             />
           </div>
+
+          <div className="grid grid-cols-[44px_1fr] items-center gap-1.5">
+            <span style={{ color: 'var(--text-secondary)' }} className="text-[11px]">
+              Align
+            </span>
+            <SegmentedControl
+              ariaLabel="Stroke Alignment"
+              options={STROKE_ALIGNS}
+              value={primary.style.strokeAlign ?? 'center'}
+              onChange={(strokeAlign) => updateSelectedStyle({ strokeAlign })}
+              size="sm"
+              fullWidth
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {renderFlatToggle(
+              primary.style.doubleOutline ?? false,
+              'Double Outline',
+              () =>
+                updateSelectedStyle({
+                  doubleOutline: !(primary.style.doubleOutline ?? false),
+                  strokeEnabled: true,
+                }),
+            )}
+            <button
+              type="button"
+              data-testid="expand-outline-btn"
+              disabled={!primary.style.strokeEnabled || primary.style.strokeWidth <= 0}
+              onClick={expandSelectedOutlineToPath}
+              style={{
+                height: 'var(--control-h)',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            >
+              Expand Outline
+            </button>
+          </div>
+
+          {primary.style.doubleOutline && (
+            <div className="grid grid-cols-2 gap-1.5">
+              <ScrubInput
+                label="Gap"
+                value={primary.style.doubleOutlineGap ?? 6}
+                min={1}
+                max={40}
+                step={0.5}
+                precision={1}
+                unit="px"
+                defaultValue={6}
+                onScrubStart={() => beginHistoryScrub('Double Outline Gap')}
+                onChange={(doubleOutlineGap) => updateSelectedStyle({ doubleOutlineGap })}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
+              <ScrubInput
+                label="W2"
+                value={primary.style.doubleOutlineWidth ?? 2.5}
+                min={0.5}
+                max={24}
+                step={0.5}
+                precision={1}
+                unit="px"
+                defaultValue={2.5}
+                onScrubStart={() => beginHistoryScrub('Double Outline Width')}
+                onChange={(doubleOutlineWidth) => updateSelectedStyle({ doubleOutlineWidth })}
+                onScrubEnd={commitHistoryScrub}
+                onScrubCancel={cancelHistoryScrub}
+              />
+            </div>
+          )}
 
           <FillSlider
             label="Opacity"

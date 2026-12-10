@@ -1,6 +1,7 @@
 import { rectClipLinesD, type PathD, type PathsD, type RectD } from 'clipper2-ts';
 import type { DocumentState, SceneNode } from '../engine/document/schema';
 import { flattenSubPathToPolyline } from '../engine/geometry/bezierMath';
+import { expandOutlineToPath } from '../engine/geometry/offsetPath';
 import {
   Clipper2BooleanSolver,
   subPathsToClipperPaths,
@@ -171,13 +172,35 @@ export function exportCleanClippedSvg(
         for (const sp of geo.subPaths) {
           if (sp.closed && node.style.fillEnabled && !geo.strokeOnly) {
             instanceFilled.push(...subPathsToClipperPaths([sp], finalMat, 0.4));
-          } else if (node.style.strokeEnabled && strokeWidth > 0) {
+          }
+          if (
+            node.style.strokeEnabled &&
+            strokeWidth > 0 &&
+            !(sp.closed && (node.style.strokeAlign === 'outside' || node.style.strokeAlign === 'inside' || node.style.doubleOutline))
+          ) {
             const pts = flattenSubPathToPolyline(sp.anchors, sp.closed, 0.4);
             if (pts.length >= 2) {
               const mapped: PathD = pts.map((p) => applyMatrixToPoint(finalMat, p));
               if (sp.closed) mapped.push({ ...mapped[0] });
               instanceOpenStrokes.push(mapped);
             }
+          }
+        }
+
+        // If closed stroke uses inside/outside align or doubleOutline, convert stroke contour via expandOutlineToPath
+        if (
+          node.style.strokeEnabled &&
+          strokeWidth > 0 &&
+          (node.style.strokeAlign === 'outside' ||
+            node.style.strokeAlign === 'inside' ||
+            node.style.doubleOutline) &&
+          node.booleanOp !== 'subtract'
+        ) {
+          const outlineNode = expandOutlineToPath(node, doc.nodes, W, H);
+          if (outlineNode) {
+            const outlineSp = [{ closed: outlineNode.closed, anchors: outlineNode.anchors }, ...(outlineNode.subPaths ?? [])];
+            const symOffset = multiplyMatrix(translateMatrix(wOff.x, wOff.y), symM);
+            instanceFilled.push(...subPathsToClipperPaths(outlineSp, symOffset, 0.4));
           }
         }
       }

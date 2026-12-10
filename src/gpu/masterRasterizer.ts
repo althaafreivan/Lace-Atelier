@@ -1,5 +1,4 @@
 import type {
-  BezierAnchor,
   BooleanOp,
   DocumentState,
   SceneNode,
@@ -22,48 +21,17 @@ import {
   type BBox,
   type Mat2D,
 } from '../engine/geometry/transform';
+import {
+  computeStyleStrokePad,
+  drawStyledSubPaths,
+  traceSubPath,
+} from '../engine/renderer/styledPathRenderer';
 
 export interface RasterizedTilePair {
   width: number;
   height: number;
   colorCanvas: HTMLCanvasElement;
   maskCanvas: HTMLCanvasElement;
-}
-
-function traceSubPath(
-  ctx: CanvasRenderingContext2D,
-  anchors: BezierAnchor[],
-  closed: boolean,
-): void {
-  if (anchors.length === 0) return;
-  const first = anchors[0];
-  ctx.moveTo(first.pos.x, first.pos.y);
-
-  for (let i = 1; i < anchors.length; i++) {
-    const prev = anchors[i - 1];
-    const curr = anchors[i];
-    ctx.bezierCurveTo(
-      prev.pos.x + prev.handleOut.x,
-      prev.pos.y + prev.handleOut.y,
-      curr.pos.x + curr.handleIn.x,
-      curr.pos.y + curr.handleIn.y,
-      curr.pos.x,
-      curr.pos.y,
-    );
-  }
-
-  if (closed && anchors.length > 1) {
-    const last = anchors[anchors.length - 1];
-    ctx.bezierCurveTo(
-      last.pos.x + last.handleOut.x,
-      last.pos.y + last.handleOut.y,
-      first.pos.x + first.handleIn.x,
-      first.pos.y + first.handleIn.y,
-      first.pos.x,
-      first.pos.y,
-    );
-    ctx.closePath();
-  }
 }
 
 function booleanOpToComposite(op: BooleanOp): GlobalCompositeOperation {
@@ -195,7 +163,26 @@ export class MasterRasterizer {
 
     const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
     const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
-    const strokePad = node.style.strokeEnabled ? strokeWidth * 0.5 : 0;
+    let strokePad = computeStyleStrokePad(node.style, strokeWidth);
+    if (geo.layers && geo.layers.length > 0) {
+      for (const layer of geo.layers) {
+        if (layer.strokeEnabled) {
+          strokePad = Math.max(
+            strokePad,
+            computeStyleStrokePad(
+              {
+                strokeEnabled: layer.strokeEnabled,
+                strokeAlign: layer.strokeAlign,
+                doubleOutline: layer.doubleOutline,
+                doubleOutlineGap: layer.doubleOutlineGap,
+                doubleOutlineWidth: layer.doubleOutlineWidth,
+              },
+              layer.strokeWidth,
+            ),
+          );
+        }
+      }
+    }
     const localBBox = computeEvaluatedBBox(geo, strokePad);
     const nodeWorld =
       node.type === 'procedural-stamp'
@@ -232,26 +219,33 @@ export class MasterRasterizer {
           ctx: CanvasRenderingContext2D,
           fillStyle: string,
           strokeStyle: string,
+          isMask: boolean,
         ) => {
           ctx.save();
           ctx.globalCompositeOperation = layerComposite;
-          ctx.globalAlpha = node.style.opacity * subLayer.opacity;
           ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
-          ctx.beginPath();
-          for (const sp of subLayer.subPaths) {
-            traceSubPath(ctx, sp.anchors, sp.closed);
-          }
-          if (subLayer.fillEnabled) {
-            ctx.fillStyle = fillStyle;
-            ctx.fill('evenodd');
-          }
-          if (subLayer.strokeEnabled && subLayer.strokeWidth > 0) {
-            ctx.strokeStyle = strokeStyle;
-            ctx.lineWidth = subLayer.strokeWidth;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            ctx.stroke();
-          }
+          drawStyledSubPaths(ctx, subLayer.subPaths, {
+            baseAlpha: node.style.opacity * subLayer.opacity,
+            booleanOp: effectiveOp,
+            fillEnabled: subLayer.fillEnabled,
+            fillColor: fillStyle,
+            fillPattern: subLayer.fillPattern ?? 'solid',
+            fillHatchSpacing: subLayer.fillHatchSpacing ?? 5,
+            fillHatchAngleDeg: subLayer.fillHatchAngleDeg ?? 45,
+            fillOpacity: subLayer.fillOpacity ?? 1,
+            strokeEnabled: subLayer.strokeEnabled && subLayer.strokeWidth > 0 && effectiveOp !== 'subtract',
+            strokeColor: strokeStyle,
+            strokeWidth: subLayer.strokeWidth,
+            strokeAlign: subLayer.strokeAlign ?? 'center',
+            strokeCap: 'round',
+            strokeJoin: 'round',
+            doubleOutline: subLayer.doubleOutline ?? false,
+            doubleOutlineGap: subLayer.doubleOutlineGap ?? 6,
+            doubleOutlineWidth: subLayer.doubleOutlineWidth ?? 2.5,
+            isMask,
+            elevation: subLayer.elevation,
+            threadRoundness: subLayer.threadRoundness,
+          });
           ctx.restore();
         };
 
@@ -259,8 +253,9 @@ export class MasterRasterizer {
           this.colorCtx,
           effectiveOp === 'subtract' ? '#000000' : subLayer.fillColor,
           effectiveOp === 'subtract' ? '#000000' : subLayer.strokeColor,
+          false,
         );
-        drawSubLayer(this.maskCtx, layerMaskColor, layerMaskColor);
+        drawSubLayer(this.maskCtx, layerMaskColor, layerMaskColor, true);
       }
       return;
     }
@@ -274,46 +269,59 @@ export class MasterRasterizer {
       ctx: CanvasRenderingContext2D,
       fillStyle: string,
       strokeStyle: string,
+      isMask: boolean,
     ) => {
       ctx.save();
       ctx.globalCompositeOperation = compositeOp;
-      ctx.globalAlpha = node.style.opacity;
       ctx.transform(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
 
       if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
+        ctx.save();
+        ctx.globalAlpha = node.style.opacity * (node.style.fillOpacity ?? 1);
         ctx.beginPath();
         for (const sp of geo.fillSubPaths) {
           traceSubPath(ctx, sp.anchors, sp.closed);
         }
         ctx.fillStyle = fillStyle;
         ctx.fill();
+        ctx.restore();
       }
 
       if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
+        ctx.save();
+        ctx.globalAlpha = node.style.opacity;
         ctx.beginPath();
         for (const sp of geo.variableWidthSubPaths) {
           traceSubPath(ctx, sp.anchors, sp.closed);
         }
         ctx.fillStyle = strokeStyle;
         ctx.fill();
+        ctx.restore();
       }
 
       if (geo.subPaths.length > 0) {
-        ctx.beginPath();
-        for (const sp of geo.subPaths) {
-          traceSubPath(ctx, sp.anchors, sp.closed);
-        }
-        if (node.style.fillEnabled && !geo.strokeOnly) {
-          ctx.fillStyle = fillStyle;
-          ctx.fill('evenodd');
-        }
-        if (node.style.strokeEnabled && strokeWidth > 0) {
-          ctx.strokeStyle = strokeStyle;
-          ctx.lineWidth = strokeWidth;
-          ctx.lineCap = node.style.strokeCap;
-          ctx.lineJoin = node.style.strokeJoin;
-          ctx.stroke();
-        }
+        drawStyledSubPaths(ctx, geo.subPaths, {
+          baseAlpha: node.style.opacity,
+          booleanOp: node.booleanOp,
+          fillEnabled: node.style.fillEnabled && !geo.strokeOnly,
+          fillColor: fillStyle,
+          fillPattern: node.style.fillPattern ?? 'solid',
+          fillHatchSpacing: node.style.fillHatchSpacing ?? 5,
+          fillHatchAngleDeg: node.style.fillHatchAngleDeg ?? 45,
+          fillOpacity: node.style.fillOpacity ?? 1,
+          strokeEnabled: node.style.strokeEnabled && strokeWidth > 0,
+          strokeColor: strokeStyle,
+          strokeWidth,
+          strokeAlign: node.style.strokeAlign ?? 'center',
+          strokeCap: node.style.strokeCap,
+          strokeJoin: node.style.strokeJoin,
+          doubleOutline: node.style.doubleOutline ?? false,
+          doubleOutlineGap: node.style.doubleOutlineGap ?? 6,
+          doubleOutlineWidth: node.style.doubleOutlineWidth ?? 2.5,
+          isMask,
+          elevation: node.style.elevation,
+          threadRoundness: node.style.threadRoundness,
+        });
       }
       ctx.restore();
     };
@@ -322,7 +330,8 @@ export class MasterRasterizer {
       this.colorCtx,
       node.booleanOp === 'subtract' ? '#000000' : node.style.fillColor,
       node.booleanOp === 'subtract' ? '#000000' : node.style.strokeColor,
+      false,
     );
-    drawToCtx(this.maskCtx, maskColor, maskColor);
+    drawToCtx(this.maskCtx, maskColor, maskColor, true);
   }
 }

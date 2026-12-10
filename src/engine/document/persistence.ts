@@ -2,8 +2,10 @@ import { get, set } from 'idb-keyval';
 import type { DocumentStore } from './documentStore';
 import {
   createDefaultPBRConfig,
+  createDefaultStyle,
   createDefaultSymmetryConfig,
   type DocumentState,
+  type SceneNode,
   type UserGuide,
 } from './schema';
 
@@ -54,8 +56,17 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
       )
     : [];
 
+  const upgradedNodes: Record<string, SceneNode> = {};
+  for (const [id, rawNode] of Object.entries(raw.nodes)) {
+    upgradedNodes[id] = {
+      ...rawNode,
+      style: createDefaultStyle(rawNode.style),
+    };
+  }
+
   return {
     ...raw,
+    nodes: upgradedNodes,
     symmetry: {
       ...createDefaultSymmetryConfig(),
       ...(symRaw as unknown as DocumentState['symmetry']),

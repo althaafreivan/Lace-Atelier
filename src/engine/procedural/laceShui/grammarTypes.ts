@@ -1,4 +1,10 @@
-import type { BezierAnchor, BooleanOp, Vec2 } from '../../document/schema';
+import type {
+  BezierAnchor,
+  BooleanOp,
+  FillPattern,
+  StrokeAlign,
+  Vec2,
+} from '../../document/schema';
 
 export type LaceShuiArchetypeId =
   | 'victorian-floral'
@@ -57,9 +63,17 @@ export interface GeneratedSubLayer {
   threadRoundness: number;
   fillEnabled: boolean;
   fillColor: string;
+  fillPattern?: FillPattern;
+  fillHatchSpacing?: number;
+  fillHatchAngleDeg?: number;
+  fillOpacity?: number;
   strokeEnabled: boolean;
   strokeColor: string;
   strokeWidth: number;
+  strokeAlign?: StrokeAlign;
+  doubleOutline?: boolean;
+  doubleOutlineGap?: number;
+  doubleOutlineWidth?: number;
   opacity: number;
   subPaths: Array<{ closed: boolean; anchors: BezierAnchor[] }>;
 }

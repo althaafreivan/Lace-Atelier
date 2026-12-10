@@ -45,7 +45,7 @@ import {
 import { healDeletedAnchor } from '../engine/geometry/bezierMath';
 import { flattenBooleanNodes } from '../engine/geometry/booleanSolver';
 import { buildRectAnchors } from '../engine/interaction/constraints';
-import { createOffsetPathNode } from '../engine/geometry/offsetPath';
+import { createOffsetPathNode, expandOutlineToPath } from '../engine/geometry/offsetPath';
 import {
   convertProceduralToPathNode,
   createDefaultPathStampNode,
@@ -173,6 +173,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   alignSelectedCenter: () => void;
   toggleSelectedSubtract: () => void;
   offsetSelectedPath: (delta: number, joinStyle?: 'round' | 'miter') => void;
+  expandSelectedOutlineToPath: () => void;
   setSelectedTaperPreset: (preset: TaperPresetId) => void;
   setSelectedCornerRadius: (radius: number) => void;
   addUserGuide: (axis: 'x' | 'y', position: number) => void;
@@ -1581,6 +1582,64 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     );
     set((state) => ({
       ephemeral: { ...state.ephemeral, selectedIds: newIds },
+    }));
+  },
+
+  expandSelectedOutlineToPath: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+
+    const ops: Array<{ sourceId: NodeId; keepFill: boolean; expanded: NonNullable<ReturnType<typeof expandOutlineToPath>> }> = [];
+    for (const id of sel) {
+      const node = doc.nodes[id];
+      if (!node || node.type === 'group') continue;
+      const expanded = expandOutlineToPath(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+      if (!expanded) continue;
+      ops.push({
+        sourceId: id,
+        keepFill: node.style.fillEnabled,
+        expanded,
+      });
+    }
+    if (ops.length === 0) return;
+
+    const newIds = ops.map((op) => op.expanded.id);
+    documentStore.execute(
+      'Expand Outline to Path',
+      sel,
+      (draft) => {
+        for (const op of ops) {
+          const src = draft.nodes[op.sourceId];
+          draft.nodes[op.expanded.id] = op.expanded;
+          if (!src) {
+            draft.rootIds.push(op.expanded.id);
+            continue;
+          }
+          if (op.keepFill) {
+            src.style.strokeEnabled = false;
+            src.style.doubleOutline = false;
+            const idx = draft.rootIds.indexOf(op.sourceId);
+            if (idx >= 0) {
+              draft.rootIds.splice(idx + 1, 0, op.expanded.id);
+            } else {
+              draft.rootIds.push(op.expanded.id);
+            }
+          } else {
+            const idx = draft.rootIds.indexOf(op.sourceId);
+            delete draft.nodes[op.sourceId];
+            if (idx >= 0) {
+              draft.rootIds.splice(idx, 1, op.expanded.id);
+            } else {
+              draft.rootIds.push(op.expanded.id);
+            }
+          }
+        }
+      },
+      newIds,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: newIds, selectedAnchorIds: [] },
     }));
   },
 

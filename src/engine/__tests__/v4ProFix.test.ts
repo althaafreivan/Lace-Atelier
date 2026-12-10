@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { DocumentStore } from '../document/documentStore';
-import { createDefaultDocument, createDefaultViewportState } from '../document/schema';
+import {
+  createDefaultDocument,
+  createDefaultStyle,
+  createDefaultViewportState,
+  createIdentityTransform,
+  type PathNode,
+} from '../document/schema';
+import { expandOutlineToPath } from '../geometry/offsetPath';
 import { SpatialIndex } from '../geometry/spatialIndex';
-import { createEmptyModifiers } from '../tools/constraints';
+import { buildRectAnchors, createEmptyModifiers } from '../tools/constraints';
 import { CurvatureTool } from '../tools/curvatureTool';
 import { PenTool } from '../tools/penTool';
 import { ToolManager, type ToolContext, type ToolPointerEvent } from '../tools/toolFSM';
@@ -137,5 +144,113 @@ describe('SPEC_V4 Stage 1: Contextual Tool-Level Undo / Redo', () => {
     tm.handlePointerDown(ptEvt(340, 240, 4));
     expect(tm.handleRedo()).toBe(false);
     expect(curv.getDraftPointCount()).toBe(3);
+  });
+});
+
+describe('SPEC_V4 Stage 2: Dedicated Outline / Cordonnet Properties', () => {
+  function makeRectPath(styleOverrides: Partial<ReturnType<typeof createDefaultStyle>>): PathNode {
+    return {
+      id: 'rect_test',
+      type: 'path',
+      name: 'Test Rect',
+      parentId: null,
+      visible: true,
+      locked: false,
+      booleanOp: 'add',
+      transform: createIdentityTransform(0, 0),
+      style: createDefaultStyle(styleOverrides),
+      closed: true,
+      anchors: buildRectAnchors(100, 100, 100, 60),
+    };
+  }
+
+  function computePathBBox(node: PathNode) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const all = [node.anchors, ...(node.subPaths ?? []).map((sp) => sp.anchors)];
+    for (const ancList of all) {
+      for (const a of ancList) {
+        minX = Math.min(minX, a.pos.x);
+        minY = Math.min(minY, a.pos.y);
+        maxX = Math.max(maxX, a.pos.x);
+        maxY = Math.max(maxY, a.pos.y);
+      }
+    }
+    return { minX, minY, maxX, maxY };
+  }
+
+  it('expandOutlineToPath respects strokeAlign (inside/center/outside) bounding extents', () => {
+    const insideRect = makeRectPath({
+      strokeEnabled: true,
+      strokeWidth: 10,
+      strokeAlign: 'inside',
+      strokeJoin: 'miter',
+    });
+    const centerRect = makeRectPath({
+      strokeEnabled: true,
+      strokeWidth: 10,
+      strokeAlign: 'center',
+      strokeJoin: 'miter',
+    });
+    const outsideRect = makeRectPath({
+      strokeEnabled: true,
+      strokeWidth: 10,
+      strokeAlign: 'outside',
+      strokeJoin: 'miter',
+    });
+
+    const expIn = expandOutlineToPath(insideRect, { [insideRect.id]: insideRect }, 1024, 512);
+    const expCen = expandOutlineToPath(centerRect, { [centerRect.id]: centerRect }, 1024, 512);
+    const expOut = expandOutlineToPath(outsideRect, { [outsideRect.id]: outsideRect }, 1024, 512);
+
+    expect(expIn).not.toBeNull();
+    expect(expCen).not.toBeNull();
+    expect(expOut).not.toBeNull();
+
+    const bIn = computePathBBox(expIn!);
+    const bCen = computePathBBox(expCen!);
+    const bOut = computePathBBox(expOut!);
+
+    // Inside ring outer edge stays right at [100..200]
+    expect(bIn.minX).toBeGreaterThanOrEqual(99);
+    expect(bIn.maxX).toBeLessThanOrEqual(201);
+    // Center ring expands half-width (+/- 5px) -> [95..205]
+    expect(bCen.minX).toBeCloseTo(95, 0);
+    expect(bCen.maxX).toBeCloseTo(205, 0);
+    // Outside ring expands full stroke width (+/- 10px) -> [90..210]
+    expect(bOut.minX).toBeCloseTo(90, 0);
+    expect(bOut.maxX).toBeCloseTo(210, 0);
+  });
+
+  it('expandOutlineToPath emits concentric double outline ring when doubleOutline is enabled', () => {
+    const rect = makeRectPath({
+      fillEnabled: true,
+      fillPattern: 'gauze-hatch',
+      fillOpacity: 0.65,
+      strokeEnabled: true,
+      strokeWidth: 8,
+      strokeAlign: 'outside',
+      doubleOutline: true,
+      doubleOutlineGap: 6,
+      doubleOutlineWidth: 3,
+      strokeJoin: 'miter',
+    });
+
+    const exp = expandOutlineToPath(rect, { [rect.id]: rect }, 1024, 512);
+    expect(exp).not.toBeNull();
+    expect(exp!.style.fillEnabled).toBe(true);
+    expect(exp!.style.strokeEnabled).toBe(false);
+
+    // Expect both inner primary outside-ring hole+outer and parallel outer ring -> >= 3 subPaths total
+    const subCount = 1 + (exp!.subPaths?.length ?? 0);
+    expect(subCount).toBeGreaterThanOrEqual(3);
+
+    const b = computePathBBox(exp!);
+    // 100 - (8 + 6 + 3) = 83
+    expect(b.minX).toBeCloseTo(83, 0);
+    // 200 + (8 + 6 + 3) = 217
+    expect(b.maxX).toBeCloseTo(217, 0);
   });
 });

@@ -35,12 +35,23 @@ export interface Transform2D {
   scaleY: number;
 }
 
+export type StrokeAlign = 'center' | 'inside' | 'outside';
+export type FillPattern = 'solid' | 'gauze-hatch' | 'fine-mesh';
+
 export interface NodeStyle {
   fillEnabled: boolean;
   fillColor: string; // Hex, default '#F5F0E6' (ivory lace)
+  fillPattern: FillPattern;
+  fillHatchSpacing: number; // px Tile Space (default 5)
+  fillHatchAngleDeg: number; // default 45
+  fillOpacity: number; // 0..1 separate from strokeOpacity
   strokeEnabled: boolean;
   strokeColor: string;
   strokeWidth: number; // Dalam satuan Tile Space
+  strokeAlign: StrokeAlign;
+  doubleOutline: boolean;
+  doubleOutlineGap: number; // px Tile Space (default 6)
+  doubleOutlineWidth: number; // px Tile Space (default 2.5)
   strokeCap: 'round' | 'butt' | 'square';
   strokeJoin: 'round' | 'miter' | 'bevel';
   opacity: number; // 0..1
@@ -309,9 +320,17 @@ export function createDefaultStyle(overrides: Partial<NodeStyle> = {}): NodeStyl
   return {
     fillEnabled: true,
     fillColor: '#F5F0E6',
+    fillPattern: 'solid',
+    fillHatchSpacing: 5,
+    fillHatchAngleDeg: 45,
+    fillOpacity: 1.0,
     strokeEnabled: true,
     strokeColor: '#FFFFFF',
     strokeWidth: 3,
+    strokeAlign: 'center',
+    doubleOutline: false,
+    doubleOutlineGap: 6,
+    doubleOutlineWidth: 2.5,
     strokeCap: 'round',
     strokeJoin: 'round',
     opacity: 1,

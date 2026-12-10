@@ -1,7 +1,6 @@
 import type { DocumentStore } from '../document/documentStore';
 import type {
   ActiveTool,
-  BezierAnchor,
   BooleanOp,
   Camera2D,
   DocumentState,
@@ -54,6 +53,11 @@ import { ShapeBuilderTool } from '../tools/shapeBuilderTool';
 import { StampTool } from '../tools/stampTool';
 import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
 import { WidthTool } from '../tools/widthTool';
+import {
+  computeStyleStrokePad,
+  drawStyledSubPaths,
+  traceSubPath,
+} from './styledPathRenderer';
 
 export const HIT_RADIUS_SCREEN_PX = 9;
 export const MIN_ZOOM = 0.1;
@@ -106,42 +110,6 @@ export function worldToScreen(world: Vec2, camera: Camera2D): Vec2 {
 
 export function getHitRadiusWorld(camera: Camera2D, screenRadiusPx = HIT_RADIUS_SCREEN_PX): number {
   return screenRadiusPx / Math.max(camera.zoom, MIN_ZOOM);
-}
-
-function traceSubPath(
-  ctx: CanvasRenderingContext2D,
-  anchors: BezierAnchor[],
-  closed: boolean,
-): void {
-  if (anchors.length === 0) return;
-  const first = anchors[0];
-  ctx.moveTo(first.pos.x, first.pos.y);
-
-  for (let i = 1; i < anchors.length; i++) {
-    const prev = anchors[i - 1];
-    const curr = anchors[i];
-    ctx.bezierCurveTo(
-      prev.pos.x + prev.handleOut.x,
-      prev.pos.y + prev.handleOut.y,
-      curr.pos.x + curr.handleIn.x,
-      curr.pos.y + curr.handleIn.y,
-      curr.pos.x,
-      curr.pos.y,
-    );
-  }
-
-  if (closed && anchors.length > 1) {
-    const last = anchors[anchors.length - 1];
-    ctx.bezierCurveTo(
-      last.pos.x + last.handleOut.x,
-      last.pos.y + last.handleOut.y,
-      first.pos.x + first.handleIn.x,
-      first.pos.y + first.handleIn.y,
-      first.pos.x,
-      first.pos.y,
-    );
-    ctx.closePath();
-  }
 }
 
 function booleanOpToCompositeOp(op: BooleanOp): GlobalCompositeOperation {
@@ -804,7 +772,26 @@ export class Viewport2D {
 
     const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
     const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
-    const strokePad = node.style.strokeEnabled ? strokeWidth * 0.5 : 0;
+    let strokePad = computeStyleStrokePad(node.style, strokeWidth);
+    if (geo.layers && geo.layers.length > 0) {
+      for (const layer of geo.layers) {
+        if (layer.strokeEnabled) {
+          strokePad = Math.max(
+            strokePad,
+            computeStyleStrokePad(
+              {
+                strokeEnabled: layer.strokeEnabled,
+                strokeAlign: layer.strokeAlign,
+                doubleOutline: layer.doubleOutline,
+                doubleOutlineGap: layer.doubleOutlineGap,
+                doubleOutlineWidth: layer.doubleOutlineWidth,
+              },
+              layer.strokeWidth,
+            ),
+          );
+        }
+      }
+    }
     const localBBox = computeEvaluatedLocalBBox(geo, strokePad);
     const nodeWorld =
       node.type === 'procedural-stamp'
@@ -846,25 +833,25 @@ export class Viewport2D {
           node.booleanOp === 'subtract' ? 'subtract' : layer.booleanOp;
         ctx.save();
         ctx.globalCompositeOperation = booleanOpToCompositeOp(effectiveOp);
-        ctx.globalAlpha = node.style.opacity * layer.opacity;
-        ctx.beginPath();
-        for (const sp of layer.subPaths) {
-          traceSubPath(ctx, sp.anchors, sp.closed);
-        }
-        if (layer.fillEnabled) {
-          ctx.fillStyle =
-            effectiveOp === 'subtract'
-              ? '#000000'
-              : (tintOverride ?? layer.fillColor);
-          ctx.fill('evenodd');
-        }
-        if (layer.strokeEnabled && layer.strokeWidth > 0 && effectiveOp !== 'subtract') {
-          ctx.strokeStyle = tintOverride ?? layer.strokeColor;
-          ctx.lineWidth = layer.strokeWidth;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.stroke();
-        }
+        drawStyledSubPaths(ctx, layer.subPaths, {
+          baseAlpha: node.style.opacity * layer.opacity,
+          booleanOp: effectiveOp,
+          fillEnabled: layer.fillEnabled,
+          fillColor: tintOverride ?? layer.fillColor,
+          fillPattern: layer.fillPattern ?? 'solid',
+          fillHatchSpacing: layer.fillHatchSpacing ?? 5,
+          fillHatchAngleDeg: layer.fillHatchAngleDeg ?? 45,
+          fillOpacity: layer.fillOpacity ?? 1,
+          strokeEnabled: layer.strokeEnabled && effectiveOp !== 'subtract',
+          strokeColor: tintOverride ?? layer.strokeColor,
+          strokeWidth: layer.strokeWidth,
+          strokeAlign: layer.strokeAlign ?? 'center',
+          strokeCap: 'round',
+          strokeJoin: 'round',
+          doubleOutline: layer.doubleOutline ?? false,
+          doubleOutlineGap: layer.doubleOutlineGap ?? 6,
+          doubleOutlineWidth: layer.doubleOutlineWidth ?? 2.5,
+        });
         ctx.restore();
       }
       ctx.restore();
@@ -872,12 +859,15 @@ export class Viewport2D {
     }
 
     if (geo.fillSubPaths && geo.fillSubPaths.length > 0 && node.style.fillEnabled) {
+      ctx.save();
+      ctx.globalAlpha = node.style.opacity * (node.style.fillOpacity ?? 1);
       ctx.beginPath();
       for (const sp of geo.fillSubPaths) {
         traceSubPath(ctx, sp.anchors, sp.closed);
       }
       ctx.fillStyle = fillColor;
       ctx.fill();
+      ctx.restore();
     }
 
     if (geo.variableWidthSubPaths && geo.variableWidthSubPaths.length > 0) {
@@ -890,22 +880,25 @@ export class Viewport2D {
     }
 
     if (geo.subPaths.length > 0) {
-      ctx.beginPath();
-      for (const sp of geo.subPaths) {
-        traceSubPath(ctx, sp.anchors, sp.closed);
-      }
-
-      if (node.style.fillEnabled && !geo.strokeOnly) {
-        ctx.fillStyle = fillColor;
-        ctx.fill('evenodd');
-      }
-      if (node.style.strokeEnabled && strokeWidth > 0) {
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = strokeWidth;
-        ctx.lineCap = node.style.strokeCap;
-        ctx.lineJoin = node.style.strokeJoin;
-        ctx.stroke();
-      }
+      drawStyledSubPaths(ctx, geo.subPaths, {
+        baseAlpha: node.style.opacity,
+        booleanOp: node.booleanOp,
+        fillEnabled: node.style.fillEnabled && !geo.strokeOnly,
+        fillColor,
+        fillPattern: node.style.fillPattern ?? 'solid',
+        fillHatchSpacing: node.style.fillHatchSpacing ?? 5,
+        fillHatchAngleDeg: node.style.fillHatchAngleDeg ?? 45,
+        fillOpacity: node.style.fillOpacity ?? 1,
+        strokeEnabled: node.style.strokeEnabled && strokeWidth > 0,
+        strokeColor,
+        strokeWidth,
+        strokeAlign: node.style.strokeAlign ?? 'center',
+        strokeCap: node.style.strokeCap,
+        strokeJoin: node.style.strokeJoin,
+        doubleOutline: node.style.doubleOutline ?? false,
+        doubleOutlineGap: node.style.doubleOutlineGap ?? 6,
+        doubleOutlineWidth: node.style.doubleOutlineWidth ?? 2.5,
+      });
     }
     ctx.restore();
   }
