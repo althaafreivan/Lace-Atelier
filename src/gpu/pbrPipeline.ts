@@ -35,6 +35,7 @@ export interface PBRPipelineDeps {
   gl?: WebGL2RenderingContext;
   glCanvas?: HTMLCanvasElement;
   rasterizer?: MasterRasterizer;
+  createTransferCanvas?: () => { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
 }
 
 export interface ExportPixelBuffers {
@@ -175,13 +176,14 @@ export class PBRPipeline {
     this.colorTex = this.createTexture2D(2, 2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     this.maskTex = this.createTexture2D(2, 2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
 
+    const makeTransfer = deps?.createTransferCanvas ?? createTransferCanvas;
     this.transfers = {
-      albedo: createTransferCanvas(),
-      alpha: createTransferCanvas(),
-      height: createTransferCanvas(),
-      normal: createTransferCanvas(),
-      ao: createTransferCanvas(),
-      roughness: createTransferCanvas(),
+      albedo: makeTransfer(),
+      alpha: makeTransfer(),
+      height: makeTransfer(),
+      normal: makeTransfer(),
+      ao: makeTransfer(),
+      roughness: makeTransfer(),
     };
   }
 

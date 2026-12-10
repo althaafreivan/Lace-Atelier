@@ -38,16 +38,18 @@ export function SegmentedControl<T extends string>({
   const measureThumb = () => {
     const btn = btnRefs.current[activeIdx];
     if (!btn) return;
-    setThumb({
-      left: btn.offsetLeft,
-      width: btn.offsetWidth,
-      ready: true,
-    });
+    const nextLeft = btn.offsetLeft;
+    const nextWidth = btn.offsetWidth;
+    setThumb((prev) =>
+      prev.ready && prev.left === nextLeft && prev.width === nextWidth
+        ? prev
+        : { left: nextLeft, width: nextWidth, ready: true },
+    );
   };
 
   useLayoutEffect(() => {
     measureThumb();
-  });
+  }, [activeIdx, options.length, size]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -55,7 +57,7 @@ export function SegmentedControl<T extends string>({
     const ro = new ResizeObserver(() => measureThumb());
     ro.observe(el);
     return () => ro.disconnect();
-  });
+  }, [activeIdx, options.length]);
 
   const heightPx = size === 'sm' ? '24px' : '26px';
 
