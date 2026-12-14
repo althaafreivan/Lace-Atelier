@@ -1,8 +1,10 @@
 import { useState, type DragEvent } from 'react';
 import {
+  CircleDashed,
   Combine,
   Eye,
   EyeOff,
+  Flower2,
   Folder,
   FolderPlus,
   Grid3x3,
@@ -14,16 +16,48 @@ import {
   Unlock,
   Waves,
 } from 'lucide-react';
-import type { BooleanOp, NodeId, SceneNode } from '../engine/document/schema';
+import {
+  resolveNodeSemantics,
+  type LayerRole,
+  type NodeId,
+  type SceneNode,
+} from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
 
-const OP_CYCLE: BooleanOp[] = ['add', 'subtract', 'intersect', 'exclude'];
-const OP_GLYPH: Record<BooleanOp, { glyph: string; label: string }> = {
-  add: { glyph: '+', label: 'Add (Union)' },
-  subtract: { glyph: '−', label: 'Subtract (Hole)' },
-  intersect: { glyph: '∩', label: 'Intersect' },
-  exclude: { glyph: '⊕', label: 'Exclude (XOR)' },
+const ROLE_CYCLE: LayerRole[] = ['fond', 'motif', 'hole'];
+const ROLE_META: Record<
+  LayerRole,
+  { label: string; color: string; bg: string; border: string }
+> = {
+  fond: {
+    label: 'Fond (Ground Mesh)',
+    color: '#2DD4BF',
+    bg: 'rgba(45, 212, 191, 0.14)',
+    border: 'rgba(45, 212, 191, 0.35)',
+  },
+  motif: {
+    label: 'Motif (Auto-Knockout)',
+    color: '#E4E4E7',
+    bg: 'var(--bg-control)',
+    border: 'var(--border-subtle)',
+  },
+  hole: {
+    label: 'Hole (Punch-Through)',
+    color: '#F87171',
+    bg: 'rgba(248, 113, 113, 0.16)',
+    border: 'rgba(248, 113, 113, 0.35)',
+  },
 };
+
+function SemanticRoleGlyph({ role }: { role: LayerRole }) {
+  if (role === 'fond') {
+    return <Grid3x3 size={11} strokeWidth={1.75} style={{ color: '#2DD4BF' }} />;
+  }
+  if (role === 'hole') {
+    return <CircleDashed size={11} strokeWidth={1.75} style={{ color: '#F87171' }} />;
+  }
+  return <Flower2 size={11} strokeWidth={1.75} style={{ color: '#E4E4E7' }} />;
+}
 
 function NodeTypeGlyph({ node }: { node: SceneNode }) {
   const color = 'var(--text-secondary)';
@@ -52,7 +86,7 @@ export function LayerPanel() {
   const setSelectedIds = useAppStore((s) => s.setSelectedIds);
   const toggleNodeVisibility = useAppStore((s) => s.toggleNodeVisibility);
   const toggleNodeLock = useAppStore((s) => s.toggleNodeLock);
-  const setNodeBooleanOp = useAppStore((s) => s.setNodeBooleanOp);
+  const setNodeLayerRole = useAppStore((s) => s.setNodeLayerRole);
   const reorderRootNode = useAppStore((s) => s.reorderRootNode);
   const addBlankPathLayer = useAppStore((s) => s.addBlankPathLayer);
   const groupSelectedNodes = useAppStore((s) => s.groupSelectedNodes);
@@ -81,10 +115,10 @@ export function LayerPanel() {
     setDragIndex(null);
   };
 
-  const cycleBooleanOp = (id: NodeId, current: BooleanOp) => {
-    const idx = OP_CYCLE.indexOf(current);
-    const next = OP_CYCLE[(idx + 1) % OP_CYCLE.length];
-    setNodeBooleanOp(id, next);
+  const cycleRole = (id: NodeId, current: LayerRole) => {
+    const idx = ROLE_CYCLE.indexOf(current);
+    const next = ROLE_CYCLE[(idx + 1) % ROLE_CYCLE.length];
+    setNodeLayerRole(id, next);
   };
 
   const renderLayerRow = (
@@ -94,9 +128,9 @@ export function LayerPanel() {
   ) => {
     const isSelected = selectedIds.includes(node.id);
     const isRoot = rootIdx !== null;
-    const opInfo = OP_GLYPH[node.booleanOp];
+    const { layerRole } = resolveNodeSemantics(node);
+    const roleMeta = ROLE_META[layerRole];
     const elevPct = Math.round(Math.max(0, Math.min(1, node.style.elevation)) * 100);
-    const isSubtract = node.booleanOp === 'subtract';
 
     return (
       <div key={node.id} className="flex flex-col">
@@ -116,24 +150,27 @@ export function LayerPanel() {
           }}
           className="group ui-control flex items-center gap-1.5 text-[11px] hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
         >
-          {/* Boolean Op Badge */}
+          {/* Clickable Semantic Role Badge (Fond / Motif / Hole) */}
           <button
             type="button"
-            title={`${opInfo.label} — click to cycle`}
+            data-testid={`layer-role-badge-${node.id}`}
+            title={`${roleMeta.label} — click to cycle Fond / Motif / Hole`}
+            aria-label={`Layer Role ${layerRole}`}
             onClick={(e) => {
               e.stopPropagation();
-              cycleBooleanOp(node.id, node.booleanOp);
+              cycleRole(node.id, layerRole);
             }}
             style={{
-              width: '16px',
-              height: '16px',
+              width: '18px',
+              height: '18px',
               borderRadius: '3px',
-              backgroundColor: isSubtract ? 'rgba(239, 68, 68, 0.14)' : 'var(--bg-control)',
-              color: isSubtract ? 'var(--semantic-danger)' : 'var(--text-secondary)',
+              backgroundColor: roleMeta.bg,
+              border: `1px solid ${roleMeta.border}`,
+              color: roleMeta.color,
             }}
-            className="flex shrink-0 items-center justify-center text-[10px] font-semibold"
+            className="flex shrink-0 items-center justify-center hover:brightness-110"
           >
-            {opInfo.glyph}
+            <SemanticRoleGlyph role={layerRole} />
           </button>
 
           {/* Node Type Icon */}
@@ -159,7 +196,12 @@ export function LayerPanel() {
               style={{
                 width: `${elevPct}%`,
                 height: '100%',
-                backgroundColor: isSubtract ? 'var(--semantic-danger)' : 'var(--text-secondary)',
+                backgroundColor:
+                  layerRole === 'hole'
+                    ? '#F87171'
+                    : layerRole === 'fond'
+                      ? '#2DD4BF'
+                      : 'var(--text-secondary)',
               }}
             />
           </div>
@@ -262,7 +304,7 @@ export function LayerPanel() {
             <button
               type="button"
               onClick={flattenSelectedBoolean}
-              title="Flatten Boolean (Clipper2)"
+              title="Flatten / Bake Knockout (Clipper2)"
               style={{
                 height: '20px',
                 backgroundColor: 'var(--bg-control)',

@@ -1,6 +1,15 @@
 import { useState } from 'react';
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalDistributeCenter,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalDistributeCenter,
   Combine,
+  Crosshair,
   Dices,
   FlipHorizontal2,
   FlipVertical2,
@@ -8,14 +17,17 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type {
-  BooleanOp,
-  FillPattern,
-  HandleMode,
-  NodeStyle,
-  StrokeAlign,
-  SymmetryMode,
-  TaperPresetId,
+import {
+  resolveNodeSemantics,
+  type BooleanOp,
+  type FillPattern,
+  type HandleMode,
+  type LayerRole,
+  type NodeStyle,
+  type SceneNode,
+  type StrokeAlign,
+  type SymmetryMode,
+  type TaperPresetId,
 } from '../engine/document/schema';
 import { getBBoxForNodes } from '../engine/geometry/spatialIndex';
 import { isEmptyBBox } from '../engine/geometry/transform';
@@ -83,6 +95,12 @@ const FILL_PATTERNS: ReadonlyArray<{ id: FillPattern; label: string }> = [
   { id: 'solid', label: 'Solid' },
   { id: 'gauze-hatch', label: 'Gauze' },
   { id: 'fine-mesh', label: 'Mesh' },
+];
+
+const LAYER_ROLES: ReadonlyArray<{ id: LayerRole; label: string }> = [
+  { id: 'fond', label: 'Fond' },
+  { id: 'motif', label: 'Motif' },
+  { id: 'hole', label: 'Hole' },
 ];
 
 const STYLE_QUICK_PRESETS: ReadonlyArray<{
@@ -173,6 +191,9 @@ export function ContextInspector() {
   const setSelectedCornerRadius = useAppStore((s) => s.setSelectedCornerRadius);
   const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
   const flipSelectedNodes = useAppStore((s) => s.flipSelectedNodes);
+  const updateSelectedSemantics = useAppStore((s) => s.updateSelectedSemantics);
+  const alignSelectedNodes = useAppStore((s) => s.alignSelectedNodes);
+  const distributeSelectedNodes = useAppStore((s) => s.distributeSelectedNodes);
 
   if (workspaceMode === '3d-lookdev') {
     return (
@@ -210,6 +231,223 @@ export function ContextInspector() {
       {label}
     </button>
   );
+
+  const renderCompositingAndNeatness = (primary: SceneNode) => {
+    const sem = resolveNodeSemantics(primary);
+    return (
+      <CollapsibleSection title="Compositing & Neatness" defaultOpen>
+        <SegmentedControl
+          ariaLabel="Semantic Layer Role"
+          options={LAYER_ROLES}
+          value={sem.layerRole}
+          onChange={(layerRole) => updateSelectedSemantics({ layerRole })}
+          size="sm"
+          fullWidth
+        />
+
+        {sem.layerRole === 'motif' && (
+          <div className="grid grid-cols-[1fr_92px] items-center gap-1.5">
+            {renderFlatToggle(sem.knockoutBelow, 'Auto-Knockout', () =>
+              updateSelectedSemantics({ knockoutBelow: !sem.knockoutBelow }),
+            )}
+            <ScrubInput
+              label="Gap"
+              value={sem.knockoutGapPx}
+              min={0}
+              max={12}
+              step={0.5}
+              precision={1}
+              unit="px"
+              defaultValue={0}
+              onScrubStart={() => beginHistoryScrub('Knockout Gap')}
+              onChange={(knockoutGapPx) => updateSelectedSemantics({ knockoutGapPx })}
+              onScrubEnd={commitHistoryScrub}
+              onScrubCancel={cancelHistoryScrub}
+            />
+          </div>
+        )}
+
+        {sem.layerRole === 'hole' && (
+          <div className="grid grid-cols-2 gap-1.5">
+            {renderFlatToggle(sem.punchThroughFond, 'Punch Fond', () =>
+              updateSelectedSemantics({ punchThroughFond: !sem.punchThroughFond }),
+            )}
+            {renderFlatToggle(primary.style.strokeEnabled, 'Eyelet Ring', () =>
+              updateSelectedSemantics({ eyeletBorderRing: !primary.style.strokeEnabled }),
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1">
+          <span style={{ color: 'var(--text-muted)' }} className="text-[10px] font-medium">
+            Auto-Neatness Align & Distribute
+          </span>
+          <div className="grid grid-cols-6 gap-1">
+            <button
+              type="button"
+              data-testid="align-left-btn"
+              title="Align Left"
+              onClick={() => alignSelectedNodes('left')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignStartVertical size={12} strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              data-testid="align-cx-btn"
+              title="Align Horizontal Center"
+              onClick={() => alignSelectedNodes('center-x')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignCenterVertical size={12} strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              data-testid="align-right-btn"
+              title="Align Right"
+              onClick={() => alignSelectedNodes('right')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignEndVertical size={12} strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              data-testid="align-top-btn"
+              title="Align Top"
+              onClick={() => alignSelectedNodes('top')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignStartHorizontal size={12} strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              data-testid="align-cy-btn"
+              title="Align Vertical Middle"
+              onClick={() => alignSelectedNodes('center-y')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignCenterHorizontal size={12} strokeWidth={1.5} />
+            </button>
+            <button
+              type="button"
+              data-testid="align-bottom-btn"
+              title="Align Bottom"
+              onClick={() => alignSelectedNodes('bottom')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control-hover)]"
+            >
+              <AlignEndHorizontal size={12} strokeWidth={1.5} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              data-testid="distribute-h-btn"
+              disabled={selectedIds.length < 2}
+              title="Distribute Horizontally"
+              onClick={() => distributeSelectedNodes('h')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[10px] hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            >
+              <AlignHorizontalDistributeCenter size={12} strokeWidth={1.5} />
+              <span>Dist H</span>
+            </button>
+            <button
+              type="button"
+              data-testid="distribute-v-btn"
+              disabled={selectedIds.length < 2}
+              title="Distribute Vertically"
+              onClick={() => distributeSelectedNodes('v')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[10px] hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            >
+              <AlignVerticalDistributeCenter size={12} strokeWidth={1.5} />
+              <span>Dist V</span>
+            </button>
+            <button
+              type="button"
+              data-testid="snap-tile-center-btn"
+              title="Snap Selection to Master Tile Center"
+              onClick={() => alignSelectedNodes('tile-center')}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[10px] hover:bg-[var(--bg-control-hover)]"
+            >
+              <Crosshair size={11} strokeWidth={1.5} />
+              <span>Tile Center</span>
+            </button>
+            <button
+              type="button"
+              data-testid="bake-knockout-btn"
+              disabled={selectedIds.length < 2}
+              title="Flatten & Bake Cumulative Knockout via Clipper2"
+              onClick={flattenSelectedBoolean}
+              style={{
+                height: '24px',
+                backgroundColor: 'var(--bg-control)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--semantic-hem)',
+              }}
+              className="ui-control ui-btn-press flex items-center justify-center gap-1 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            >
+              <Combine size={11} strokeWidth={1.5} />
+              <span>Bake Knockout</span>
+            </button>
+          </div>
+        </div>
+      </CollapsibleSection>
+    );
+  };
 
   const render2DContext = () => {
     if (selectedIds.length === 0) {
@@ -471,7 +709,12 @@ export function ContextInspector() {
       primary.type === 'procedural-tulle' ||
       primary.type === 'procedural-stamp'
     ) {
-      return <NodeInspector />;
+      return (
+        <div className="flex flex-col">
+          {renderCompositingAndNeatness(primary)}
+          <NodeInspector />
+        </div>
+      );
     }
 
     const bbox = getBBoxForNodes(doc, selectedIds);
@@ -481,6 +724,8 @@ export function ContextInspector() {
 
     return (
       <div className="flex flex-col">
+        {renderCompositingAndNeatness(primary)}
+
         <CollapsibleSection
           title={selectedIds.length > 1 ? `Transform (${selectedIds.length})` : 'Transform'}
           defaultOpen

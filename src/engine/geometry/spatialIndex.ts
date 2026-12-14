@@ -462,9 +462,13 @@ export function getBBoxForNodes(
   nodeIds: NodeId[],
 ): BBox {
   let out = emptyBBox();
-  for (const id of nodeIds) {
+  const visit = (id: NodeId) => {
     const node = doc.nodes[id];
-    if (!node || node.type === 'group') continue;
+    if (!node) return;
+    if (node.type === 'group') {
+      for (const cid of node.childIds) visit(cid);
+      return;
+    }
     const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
     const allSp = flattenEvaluatedSubPaths(geo);
     const worldMat =
@@ -477,6 +481,9 @@ export function getBBoxForNodes(
       out = expandBBoxPoint(out, { x: worldBox.minX, y: worldBox.minY });
       out = expandBBoxPoint(out, { x: worldBox.maxX, y: worldBox.maxY });
     }
+  };
+  for (const id of nodeIds) {
+    visit(id);
   }
   return out;
 }

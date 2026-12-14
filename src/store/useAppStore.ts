@@ -15,6 +15,7 @@ import {
   createIdentityTransform,
   createNodeId,
   createSampleMotifNode,
+  resolveNodeSemantics,
   type ActiveTool,
   type BooleanOp,
   type Camera2D,
@@ -22,6 +23,7 @@ import {
   type EphemeralState,
   type GroupNode,
   type HandleMode,
+  type LayerRole,
   type NodeId,
   type NodeStyle,
   type PathStampNode,
@@ -173,7 +175,19 @@ interface AppStoreState extends DocumentStoreSnapshot {
   duplicateSelectedNodes: () => void;
   flipSelectedNodes: (axis: 'h' | 'v') => void;
   alignSelectedCenter: () => void;
+  alignSelectedNodes: (
+    mode: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'tile-center',
+  ) => void;
+  distributeSelectedNodes: (axis: 'h' | 'v') => void;
   toggleSelectedSubtract: () => void;
+  setNodeLayerRole: (id: NodeId, role: LayerRole) => void;
+  updateSelectedSemantics: (partial: {
+    layerRole?: LayerRole;
+    knockoutBelow?: boolean;
+    knockoutGapPx?: number;
+    punchThroughFond?: boolean;
+    eyeletBorderRing?: boolean;
+  }) => void;
   offsetSelectedPath: (delta: number, joinStyle?: 'round' | 'miter') => void;
   expandSelectedOutlineToPath: () => void;
   setSelectedTaperPreset: (preset: TaperPresetId) => void;
@@ -993,26 +1007,107 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   alignSelectedCenter: () => {
+    get().alignSelectedNodes('tile-center');
+  },
+
+  alignSelectedNodes: (mode) => {
     const doc = documentStore.getDocument();
     const sel = get().ephemeral.selectedIds;
-    if (sel.length === 0) return;
-    const box = getBBoxForNodes(doc, sel);
-    if (isEmptyBBox(box)) return;
+    const unlockedIds = sel.filter((id) => {
+      const n = doc.nodes[id];
+      return Boolean(n && !n.locked);
+    });
+    if (unlockedIds.length === 0) return;
 
-    const boxCx = (box.minX + box.maxX) * 0.5;
-    const boxCy = (box.minY + box.maxY) * 0.5;
-    const dx = doc.tileWidth * 0.5 - boxCx;
-    const dy = doc.tileHeight * 0.5 - boxCy;
+    const groupBox = getBBoxForNodes(doc, unlockedIds);
+    if (isEmptyBBox(groupBox)) return;
 
+    const deltas = new Map<NodeId, { dx: number; dy: number }>();
+    if (mode === 'tile-center') {
+      const dx = doc.tileWidth * 0.5 - (groupBox.minX + groupBox.maxX) * 0.5;
+      const dy = doc.tileHeight * 0.5 - (groupBox.minY + groupBox.maxY) * 0.5;
+      for (const id of unlockedIds) deltas.set(id, { dx, dy });
+    } else {
+      const refBox =
+        unlockedIds.length === 1
+          ? { minX: 0, minY: 0, maxX: doc.tileWidth, maxY: doc.tileHeight }
+          : groupBox;
+      const refCx = (refBox.minX + refBox.maxX) * 0.5;
+      const refCy = (refBox.minY + refBox.maxY) * 0.5;
+
+      for (const id of unlockedIds) {
+        const b = getBBoxForNodes(doc, [id]);
+        if (isEmptyBBox(b)) continue;
+        const cx = (b.minX + b.maxX) * 0.5;
+        const cy = (b.minY + b.maxY) * 0.5;
+        let dx = 0;
+        let dy = 0;
+        if (mode === 'left') dx = refBox.minX - b.minX;
+        else if (mode === 'center-x') dx = refCx - cx;
+        else if (mode === 'right') dx = refBox.maxX - b.maxX;
+        else if (mode === 'top') dy = refBox.minY - b.minY;
+        else if (mode === 'center-y') dy = refCy - cy;
+        else if (mode === 'bottom') dy = refBox.maxY - b.maxY;
+        deltas.set(id, { dx, dy });
+      }
+    }
+
+    if (deltas.size === 0) return;
     documentStore.execute(
-      'Align Center to Tile',
+      `Align (${mode})`,
       sel,
       (draft) => {
-        for (const id of sel) {
+        for (const [id, d] of deltas.entries()) {
           const n = draft.nodes[id];
           if (n && !n.locked) {
-            n.transform.x += dx;
-            n.transform.y += dy;
+            n.transform.x += d.dx;
+            n.transform.y += d.dy;
+          }
+        }
+      },
+      sel,
+    );
+  },
+
+  distributeSelectedNodes: (axis) => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const entries: Array<{ id: NodeId; center: number }> = [];
+    for (const id of sel) {
+      const n = doc.nodes[id];
+      if (!n || n.locked) continue;
+      const b = getBBoxForNodes(doc, [id]);
+      if (isEmptyBBox(b)) continue;
+      const center =
+        axis === 'h' ? (b.minX + b.maxX) * 0.5 : (b.minY + b.maxY) * 0.5;
+      entries.push({ id, center });
+    }
+    if (entries.length < 2) return;
+
+    entries.sort((a, b) => a.center - b.center);
+    const deltas = new Map<NodeId, number>();
+    if (entries.length === 2) {
+      const span = axis === 'h' ? doc.tileWidth : doc.tileHeight;
+      deltas.set(entries[0].id, span / 3 - entries[0].center);
+      deltas.set(entries[1].id, (span * 2) / 3 - entries[1].center);
+    } else {
+      const first = entries[0].center;
+      const last = entries[entries.length - 1].center;
+      const step = (last - first) / (entries.length - 1);
+      for (let i = 1; i < entries.length - 1; i++) {
+        deltas.set(entries[i].id, first + step * i - entries[i].center);
+      }
+    }
+
+    documentStore.execute(
+      `Distribute (${axis === 'h' ? 'Horizontal' : 'Vertical'})`,
+      sel,
+      (draft) => {
+        for (const [id, delta] of deltas.entries()) {
+          const n = draft.nodes[id];
+          if (n && !n.locked) {
+            if (axis === 'h') n.transform.x += delta;
+            else n.transform.y += delta;
           }
         }
       },
@@ -1030,11 +1125,101 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         for (const id of sel) {
           const n = draft.nodes[id];
           if (n) {
-            n.booleanOp = n.booleanOp === 'subtract' ? 'add' : 'subtract';
+            const nextSub = n.booleanOp !== 'subtract';
+            n.booleanOp = nextSub ? 'subtract' : 'add';
+            n.layerRole = nextSub
+              ? 'hole'
+              : n.type === 'procedural-tulle'
+                ? 'fond'
+                : 'motif';
+            n.knockoutBelow = n.layerRole === 'motif';
+            n.punchThroughFond = n.layerRole === 'hole';
           }
         }
       },
       sel,
+    );
+  },
+
+  setNodeLayerRole: (id, role) => {
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      `Layer Role: ${role}`,
+      sel,
+      (draft) => {
+        const n = draft.nodes[id];
+        if (!n) return;
+        const wasHole = n.layerRole === 'hole';
+        n.layerRole = role;
+        if (role === 'hole') {
+          n.booleanOp = 'subtract';
+          n.knockoutBelow = false;
+          n.punchThroughFond = wasHole ? (n.punchThroughFond ?? true) : true;
+        } else if (role === 'fond') {
+          n.booleanOp = 'add';
+          n.knockoutBelow = false;
+          n.punchThroughFond = false;
+        } else {
+          n.booleanOp = 'add';
+          n.knockoutBelow = true;
+          n.punchThroughFond = false;
+        }
+      },
+      sel,
+    );
+  },
+
+  updateSelectedSemantics: (partial) => {
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length === 0) return;
+    applyDocMutation(
+      'Update Layer Semantics',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (!n) continue;
+          const prev = resolveNodeSemantics(n);
+          const nextRole = partial.layerRole ?? prev.layerRole;
+          n.layerRole = nextRole;
+          if (partial.layerRole !== undefined) {
+            if (nextRole === 'hole') {
+              n.booleanOp = 'subtract';
+              n.knockoutBelow = false;
+              n.punchThroughFond =
+                partial.punchThroughFond ??
+                (prev.layerRole === 'hole' ? prev.punchThroughFond : true);
+            } else if (nextRole === 'fond') {
+              n.booleanOp = 'add';
+              n.knockoutBelow = false;
+              n.punchThroughFond = false;
+            } else {
+              n.booleanOp = 'add';
+              n.knockoutBelow = partial.knockoutBelow ?? true;
+              n.punchThroughFond = false;
+            }
+          }
+          if (partial.knockoutBelow !== undefined) {
+            n.knockoutBelow = partial.knockoutBelow;
+          }
+          if (partial.knockoutGapPx !== undefined && Number.isFinite(partial.knockoutGapPx)) {
+            n.knockoutGapPx = Math.max(0, Math.min(16, partial.knockoutGapPx));
+          }
+          if (partial.punchThroughFond !== undefined) {
+            n.punchThroughFond = partial.punchThroughFond;
+          }
+          if (partial.eyeletBorderRing !== undefined) {
+            if (partial.eyeletBorderRing) {
+              n.style.strokeEnabled = true;
+              n.style.strokeAlign = 'outside';
+              if (n.style.strokeWidth <= 0) n.style.strokeWidth = 4;
+            } else {
+              n.style.strokeEnabled = false;
+            }
+          }
+        }
+      },
+      `semantics:${sel.join(',')}`,
     );
   },
 
@@ -1162,7 +1347,18 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sel,
       (draft) => {
         const n = draft.nodes[id];
-        if (n) n.booleanOp = op;
+        if (!n) return;
+        n.booleanOp = op;
+        if (op === 'subtract') {
+          const wasHole = n.layerRole === 'hole';
+          n.layerRole = 'hole';
+          n.knockoutBelow = false;
+          n.punchThroughFond = wasHole ? (n.punchThroughFond ?? true) : true;
+        } else if (n.layerRole === 'hole' || !n.layerRole) {
+          n.layerRole = n.type === 'procedural-tulle' ? 'fond' : 'motif';
+          n.knockoutBelow = n.layerRole === 'motif';
+          n.punchThroughFond = false;
+        }
       },
       sel,
     );
