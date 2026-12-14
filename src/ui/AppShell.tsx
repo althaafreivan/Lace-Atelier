@@ -58,6 +58,9 @@ export function AppShell() {
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
+  const tileWidth = useAppStore((s) => s.doc.tileWidth);
+  const tileHeight = useAppStore((s) => s.doc.tileHeight);
+  const patternDomain = useAppStore((s) => s.doc.patternDomain);
   const layoutMountedRef = useRef(false);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
   const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
@@ -156,7 +159,15 @@ export function AppShell() {
       cancelAnimationFrame(raf1);
       if (raf2) cancelAnimationFrame(raf2);
     };
-  }, [laceShuiOpen, layerDrawerOpen, inspectorOpen, workspaceMode]);
+  }, [
+    laceShuiOpen,
+    layerDrawerOpen,
+    inspectorOpen,
+    workspaceMode,
+    tileWidth,
+    tileHeight,
+    patternDomain,
+  ]);
 
   useEffect(() => {
     viewportRef.current?.syncActiveTool(activeTool);
@@ -344,6 +355,18 @@ export function AppShell() {
         category: 'Workspace',
         label: 'Switch to 3D LookDev Mode',
         run: () => useAppStore.getState().setWorkspaceMode('3d-lookdev'),
+      },
+      {
+        id: 'domain-1d',
+        category: 'Domain',
+        label: 'Switch to 1D Edge Trim (2:1)',
+        run: () => useAppStore.getState().setPatternDomain('trim-1d'),
+      },
+      {
+        id: 'domain-2d',
+        category: 'Domain',
+        label: 'Switch to 2D All-Over Pattern (1:1)',
+        run: () => useAppStore.getState().setPatternDomain('pattern-2d'),
       },
       {
         id: 'seam-50',

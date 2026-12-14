@@ -20,8 +20,11 @@ import { evaluateNodeGeometry, flattenEvaluatedSubPaths } from './procedural';
 import {
   getPreviewTileOffsets,
   getSymmetryMatrices,
+  getWrapAxes,
   getWrapOffsets,
 } from './symmetry';
+import { toroidalCoordinateMap } from './toroidal';
+import { computeStyleStrokePad } from '../renderer/styledPathRenderer';
 import {
   applyMatrixToPoint,
   bboxesIntersect,
@@ -118,9 +121,8 @@ export class SpatialIndex {
       const allSp = flattenEvaluatedSubPaths(geo);
       if (allSp.length === 0) return;
 
-      const strokePad = node.style.strokeEnabled
-        ? (geo.overrideStrokeWidth ?? node.style.strokeWidth) * 0.5
-        : 0;
+      const strokeWidth = geo.overrideStrokeWidth ?? node.style.strokeWidth;
+      const strokePad = computeStyleStrokePad(node.style, strokeWidth);
       const localBox = computeSubPathsLocalBBox(allSp, strokePad);
       const nodeWorld =
         node.type === 'procedural-stamp'
@@ -175,13 +177,29 @@ export class SpatialIndex {
     toleranceWorld: number,
   ): NodeId | null {
     this.ensureBuilt(doc);
-    const searchBox: BBox = {
-      minX: worldPos.x - toleranceWorld,
-      minY: worldPos.y - toleranceWorld,
-      maxX: worldPos.x + toleranceWorld,
-      maxY: worldPos.y + toleranceWorld,
-    };
-    const candidates = this.tree.search(searchBox);
+    const searchAt = (pt: Vec2): SpatialNodeItem[] =>
+      this.tree.search({
+        minX: pt.x - toleranceWorld,
+        minY: pt.y - toleranceWorld,
+        maxX: pt.x + toleranceWorld,
+        maxY: pt.y + toleranceWorld,
+      });
+
+    let queryPos = worldPos;
+    let candidates = searchAt(queryPos);
+    if (candidates.length === 0) {
+      const { wrapX, wrapY } = getWrapAxes(doc.symmetry.mode);
+      if (wrapX || wrapY) {
+        const mapped = toroidalCoordinateMap(
+          worldPos,
+          doc.symmetry.mode,
+          doc.tileWidth,
+          doc.tileHeight,
+        );
+        queryPos = mapped.tilePos;
+        candidates = searchAt(queryPos);
+      }
+    }
     if (candidates.length === 0) return null;
 
     const orderMap = new Map<NodeId, number>();
@@ -206,7 +224,7 @@ export class SpatialIndex {
       if (!node || !node.visible) continue;
       const inv = invertMatrix(item.instanceMatrix);
       if (!inv) continue;
-      const localQuery = applyMatrixToPoint(inv, worldPos);
+      const localQuery = applyMatrixToPoint(inv, queryPos);
       const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
       const allSp = flattenEvaluatedSubPaths(geo);
       const strokeHalf = node.style.strokeEnabled

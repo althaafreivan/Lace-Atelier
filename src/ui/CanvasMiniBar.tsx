@@ -1,6 +1,16 @@
 import { Maximize2, Scissors, SplitSquareHorizontal } from 'lucide-react';
-import type { SymmetryMode } from '../engine/document/schema';
+import {
+  resolvePatternDomain,
+  type PatternDomain,
+  type SymmetryMode,
+} from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
+import { SegmentedControl } from './primitives';
+
+const DOMAIN_OPTIONS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
+  { id: 'trim-1d', label: '1D Trim' },
+  { id: 'pattern-2d', label: '2D Pattern' },
+];
 
 const SYMMETRY_OPTIONS: Array<{ mode: SymmetryMode; label: string }> = [
   { mode: 'frieze-p1', label: 'Frieze Repeat (p1)' },
@@ -20,10 +30,22 @@ interface CanvasMiniBarProps {
 
 export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
   const mode = useAppStore((s) => s.doc.symmetry.mode);
+  const patternDomainRaw = useAppStore((s) => s.doc.patternDomain);
+  const domain = resolvePatternDomain({
+    patternDomain: patternDomainRaw,
+    symmetry: {
+      mode,
+      showAxes: true,
+      previewTilesX: 1,
+      previewTilesY: 1,
+      ghostOpacity: 0.65,
+    },
+  });
   const seamOffset50 = useAppStore((s) => s.viewport.seamOffset50);
   const showHemLine = useAppStore((s) => s.viewport.showHemLine);
   const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
 
+  const setPatternDomain = useAppStore((s) => s.setPatternDomain);
   const setSymmetryMode = useAppStore((s) => s.setSymmetryMode);
   const setSeamOffset50 = useAppStore((s) => s.setSeamOffset50);
   const setShowHemLine = useAppStore((s) => s.setShowHemLine);
@@ -40,6 +62,18 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
       }}
       className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]"
     >
+      <div data-testid="domain-switcher-minibar" className="shrink-0">
+        <SegmentedControl
+          ariaLabel="Pattern Domain Mode"
+          options={DOMAIN_OPTIONS}
+          value={domain}
+          onChange={setPatternDomain}
+          size="sm"
+        />
+      </div>
+
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+
       <select
         aria-label="Symmetry Mode Quick Select"
         value={mode}
@@ -64,8 +98,13 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
 
       <button
         type="button"
+        data-testid="seam-offset-50-btn"
         onClick={() => setSeamOffset50(!seamOffset50)}
-        title="Shift seam to center of viewport for seamless edge editing"
+        title={
+          domain === 'pattern-2d'
+            ? 'Shift 4 corners (+W/2, +H/2) to viewport center for seamless 2D inspection'
+            : 'Shift seam to center of viewport for seamless edge editing'
+        }
         style={{
           height: '22px',
           backgroundColor: seamOffset50 ? 'var(--accent-subtle)' : 'var(--bg-control)',
@@ -81,24 +120,27 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
         <span>Offset 50%</span>
       </button>
 
-      <button
-        type="button"
-        onClick={() => setShowHemLine(!showHemLine)}
-        title="Toggle 3D Skirt Hem Line Guide"
-        style={{
-          height: '22px',
-          backgroundColor: showHemLine ? 'rgba(245, 158, 11, 0.14)' : 'var(--bg-control)',
-          border: showHemLine
-            ? '1px solid rgba(245, 158, 11, 0.45)'
-            : '1px solid var(--border-subtle)',
-          borderRadius: 'var(--radius-sm)',
-          color: showHemLine ? 'var(--semantic-hem)' : 'var(--text-secondary)',
-        }}
-        className="ui-control flex items-center gap-1 whitespace-nowrap px-2 text-[11px] font-medium hover:text-[var(--text-primary)]"
-      >
-        <Scissors size={12} strokeWidth={1.5} />
-        <span>Hem Guide</span>
-      </button>
+      {domain === 'trim-1d' && (
+        <button
+          type="button"
+          data-testid="hem-guide-btn"
+          onClick={() => setShowHemLine(!showHemLine)}
+          title="Toggle 3D Skirt Hem Line Guide"
+          style={{
+            height: '22px',
+            backgroundColor: showHemLine ? 'rgba(245, 158, 11, 0.14)' : 'var(--bg-control)',
+            border: showHemLine
+              ? '1px solid rgba(245, 158, 11, 0.45)'
+              : '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            color: showHemLine ? 'var(--semantic-hem)' : 'var(--text-secondary)',
+          }}
+          className="ui-control flex items-center gap-1 whitespace-nowrap px-2 text-[11px] font-medium hover:text-[var(--text-primary)]"
+        >
+          <Scissors size={12} strokeWidth={1.5} />
+          <span>Hem Guide</span>
+        </button>
+      )}
 
       <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
 

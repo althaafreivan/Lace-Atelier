@@ -3,7 +3,7 @@
 Generated: 2026-12-10
 Repository: `C:\Users\Foliv\OneDrive\Documents\GitHub\Pattern`
 Branch: `main`
-Last Clean Commit (`SPEC V4` Complete): `fd714b7` (`feat(v4-3d): add tiered sheer lace petticoat, single ruffle strip, studio daylight, and v4 qa tests`)
+Last Clean Commit (`SPEC V5 Bagian 1` Complete): `c78957b` (`feat(v5-knockout): add semantic role ui and auto-neatness tools`) — Bagian 2 committed right after (`feat(v5-domain): add 1d/2d dual-domain workspace and 2d symmetry guides`)
 Primary Specification: `SPEC_V5_DUAL_DOMAIN_AND_KNOCKOUT.md`
 Live Backlog Tracker: `BACKLOG_V5.md`
 
@@ -11,9 +11,10 @@ Live Backlog Tracker: `BACKLOG_V5.md`
 
 ## 1. Current Verified State & Environment Health
 
-Before pausing, **Bagian 1.1 – 1.3** (Semantic Schema/Migration, Shared Non-Destructive Multi-Pass Compositor wired to both 2D and WebGL2 PBR Rasterizer, and Top-Down Cumulative Clipper2 Vector Bake / Clean SVG Export) were implemented in the working tree (not yet committed, pending Bagian 1.4 UI integration) and verified:
+**Bagian 1 (`1.1 – 1.4`)** and **Bagian 2 (`Dual-Domain Workspace & 2D Canvas`)** are complete and committed:
 - `npx tsc --noEmit` -> **exit code 0**
-- `npm test` (`vitest run`) -> **exit code 0 (`22 passed (22)` test files, `85 passed (85)` tests)**
+- `npm test` (`vitest run`) -> **exit code 0 (`23 passed (23)` test files, `90 passed (90)` tests)**
+- `npm run build` -> **exit code 0**
 - Shell note on Windows PowerShell 5.1: do **not** use `&&` or `||`; chain commands with `; if ($LASTEXITCODE -eq 0) { ... }`. Note also `tsconfig.json` includes `"typeRoots": ["./node_modules/@types"]` so Windows sandboxes do not walk up into user-profile directories.
 
 ### Strict Execution Rules & Ban List
@@ -26,9 +27,14 @@ Before pausing, **Bagian 1.1 – 1.3** (Semantic Schema/Migration, Shared Non-De
 
 ---
 
-## 2. Work Already Completed in Working Tree (`Bagian 1.1 – 1.3`)
+## 2. Work Already Completed (`Bagian 1` & `Bagian 2`)
 
-Do **not** rewrite these from scratch; inspect and build directly on top of them:
+7. **Bagian 1.4 (`src/store/useAppStore.ts`, `src/ui/LayerPanel.tsx`, `src/ui/ContextInspector.tsx`, `src/engine/geometry/spatialIndex.ts`):** *(Committed `c78957b`)*
+   - Clickable Semantic Role badges (`Fond` `#2DD4BF` / `Motif` `#E4E4E7` / `Hole` `#F87171`), `Compositing & Neatness` inspector section (`Auto-Knockout`, `Gap`, `Punch Fond`, `Eyelet Ring`), and Auto-Neatness tools (`Align L/C/R/T/M/B`, `Distribute H/V`, `Snap to Tile Center`, `Bake Knockout`).
+8. **Bagian 2 (`src/engine/document/schema.ts`, `persistence.ts`, `useAppStore.ts`, `CanvasMiniBar.tsx`, `LaceShuiDrawer.tsx`, `AppShell.tsx`, `toroidal.ts`, `spatialIndex.ts`, `viewport2d.ts`):** *(Committed `feat(v5-domain): ...`)*
+   - `DocumentState.patternDomain: 'trim-1d' | 'pattern-2d'`, `resolvePatternDomain`, `setPatternDomain`, dual `<SegmentedControl>` switchers, auto-fit camera on domain/tile resize, `wall-p4m` 4-axis kaleidoscope guides, `wall-halfdrop` brick-offset ghost borders & toroidal hit-testing, and 2D 4-corner `Offset 50%` Cyan crosshairs.
+
+*(Details of earlier Bagian 1.1–1.3 retained below:)*
 
 1. **`src/engine/document/schema.ts`**
    - Added `export type LayerRole = 'fond' | 'motif' | 'hole';`
@@ -62,9 +68,9 @@ Do **not** rewrite these from scratch; inspect and build directly on top of them
 
 ---
 
-## 3. Remaining Work Blueprint (`Bagian 1.4` through `Bagian 6`)
+## 3. Remaining Work Blueprint (`Bagian 3` through `Bagian 6`)
 
-Execute items in exact order from `BACKLOG_V5.md`, committing atomically after each Bagian passes `npx tsc --noEmit`, `npm test`, and `npm run build` (plus Live Playwright QA for UI/Canvas/Procedural/3D changes):
+Execute items in exact order from `BACKLOG_V5.md` (`Bagian 3` -> `Bagian 4` -> `Bagian 5` -> `Bagian 6`), committing atomically after each Bagian passes `npx tsc --noEmit`, `npm test`, and `npm run build` (plus Live Playwright QA for UI/Canvas/Procedural/3D changes):
 
 ### Item 1.4 (Finish Bagian 1 & Commit `feat(v5-knockout): ...`)
 - **`src/store/useAppStore.ts`:**
@@ -164,7 +170,7 @@ Read these 3 files in the repo root completely before editing any code:
 - **Keep Completed Work (`1.1–1.3`):** Build cleanly on top of the existing uncommitted changes (`schema.ts`, `persistence.ts`, `semanticCompositor.ts`, `viewport2d.ts`, `masterRasterizer.ts`, `booleanSolver.ts`, `svgExporter.ts`, `procedural.ts`, `grammarTypes.ts`). Currently `npx tsc --noEmit` and `npm test` (`22` files / `85` tests) pass cleanly.
 - **Strict Code & UI Constraints:** ZERO `@ts-ignore`, `@ts-expect-error`, `as any`, `<input type="range">`, raw `<input type="number">`, `bg-slate-*`, neon gradients, or `backdrop-blur` on docked panels. Preserve backward compatibility in `migrateDocumentState`.
 - **Sequential Atomic Execution Loop:**
-  Work sequentially through `BACKLOG_V5.md` starting at **Item 1.4 (`Semantic Role UI & Auto-Neatness Tools`)** -> **Bagian 2 (`Dual-Domain Workspace & 2D Canvas`)** -> **Bagian 3 (`1D Procedural Engine v2`)** -> **Bagian 4 (`2D Procedural Engine & Unified Studio UI`)** -> **Bagian 5 (`3D Sheer Openwork, Opaque Brocade, & Draped Fabric Panel`)** -> **Bagian 6 & Hardening Audit**:
+  Work sequentially through `BACKLOG_V5.md` starting at **Bagian 3 (`1D Procedural Engine v2`)** -> **Bagian 4 (`2D Procedural Engine & Unified Studio UI`)** -> **Bagian 5 (`3D Sheer Openwork, Opaque Brocade, & Draped Fabric Panel`)** -> **Bagian 6 & Hardening Audit**:
   1. Mark the active item `[~]` in `BACKLOG_V5.md` and implement it completely.
   2. Verify `npx tsc --noEmit`, `npm test`, and `npm run build` all pass with exit code `0` (on Windows PowerShell 5.1, chain with `; if ($LASTEXITCODE -eq 0) { ... }`).
   3. Mark the item `[x]` in `BACKLOG_V5.md` and make a clean atomic git commit (`feat(v5-...): ...`).

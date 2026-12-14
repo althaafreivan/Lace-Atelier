@@ -228,10 +228,13 @@ export interface PBRConfig {
   sheenIntensity: number; // 0..1
 }
 
+export type PatternDomain = 'trim-1d' | 'pattern-2d';
+
 export interface DocumentState {
   schemaVersion: 1;
   id: string;
   name: string;
+  patternDomain?: PatternDomain;
   tileWidth: number; // Default 1024 (Tile Space kanonik)
   tileHeight: number; // Default 512 (untuk trim 2:1) atau 1024 (1:1)
   rootIds: NodeId[]; // Urutan render bottom-to-top
@@ -239,6 +242,15 @@ export interface DocumentState {
   symmetry: SymmetryConfig;
   pbr: PBRConfig;
   guides?: UserGuide[];
+}
+
+export function resolvePatternDomain(
+  doc: Pick<DocumentState, 'patternDomain' | 'symmetry'>,
+): PatternDomain {
+  if (doc.patternDomain === 'trim-1d' || doc.patternDomain === 'pattern-2d') {
+    return doc.patternDomain;
+  }
+  return doc.symmetry.mode.startsWith('wall-') ? 'pattern-2d' : 'trim-1d';
 }
 
 // ============================================================================
@@ -786,6 +798,7 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     schemaVersion: 1,
     id: createNodeId('doc'),
     name,
+    patternDomain: 'trim-1d',
     tileWidth,
     tileHeight,
     rootIds: [

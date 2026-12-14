@@ -1,20 +1,33 @@
 import { useMemo } from 'react';
 import { Dices, Layers, Sparkles, Wand2, X } from 'lucide-react';
+import {
+  resolvePatternDomain,
+  type PatternDomain,
+} from '../engine/document/schema';
 import { generateLaceShuiLayers } from '../engine/procedural/laceShui/laceShuiEngine';
 import { LACE_SHUI_ARCHETYPES, normalizeArchetypeId } from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
-import { FillSlider, ScrubInput } from './primitives';
+import { FillSlider, ScrubInput, SegmentedControl } from './primitives';
+
+const STUDIO_DOMAINS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
+  { id: 'trim-1d', label: '1D Trim' },
+  { id: 'pattern-2d', label: '2D Pattern' },
+];
 
 export function LaceShuiDrawer() {
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
   const params = useAppStore((s) => s.laceShuiParams);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
+  const patternDomainRaw = useAppStore((s) => s.doc.patternDomain);
+  const symmetry = useAppStore((s) => s.doc.symmetry);
+  const patternDomain = resolvePatternDomain({ patternDomain: patternDomainRaw, symmetry });
 
   const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
   const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
   const cancelHistoryScrub = useAppStore((s) => s.cancelHistoryScrub);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
+  const setPatternDomain = useAppStore((s) => s.setPatternDomain);
   const selectLaceShuiArchetype = useAppStore((s) => s.selectLaceShuiArchetype);
   const updateLaceShuiParams = useAppStore((s) => s.updateLaceShuiParams);
   const rollLaceShuiSeed = useAppStore((s) => s.rollLaceShuiSeed);
@@ -80,6 +93,17 @@ export function LaceShuiDrawer() {
 
       {/* Body */}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5 text-[11px]">
+        <div data-testid="domain-switcher-studio">
+          <SegmentedControl
+            ariaLabel="Studio Pattern Domain"
+            options={STUDIO_DOMAINS}
+            value={patternDomain}
+            onChange={setPatternDomain}
+            size="sm"
+            fullWidth
+          />
+        </div>
+
         <div className="flex flex-col gap-1">
           <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
             Archetype Presets

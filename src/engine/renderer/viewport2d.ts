@@ -1,14 +1,15 @@
 import type { DocumentStore } from '../document/documentStore';
-import type {
-  ActiveTool,
-  Camera2D,
-  DocumentState,
-  NodeId,
-  SkirtParams,
-  SnapConfig,
-  SnapGuide,
-  SymmetryConfig,
-  Vec2,
+import {
+  resolvePatternDomain,
+  type ActiveTool,
+  type Camera2D,
+  type DocumentState,
+  type NodeId,
+  type SkirtParams,
+  type SnapConfig,
+  type SnapGuide,
+  type SymmetryConfig,
+  type Vec2,
 } from '../document/schema';
 import { SpatialIndex } from '../geometry/spatialIndex';
 import {
@@ -426,6 +427,7 @@ export class Viewport2D {
       doc.symmetry.mode,
       doc.tileWidth,
       doc.tileHeight,
+      resolvePatternDomain(doc),
     );
   }
 
@@ -646,8 +648,10 @@ export class Viewport2D {
     const W = doc.tileWidth;
     const H = doc.tileHeight;
     const { wrapY } = getWrapAxes(doc.symmetry.mode);
+    const domain = resolvePatternDomain(doc);
+    const allowY = wrapY || domain === 'pattern-2d';
     const dxOffsets = shift.x > 0 ? [shift.x - W, shift.x] : [0];
-    const dyOffsets = wrapY && shift.y > 0 ? [shift.y - H, shift.y] : [0];
+    const dyOffsets = allowY && shift.y > 0 ? [shift.y - H, shift.y] : [0];
     const out: Array<{ x: number; y: number }> = [];
     for (const dy of dyOffsets) {
       if (doc.symmetry.mode === 'wall-halfdrop' && Math.abs(dy) > 1e-3 && dy < 0) {
@@ -697,8 +701,15 @@ export class Viewport2D {
     ctx.fillRect(0, 0, pixelW, pixelH);
 
     const seam50 = this.callbacks.getSeamOffset50?.() ?? false;
-    const shift = getSeamShift(seam50, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-    const showHem = this.callbacks.getShowHemLine?.() ?? true;
+    const domain = resolvePatternDomain(doc);
+    const shift = getSeamShift(
+      seam50,
+      doc.symmetry.mode,
+      doc.tileWidth,
+      doc.tileHeight,
+      domain,
+    );
+    const showHem = (this.callbacks.getShowHemLine?.() ?? true) && domain === 'trim-1d';
 
     const bufferScale = Math.min(2.5, Math.max(0.75, cam.zoom * this.dpr));
     this.renderMasterTileToBuffer(doc, bufferScale, shift);
@@ -747,13 +758,33 @@ export class Viewport2D {
     ctx.fill('evenodd');
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    // Ghost tile boundaries (with clear staggered brick framing & alignment ticks in half-drop)
+    ctx.save();
     ctx.lineWidth = 1 / cam.zoom;
+    const isHalfDrop = doc.symmetry.mode === 'wall-halfdrop';
+    if (isHalfDrop) {
+      ctx.setLineDash([6 / cam.zoom, 4 / cam.zoom]);
+    }
     for (const tile of previewTiles) {
-      if (!tile.isMaster) {
-        ctx.strokeRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
+      if (tile.isMaster) continue;
+      const isOddRow = Math.abs(tile.ky % 2) === 1;
+      ctx.strokeStyle =
+        isHalfDrop && isOddRow
+          ? 'rgba(34, 211, 238, 0.24)'
+          : 'rgba(255, 255, 255, 0.1)';
+      ctx.strokeRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
+      if (isHalfDrop && isOddRow) {
+        const midX = tile.x + doc.tileWidth * 0.5;
+        const tick = 8 / cam.zoom;
+        ctx.beginPath();
+        ctx.moveTo(midX, tile.y - tick);
+        ctx.lineTo(midX, tile.y + tick);
+        ctx.moveTo(midX, tile.y + doc.tileHeight - tick);
+        ctx.lineTo(midX, tile.y + doc.tileHeight + tick);
+        ctx.stroke();
       }
     }
+    ctx.restore();
 
     if (this.callbacks.getShowGrid()) {
       const gridStep = Math.max(16, this.callbacks.getSnapConfig().gridSize || 64);
@@ -771,34 +802,57 @@ export class Viewport2D {
       ctx.stroke();
     }
 
-    // Symmetry Axes (Magenta #E879F9 dashed 4,4, wrapped with seamShift if Seam Check 50% active)
+    // Symmetry Axes (Magenta #E879F9 dashed 4,4, clipped cleanly under seamShift)
     if (doc.symmetry.showAxes) {
       const axes = getSymmetryAxes(doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
-      ctx.save();
-      ctx.setLineDash([4 / cam.zoom, 4 / cam.zoom]);
-      ctx.lineWidth = 1.5 / cam.zoom;
-      ctx.strokeStyle = 'rgba(232, 121, 249, 0.72)';
-      for (const axis of axes) {
+      if (axes.length > 0) {
+        ctx.save();
         ctx.beginPath();
-        if (Math.abs(axis.x1 - axis.x2) < 1e-3) {
-          const sx = wrapModulo(axis.x1 + shift.x, doc.tileWidth);
-          ctx.moveTo(sx, 0);
-          ctx.lineTo(sx, doc.tileHeight);
-        } else if (Math.abs(axis.y1 - axis.y2) < 1e-3) {
-          const sy = wrapModulo(axis.y1 + shift.y, doc.tileHeight);
-          ctx.moveTo(0, sy);
-          ctx.lineTo(doc.tileWidth, sy);
-        } else {
-          ctx.moveTo(axis.x1, axis.y1);
-          ctx.lineTo(axis.x2, axis.y2);
+        ctx.rect(0, 0, doc.tileWidth, doc.tileHeight);
+        ctx.clip();
+        ctx.setLineDash([4 / cam.zoom, 4 / cam.zoom]);
+        ctx.lineWidth = 1.5 / cam.zoom;
+        for (const axis of axes) {
+          ctx.strokeStyle =
+            axis.kind === 'diagonal'
+              ? 'rgba(232, 121, 249, 0.56)'
+              : 'rgba(232, 121, 249, 0.76)';
+          ctx.beginPath();
+          if (Math.abs(axis.x1 - axis.x2) < 1e-3) {
+            const sx = wrapModulo(axis.x1 + shift.x, doc.tileWidth);
+            ctx.moveTo(sx, 0);
+            ctx.lineTo(sx, doc.tileHeight);
+          } else if (Math.abs(axis.y1 - axis.y2) < 1e-3) {
+            const sy = wrapModulo(axis.y1 + shift.y, doc.tileHeight);
+            ctx.moveTo(0, sy);
+            ctx.lineTo(doc.tileWidth, sy);
+          } else {
+            const dxList = shift.x > 0 ? [-doc.tileWidth + shift.x, shift.x] : [0];
+            const dyList = shift.y > 0 ? [-doc.tileHeight + shift.y, shift.y] : [0];
+            for (const dy of dyList) {
+              for (const dx of dxList) {
+                ctx.moveTo(axis.x1 + dx, axis.y1 + dy);
+                ctx.lineTo(axis.x2 + dx, axis.y2 + dy);
+              }
+            }
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
+        if (doc.symmetry.mode === 'wall-p4m') {
+          const cx = wrapModulo(doc.tileWidth * 0.5 + shift.x, doc.tileWidth);
+          const cy = wrapModulo(doc.tileHeight * 0.5 + shift.y, doc.tileHeight);
+          ctx.setLineDash([]);
+          ctx.strokeStyle = 'rgba(232, 121, 249, 0.45)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, Math.min(doc.tileWidth, doc.tileHeight) * 0.04, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
-      ctx.restore();
     }
 
-    // Hem Line Guide (Gold #F59E0B dashed) synced with 3D skirt trim overhang ratio
-    if (showHem && !doc.symmetry.mode.startsWith('wall-')) {
+    // Hem Line Guide (Gold #F59E0B dashed) only in 1D Trim mode
+    if (showHem) {
       const skirt = this.callbacks.getSkirtParams?.();
       const trimH = skirt?.trimHeight ?? 0.22;
       const overH = skirt?.overhangHeight ?? 0.14;
@@ -832,6 +886,20 @@ export class Viewport2D {
         ctx.lineTo(doc.tileWidth, doc.tileHeight * 0.5);
       }
       ctx.stroke();
+
+      if (shift.x > 0 && shift.y > 0) {
+        const jx = doc.tileWidth * 0.5;
+        const jy = doc.tileHeight * 0.5;
+        const invZoom = 1 / cam.zoom;
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(jx, jy, 10 * invZoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.font = `600 ${Math.round(10 * invZoom)}px ui-monospace, monospace`;
+        ctx.fillStyle = '#22d3ee';
+        ctx.fillText('Y', jx + 6 * invZoom, 14 * invZoom);
+        ctx.fillText('X', 8 * invZoom, jy - 6 * invZoom);
+      }
     }
     ctx.restore();
 
@@ -840,8 +908,10 @@ export class Viewport2D {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     const labelAnchor = worldToScreen({ x: 0, y: 0 }, cam);
     const labelText = seam50
-      ? `Seam Check 50% · ${doc.tileWidth}×${doc.tileHeight}`
-      : `Master Tile · ${doc.tileWidth}×${doc.tileHeight}`;
+      ? shift.y > 0
+        ? `Seam Check 50% (4-Corner) · ${doc.tileWidth}×${doc.tileHeight}`
+        : `Seam Check 50% · ${doc.tileWidth}×${doc.tileHeight}`
+      : `${domain === 'pattern-2d' ? '2D Tile' : 'Master Tile'} · ${doc.tileWidth}×${doc.tileHeight}`;
     ctx.font = '600 10px Inter, ui-sans-serif, system-ui, sans-serif';
     const textW = ctx.measureText(labelText).width;
     const pillW = textW + 14;

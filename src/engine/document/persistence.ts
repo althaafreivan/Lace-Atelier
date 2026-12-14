@@ -6,6 +6,7 @@ import {
   createDefaultStyle,
   createDefaultSymmetryConfig,
   resolveNodeSemantics,
+  resolvePatternDomain,
   type DocumentState,
   type SceneNode,
   type UserGuide,
@@ -80,13 +81,22 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
     }
   }
 
+  const upgradedSymmetry = {
+    ...createDefaultSymmetryConfig(),
+    ...(symRaw as unknown as DocumentState['symmetry']),
+  };
+
   return {
     ...raw,
+    patternDomain: resolvePatternDomain({
+      patternDomain:
+        candidate.patternDomain === 'trim-1d' || candidate.patternDomain === 'pattern-2d'
+          ? candidate.patternDomain
+          : undefined,
+      symmetry: upgradedSymmetry,
+    }),
     nodes: upgradedNodes,
-    symmetry: {
-      ...createDefaultSymmetryConfig(),
-      ...(symRaw as unknown as DocumentState['symmetry']),
-    },
+    symmetry: upgradedSymmetry,
     pbr: {
       ...createDefaultPBRConfig(),
       ...(pbrRaw as unknown as DocumentState['pbr']),

@@ -1,4 +1,4 @@
-import type { SymmetryMode, Vec2 } from '../document/schema';
+import type { PatternDomain, SymmetryMode, Vec2 } from '../document/schema';
 import { getWrapAxes } from './symmetry';
 
 export function wrapModulo(value: number, period: number): number {
@@ -8,24 +8,25 @@ export function wrapModulo(value: number, period: number): number {
 }
 
 /**
- * Computes visual offset (+W/2, and +H/2 for 2D Wallpaper symmetry) when
- * Seam Check: Offset 50% is enabled (SPEC_V2_OVERHAUL.md §B.3.3).
+ * Computes visual offset (+W/2, and +H/2 for 2D Wallpaper symmetry or `pattern-2d` domain)
+ * when Seam Check: Offset 50% is enabled (`SPEC_V5` §2.2).
  */
 export function getSeamShift(
   seamOffset50: boolean,
   mode: SymmetryMode,
   tileWidth: number,
   tileHeight: number,
+  patternDomain?: PatternDomain,
 ): Vec2 {
   if (!seamOffset50) return { x: 0, y: 0 };
   const { wrapX, wrapY } = getWrapAxes(mode);
-  if (!wrapX && !wrapY) {
-    // Even in 'none', allow inspecting horizontal seam at center
+  const shiftBothAxes = wrapY || patternDomain === 'pattern-2d';
+  if (!wrapX && !shiftBothAxes) {
     return { x: tileWidth * 0.5, y: 0 };
   }
   return {
-    x: wrapX ? tileWidth * 0.5 : 0,
-    y: wrapY ? tileHeight * 0.5 : 0,
+    x: wrapX || patternDomain === 'pattern-2d' ? tileWidth * 0.5 : 0,
+    y: shiftBothAxes ? tileHeight * 0.5 : 0,
   };
 }
 
@@ -40,8 +41,9 @@ export function viewWorldToLogicalWorld(
   mode: SymmetryMode,
   tileWidth: number,
   tileHeight: number,
+  patternDomain?: PatternDomain,
 ): Vec2 {
-  const shift = getSeamShift(seamOffset50, mode, tileWidth, tileHeight);
+  const shift = getSeamShift(seamOffset50, mode, tileWidth, tileHeight, patternDomain);
   return {
     x: viewWorld.x - shift.x,
     y: viewWorld.y - shift.y,
@@ -54,8 +56,9 @@ export function logicalWorldToViewWorld(
   mode: SymmetryMode,
   tileWidth: number,
   tileHeight: number,
+  patternDomain?: PatternDomain,
 ): Vec2 {
-  const shift = getSeamShift(seamOffset50, mode, tileWidth, tileHeight);
+  const shift = getSeamShift(seamOffset50, mode, tileWidth, tileHeight, patternDomain);
   return {
     x: logicalWorld.x + shift.x,
     y: logicalWorld.y + shift.y,

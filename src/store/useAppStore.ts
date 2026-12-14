@@ -27,6 +27,7 @@ import {
   type NodeId,
   type NodeStyle,
   type PathStampNode,
+  type PatternDomain,
   type PBRConfig,
   type SampleMotifKind,
   type ScallopNode,
@@ -197,6 +198,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
 
   updateSymmetry: (partial: Partial<SymmetryConfig>) => void;
   setSymmetryMode: (mode: SymmetryMode) => void;
+  setPatternDomain: (domain: PatternDomain) => void;
   setTileSize: (tileWidth: number, tileHeight: number) => void;
   resetDocument: () => void;
   deleteSelectedNodes: () => void;
@@ -1245,6 +1247,11 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         draft.symmetry.mode = mode;
         draft.symmetry.previewTilesX = defaults.previewTilesX;
         draft.symmetry.previewTilesY = defaults.previewTilesY;
+        if (mode.startsWith('wall-')) {
+          draft.patternDomain = 'pattern-2d';
+        } else if (mode.startsWith('frieze-')) {
+          draft.patternDomain = 'trim-1d';
+        }
         if (mode === 'wall-p4m' && draft.tileWidth !== draft.tileHeight) {
           const size = Math.min(draft.tileWidth, draft.tileHeight);
           draft.tileWidth = size;
@@ -1253,6 +1260,65 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       },
       sel,
     );
+  },
+
+  setPatternDomain: (domain) => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const hasOnlyLaceShui =
+      doc.rootIds.length === 1 && doc.nodes[doc.rootIds[0]]?.type === 'procedural-laceshui';
+    const nextSymMode: SymmetryMode =
+      domain === 'pattern-2d'
+        ? doc.symmetry.mode.startsWith('wall-')
+          ? doc.symmetry.mode
+          : 'wall-p2mm'
+        : doc.symmetry.mode.startsWith('frieze-')
+          ? doc.symmetry.mode
+          : hasOnlyLaceShui
+            ? 'frieze-p1'
+            : 'frieze-p1m1';
+    const defaults = createDefaultSymmetryConfig(nextSymMode);
+
+    documentStore.execute(
+      domain === 'pattern-2d' ? 'Switch Domain: 2D All-Over Pattern' : 'Switch Domain: 1D Edge Trim',
+      sel,
+      (draft) => {
+        draft.patternDomain = domain;
+        draft.symmetry.mode = nextSymMode;
+        draft.symmetry.previewTilesX = defaults.previewTilesX;
+        draft.symmetry.previewTilesY = defaults.previewTilesY;
+        if (domain === 'pattern-2d') {
+          draft.tileWidth = 1024;
+          draft.tileHeight = 1024;
+        } else {
+          if (draft.tileWidth === draft.tileHeight) {
+            draft.tileWidth = 1024;
+            draft.tileHeight = 512;
+          }
+        }
+      },
+      sel,
+    );
+
+    set((state) => {
+      const curDisplay = state.viewport.skirtParams.displayMode ?? 'ruffle-petticoat';
+      const nextDisplay: SkirtDisplayMode =
+        domain === 'pattern-2d'
+          ? 'full-skirt'
+          : curDisplay === 'full-skirt'
+            ? 'ruffle-petticoat'
+            : curDisplay;
+      return {
+        viewport: {
+          ...state.viewport,
+          showHemLine: domain === 'trim-1d',
+          skirtParams: {
+            ...state.viewport.skirtParams,
+            displayMode: nextDisplay,
+          },
+        },
+      };
+    });
   },
 
   setTileSize: (tileWidth, tileHeight) => {
