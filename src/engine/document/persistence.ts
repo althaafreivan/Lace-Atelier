@@ -2,11 +2,13 @@ import { get, set } from 'idb-keyval';
 import type { DocumentStore } from './documentStore';
 import { normalizeArchetypeId } from '../procedural/laceShui/presets';
 import {
+  createDefaultBotanicalExtractionParams,
   createDefaultPBRConfig,
   createDefaultStyle,
   createDefaultSymmetryConfig,
   resolveNodeSemantics,
   resolvePatternDomain,
+  type BotanicalExtractionParams,
   type DocumentState,
   type SceneNode,
   type UserGuide,
@@ -70,6 +72,42 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
         params: {
           ...rawNode.params,
           archetype: normalizeArchetypeId(rawNode.params.archetype),
+        },
+      };
+    } else if (rawNode.type === 'botanical-motif') {
+      const defExt = createDefaultBotanicalExtractionParams();
+      const rawExt = (rawNode.extraction ?? {}) as Partial<BotanicalExtractionParams>;
+      const clampNum = (v: unknown, lo: number, hi: number, fallback: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+      upgradedNodes[id] = {
+        ...rawNode,
+        ...sem,
+        style: createDefaultStyle(rawNode.style),
+        sourceDataUrl: typeof rawNode.sourceDataUrl === 'string' ? rawNode.sourceDataUrl : '',
+        width: clampNum(rawNode.width, 8, 4096, 256),
+        height: clampNum(rawNode.height, 8, 4096, 256),
+        extraction: {
+          paperNormalize:
+            typeof rawExt.paperNormalize === 'boolean'
+              ? rawExt.paperNormalize
+              : defExt.paperNormalize,
+          denoiseStrength: clampNum(rawExt.denoiseStrength, 0, 1, defExt.denoiseStrength),
+          foxingRemoval: clampNum(rawExt.foxingRemoval, 0, 1, defExt.foxingRemoval),
+          autoRemoveCaption:
+            typeof rawExt.autoRemoveCaption === 'boolean'
+              ? rawExt.autoRemoveCaption
+              : defExt.autoRemoveCaption,
+          extractionMode:
+            rawExt.extractionMode === 'lace-thread' ? 'lace-thread' : 'engrave-bw',
+          inkThreshold: clampNum(rawExt.inkThreshold, 0, 1, defExt.inkThreshold),
+          lineCrispness: clampNum(rawExt.lineCrispness, 0, 1, defExt.lineCrispness),
+          inkwashDepth: clampNum(rawExt.inkwashDepth, 0.3, 2.5, defExt.inkwashDepth),
+          threadPitchPx: clampNum(rawExt.threadPitchPx, 3, 12, defExt.threadPitchPx),
+          cordonnetWidthPx: clampNum(rawExt.cordonnetWidthPx, 0, 10, defExt.cordonnetWidthPx),
+          transparentBg:
+            typeof rawExt.transparentBg === 'boolean'
+              ? rawExt.transparentBg
+              : defExt.transparentBg,
         },
       };
     } else {

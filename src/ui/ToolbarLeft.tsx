@@ -7,6 +7,7 @@ import {
   Flower2,
   Grid3x3,
   Layers,
+  Leaf,
   Minus,
   MousePointer2,
   MoveHorizontal,
@@ -27,12 +28,14 @@ export function ToolbarLeft() {
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
+  const botanicalOpen = useAppStore((s) => s.botanicalOpen);
 
   const setActiveTool = useAppStore((s) => s.setActiveTool);
   const setLayerDrawerOpen = useAppStore((s) => s.setLayerDrawerOpen);
   const addScallopLayer = useAppStore((s) => s.addScallopLayer);
   const addTulleLayer = useAppStore((s) => s.addTulleLayer);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
+  const setBotanicalOpen = useAppStore((s) => s.setBotanicalOpen);
 
   const [openFlyout, setOpenFlyout] = useState<FlyoutGroup>(null);
   const [flyoutPos, setFlyoutPos] = useState<{ top: number; left: number }>({ top: 48, left: 50 });
@@ -477,14 +480,38 @@ export function ToolbarLeft() {
         )}
       </div>
 
+      {/* 9. Botanical Engrave & Image-to-Lace Studio */}
+      <ProTooltip label="Botanical Extract & Image-to-Lace" side="right">
+        <button
+          type="button"
+          data-testid="btn-botanical-studio"
+          onClick={() => {
+            setBotanicalOpen(!botanicalOpen);
+            setOpenFlyout(null);
+          }}
+          aria-label="Botanical Extract Studio"
+          style={{
+            width: '32px',
+            height: '32px',
+            borderRadius: 'var(--radius-sm)',
+            backgroundColor: botanicalOpen ? 'var(--accent-subtle)' : 'transparent',
+            color: botanicalOpen ? 'var(--accent)' : 'var(--text-secondary)',
+          }}
+          className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+        >
+          <Leaf size={16} strokeWidth={1.6} />
+        </button>
+      </ProTooltip>
+
       {/* Bottom: Toggle Layer Drawer */}
       <div className="mt-auto pt-2">
         <ProTooltip label="Toggle Layer Drawer" side="right">
           <button
             type="button"
             onClick={() => {
-              if (laceShuiOpen) {
+              if (laceShuiOpen || botanicalOpen) {
                 setLaceShuiOpen(false);
+                setBotanicalOpen(false);
                 setLayerDrawerOpen(true);
               } else {
                 setLayerDrawerOpen(!layerDrawerOpen);
@@ -495,8 +522,14 @@ export function ToolbarLeft() {
               width: '32px',
               height: '32px',
               borderRadius: 'var(--radius-sm)',
-              backgroundColor: layerDrawerOpen && !laceShuiOpen ? 'var(--bg-control-active)' : 'transparent',
-              color: layerDrawerOpen && !laceShuiOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+              backgroundColor:
+                layerDrawerOpen && !laceShuiOpen && !botanicalOpen
+                  ? 'var(--bg-control-active)'
+                  : 'transparent',
+              color:
+                layerDrawerOpen && !laceShuiOpen && !botanicalOpen
+                  ? 'var(--text-primary)'
+                  : 'var(--text-secondary)',
             }}
             className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
           >

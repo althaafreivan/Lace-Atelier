@@ -1,4 +1,4 @@
-import type { LaceShuiParams } from '../procedural/laceShui/grammarTypes';
+import type { GeneratedSubLayer, LaceShuiParams } from '../procedural/laceShui/grammarTypes';
 
 export type NodeId = string;
 export type HandleMode = 'corner' | 'mirrored' | 'asymmetric' | 'auto-smooth';
@@ -197,13 +197,59 @@ export interface ProceduralLaceShuiNode extends BaseSceneNode {
   params: LaceShuiParams;
 }
 
+export interface BotanicalExtractionParams {
+  paperNormalize: boolean; // Default: true
+  denoiseStrength: number; // 0..1 (default: 0.45)
+  foxingRemoval: number; // 0..1 (default: 0.50)
+  autoRemoveCaption: boolean; // Default: true
+  extractionMode: 'engrave-bw' | 'lace-thread';
+  inkThreshold: number; // 0..1 (default: 0.52)
+  lineCrispness: number; // 0..1 (XDoG weight, default: 0.70)
+  inkwashDepth: number; // 0.3..2.5 (gamma core, default: 1.15)
+  threadPitchPx: number; // 3..12 px (untuk mode 'lace-thread', default: 5)
+  cordonnetWidthPx: number; // 0..10 px (default: 3.5)
+  transparentBg: boolean; // Default: true
+}
+
+export function createDefaultBotanicalExtractionParams(
+  overrides: Partial<BotanicalExtractionParams> = {},
+): BotanicalExtractionParams {
+  return {
+    paperNormalize: true,
+    denoiseStrength: 0.45,
+    foxingRemoval: 0.5,
+    autoRemoveCaption: true,
+    extractionMode: 'engrave-bw',
+    inkThreshold: 0.52,
+    lineCrispness: 0.7,
+    inkwashDepth: 1.15,
+    threadPitchPx: 5,
+    cordonnetWidthPx: 3.5,
+    transparentBg: true,
+    ...overrides,
+  };
+}
+
+export interface BotanicalMotifNode extends BaseSceneNode {
+  type: 'botanical-motif';
+  sourceDataUrl: string;
+  extraction: BotanicalExtractionParams;
+  cachedColorDataUrl?: string;
+  cachedElevationDataUrl?: string;
+  cachedSilhouettePolygon?: Vec2[][];
+  cachedVectorLayers?: GeneratedSubLayer[];
+  width: number;
+  height: number;
+}
+
 export type SceneNode =
   | PathNode
   | GroupNode
   | ScallopNode
   | TulleNode
   | PathStampNode
-  | ProceduralLaceShuiNode;
+  | ProceduralLaceShuiNode
+  | BotanicalMotifNode;
 
 export interface SymmetryConfig {
   mode: SymmetryMode;

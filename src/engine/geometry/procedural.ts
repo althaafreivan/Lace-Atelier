@@ -3,6 +3,7 @@ import {
   createIdentityTransform,
   createNodeId,
   type BezierAnchor,
+  type BotanicalMotifNode,
   type DocumentState,
   type PathNode,
   type PathStampNode,
@@ -11,6 +12,7 @@ import {
   type TulleNode,
   type Vec2,
 } from '../document/schema';
+import { fitClosedPolygonToBezierSubPath } from '../botanical/contourVectorizer';
 import type { GeneratedSubLayer } from '../procedural/laceShui/grammarTypes';
 import { generateLaceShuiLayers } from '../procedural/laceShui/laceShuiEngine';
 import {
@@ -607,9 +609,55 @@ export function evaluateNodeGeometry(
         layers: layerSet.layers,
       };
     }
+    case 'botanical-motif': {
+      return {
+        subPaths: [],
+        layers: buildBotanicalMotifSubLayers(node),
+      };
+    }
     case 'group':
       return { subPaths: [] };
   }
+}
+
+function buildBotanicalMotifSubLayers(node: BotanicalMotifNode): GeneratedSubLayer[] {
+  if (node.cachedVectorLayers && node.cachedVectorLayers.length > 0) {
+    return node.cachedVectorLayers;
+  }
+  const polys: Vec2[][] =
+    node.cachedSilhouettePolygon && node.cachedSilhouettePolygon.length > 0
+      ? node.cachedSilhouettePolygon
+      : [
+          [
+            { x: 0, y: 0 },
+            { x: node.width, y: 0 },
+            { x: node.width, y: node.height },
+            { x: 0, y: node.height },
+          ],
+        ];
+  const subPaths = polys.map((p) => fitClosedPolygonToBezierSubPath(p, 0.2));
+  return [
+    {
+      id: `${node.id}_sil`,
+      name: `${node.name} Silhouette`,
+      role: 'botanical',
+      booleanOp: node.booleanOp,
+      semanticRole: node.layerRole ?? 'motif',
+      knockoutBelow: node.knockoutBelow ?? true,
+      knockoutGapPx: node.knockoutGapPx ?? 0,
+      punchThroughFond: node.punchThroughFond ?? false,
+      elevation: node.style.elevation,
+      threadRoundness: node.style.threadRoundness,
+      fillEnabled: node.style.fillEnabled,
+      fillColor: node.style.fillColor,
+      fillOpacity: node.style.fillOpacity,
+      strokeEnabled: node.style.strokeEnabled,
+      strokeColor: node.style.strokeColor,
+      strokeWidth: node.style.strokeWidth,
+      opacity: 1,
+      subPaths,
+    },
+  ];
 }
 
 export function createDefaultScallopNode(_tileWidth: number, tileHeight: number): ScallopNode {

@@ -8,6 +8,7 @@ import {
   Folder,
   FolderPlus,
   Grid3x3,
+  Leaf,
   Lock,
   Plus,
   Sparkles,
@@ -66,6 +67,8 @@ function NodeTypeGlyph({ node }: { node: SceneNode }) {
       return <Folder size={13} strokeWidth={1.5} style={{ color }} />;
     case 'procedural-laceshui':
       return <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />;
+    case 'botanical-motif':
+      return <Leaf size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />;
     case 'procedural-scallop':
       return <Waves size={13} strokeWidth={1.5} style={{ color }} />;
     case 'procedural-tulle':

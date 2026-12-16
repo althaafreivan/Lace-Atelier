@@ -7,6 +7,7 @@ import {
   FilePlus2,
   FileUp,
   FolderOpen,
+  Leaf,
   PanelRight,
   Redo2,
   RotateCcw,
@@ -49,10 +50,12 @@ export function HistoryDebugBar({
   const docName = useAppStore((s) => s.doc.name);
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
+  const botanicalOpen = useAppStore((s) => s.botanicalOpen);
 
   const setWorkspaceMode = useAppStore((s) => s.setWorkspaceMode);
   const setInspectorOpen = useAppStore((s) => s.setInspectorOpen);
   const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
+  const setBotanicalOpen = useAppStore((s) => s.setBotanicalOpen);
   const renameDocument = useAppStore((s) => s.renameDocument);
   const clearCanvasToEmpty = useAppStore((s) => s.clearCanvasToEmpty);
   const resetDocument = useAppStore((s) => s.resetDocument);
@@ -380,6 +383,25 @@ export function HistoryDebugBar({
         >
           <Sparkles size={14} strokeWidth={1.5} />
           <span>Lace-Shui</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="btn-topbar-botanical"
+          onClick={() => setBotanicalOpen(!botanicalOpen)}
+          style={{
+            height: 'var(--control-h)',
+            backgroundColor: botanicalOpen ? 'var(--accent-subtle)' : 'var(--bg-control)',
+            border: botanicalOpen
+              ? '1px solid var(--accent-border)'
+              : '1px solid var(--border-subtle)',
+            borderRadius: 'var(--radius-sm)',
+            color: botanicalOpen ? 'var(--accent)' : 'var(--text-primary)',
+          }}
+          className="ui-control ui-btn-press flex items-center gap-1.5 px-2.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+        >
+          <Leaf size={14} strokeWidth={1.5} />
+          <span>Botanical</span>
         </button>
       </div>
 

@@ -19,6 +19,7 @@ import { exportCleanClippedSvg } from '../export/svgExporter';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { BotanicalStudioDrawer } from './BotanicalStudioDrawer';
 import { CanvasMiniBar } from './CanvasMiniBar';
 import { CanvasRulers } from './CanvasRulers';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -57,6 +58,7 @@ export function AppShell() {
   const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
   const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
   const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
+  const botanicalOpen = useAppStore((s) => s.botanicalOpen);
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
@@ -510,8 +512,9 @@ export function AppShell() {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {is2DVisible && <ToolbarLeft />}
-        {is2DVisible && laceShuiOpen && <LaceShuiDrawer />}
-        {is2DVisible && !laceShuiOpen && layerDrawerOpen && <LayerPanel />}
+        {is2DVisible && botanicalOpen && <BotanicalStudioDrawer />}
+        {is2DVisible && !botanicalOpen && laceShuiOpen && <LaceShuiDrawer />}
+        {is2DVisible && !botanicalOpen && !laceShuiOpen && layerDrawerOpen && <LayerPanel />}
 
         {/* Main Center Workspace: keeps BOTH 2D Canvas and 3D WebGL SkirtViewport mounted! */}
         <main

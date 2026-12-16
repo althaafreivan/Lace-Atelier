@@ -18,6 +18,8 @@ import {
   resolveNodeSemantics,
   type ActiveTool,
   type BooleanOp,
+  type BotanicalExtractionParams,
+  type BotanicalMotifNode,
   type Camera2D,
   type DocumentState,
   type EphemeralState,
@@ -66,7 +68,8 @@ import {
   createProceduralLaceShuiNode,
   generateLaceShuiLayers,
 } from '../engine/procedural/laceShui/laceShuiEngine';
-import type { LaceShuiArchetypeId, LaceShuiParams } from '../engine/procedural/laceShui/grammarTypes';
+import type { GeneratedSubLayer, LaceShuiArchetypeId, LaceShuiParams } from '../engine/procedural/laceShui/grammarTypes';
+import type { SynthesizedLaceScene } from '../engine/botanical/imageToLace';
 import {
   createDefaultLaceShuiParams,
   getArchetypePreset,
@@ -124,6 +127,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   proceduralRecipe: ProceduralLaceRecipe;
   laceShuiOpen: boolean;
   laceShuiParams: LaceShuiParams;
+  botanicalOpen: boolean;
   persistenceStatus: PersistenceStatus;
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
@@ -134,6 +138,20 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setLayerDrawerOpen: (open: boolean) => void;
   setInspectorOpen: (open: boolean) => void;
   setLaceShuiOpen: (open: boolean) => void;
+  setBotanicalOpen: (open: boolean) => void;
+  insertBotanicalMotif: (payload: {
+    name: string;
+    sourceDataUrl: string;
+    width: number;
+    height: number;
+    extraction: BotanicalExtractionParams;
+    silhouettePolygons: Vec2[][];
+    vectorLayers: GeneratedSubLayer[];
+    cachedColorDataUrl?: string;
+    cachedElevationDataUrl?: string;
+  }) => NodeId;
+  applySynthesizedBotanicalLace: (scene: SynthesizedLaceScene) => void;
+  bakeSelectedBotanicalMotifNode: (nodeId: NodeId) => void;
   selectLaceShuiArchetype: (archetype: LaceShuiArchetypeId) => void;
   updateLaceShuiParams: (partial: Partial<LaceShuiParams>) => void;
   rollLaceShuiSeed: () => void;
@@ -278,6 +296,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   proceduralRecipe: initialRecipe,
   laceShuiOpen: false,
   laceShuiParams: initialLaceShuiParams,
+  botanicalOpen: false,
   persistenceStatus: 'idle',
   lastSavedAt: null,
   recoveredFromStorage: false,
@@ -339,11 +358,176 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     );
     set((state) => ({
       laceShuiOpen: open,
+      botanicalOpen: open ? false : state.botanicalOpen,
       laceShuiParams:
         open && existingLs && existingLs.type === 'procedural-laceshui'
           ? { ...existingLs.params }
           : state.laceShuiParams,
     }));
+  },
+
+  setBotanicalOpen: (open) => {
+    set((state) => ({
+      botanicalOpen: open,
+      laceShuiOpen: open ? false : state.laceShuiOpen,
+    }));
+  },
+
+  insertBotanicalMotif: (payload) => {
+    const id = createNodeId('botanical');
+    const doc = documentStore.getDocument();
+    const targetH = Math.min(doc.tileHeight * 0.72, doc.tileWidth * 0.55);
+    const scale = targetH / Math.max(1, payload.height);
+    const scaledW = payload.width * scale;
+    const scaledH = payload.height * scale;
+    const tx = (doc.tileWidth - scaledW) * 0.5;
+    const ty = (doc.tileHeight - scaledH) * 0.5;
+
+    const node: BotanicalMotifNode = {
+      id,
+      type: 'botanical-motif',
+      name: payload.name,
+      parentId: null,
+      visible: true,
+      locked: false,
+      booleanOp: 'add',
+      layerRole: 'motif',
+      knockoutBelow: true,
+      knockoutGapPx: 2,
+      punchThroughFond: false,
+      transform: {
+        x: tx,
+        y: ty,
+        rotation: 0,
+        scaleX: scale,
+        scaleY: scale,
+      },
+      style: createDefaultStyle({
+        fillEnabled: true,
+        fillColor: payload.extraction.extractionMode === 'engrave-bw' ? '#141414' : '#F5F0E6',
+        strokeEnabled: false,
+        elevation: 0.85,
+      }),
+      sourceDataUrl: payload.sourceDataUrl,
+      extraction: { ...payload.extraction },
+      cachedColorDataUrl: payload.cachedColorDataUrl,
+      cachedElevationDataUrl: payload.cachedElevationDataUrl,
+      cachedSilhouettePolygon: payload.silhouettePolygons,
+      cachedVectorLayers: payload.vectorLayers,
+      width: payload.width,
+      height: payload.height,
+    };
+
+    documentStore.execute(`Insert ${payload.name}`, [id], (draft) => {
+      draft.nodes[id] = node;
+      draft.rootIds.push(id);
+    });
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: [id],
+        selectedAnchorIds: [],
+      },
+    }));
+    return id;
+  },
+
+  applySynthesizedBotanicalLace: (scene) => {
+    documentStore.execute(
+      'Synthesize Botanical Lace',
+      scene.rootIds.slice(-1),
+      (draft) => {
+      draft.patternDomain = scene.patternDomain;
+      draft.tileWidth = scene.tileWidth;
+      draft.tileHeight = scene.tileHeight;
+      draft.symmetry.mode = scene.symmetryMode;
+      draft.symmetry.previewTilesX = scene.patternDomain === 'pattern-2d' ? 3 : 5;
+      draft.symmetry.previewTilesY = scene.patternDomain === 'pattern-2d' ? 3 : 1;
+      draft.rootIds = [...scene.rootIds];
+      draft.nodes = { ...scene.nodes };
+    });
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: scene.rootIds.slice(-1),
+        selectedAnchorIds: [],
+      },
+    }));
+  },
+
+  bakeSelectedBotanicalMotifNode: (nodeId) => {
+    const doc = documentStore.getDocument();
+    const target = doc.nodes[nodeId];
+    if (!target || target.type !== 'botanical-motif') return;
+    const layers = target.cachedVectorLayers ?? [];
+    if (layers.length === 0) return;
+
+    documentStore.execute(`Bake ${target.name} to Layers`, [nodeId], (draft) => {
+      const grpId = createNodeId('grp');
+      const childIds: NodeId[] = [];
+      for (const layer of layers) {
+        if (layer.subPaths.length === 0) continue;
+        const pid = createNodeId('path');
+        const first = layer.subPaths[0];
+        const role: LayerRole =
+          layer.semanticRole ?? (layer.booleanOp === 'subtract' ? 'hole' : 'motif');
+        draft.nodes[pid] = {
+          id: pid,
+          type: 'path',
+          name: layer.name,
+          parentId: grpId,
+          visible: true,
+          locked: false,
+          booleanOp: role === 'hole' ? 'subtract' : 'add',
+          layerRole: role,
+          knockoutBelow: layer.knockoutBelow ?? role === 'motif',
+          knockoutGapPx: layer.knockoutGapPx ?? 0,
+          punchThroughFond: layer.punchThroughFond ?? role === 'hole',
+          transform: createIdentityTransform(),
+          style: createDefaultStyle({
+            fillEnabled: layer.fillEnabled,
+            fillColor: layer.fillColor,
+            fillOpacity: layer.fillOpacity ?? 1,
+            strokeEnabled: layer.strokeEnabled,
+            strokeColor: layer.strokeColor,
+            strokeWidth: layer.strokeWidth,
+            elevation: layer.elevation,
+            threadRoundness: layer.threadRoundness,
+          }),
+          closed: first.closed,
+          anchors: first.anchors,
+          subPaths: layer.subPaths.length > 1 ? layer.subPaths.slice(1) : undefined,
+        };
+        childIds.push(pid);
+      }
+
+      const grp: GroupNode = {
+        id: grpId,
+        type: 'group',
+        name: `${target.name} (Baked)`,
+        parentId: target.parentId,
+        visible: target.visible,
+        locked: target.locked,
+        booleanOp: target.booleanOp,
+        layerRole: target.layerRole ?? 'motif',
+        knockoutBelow: target.knockoutBelow ?? true,
+        knockoutGapPx: target.knockoutGapPx ?? 0,
+        punchThroughFond: target.punchThroughFond ?? false,
+        transform: { ...target.transform },
+        style: { ...target.style },
+        childIds,
+        expanded: true,
+      };
+      draft.nodes[grpId] = grp;
+
+      const rIdx = draft.rootIds.indexOf(nodeId);
+      if (rIdx >= 0) {
+        draft.rootIds.splice(rIdx, 1, grpId);
+      } else {
+        draft.rootIds.push(grpId);
+      }
+      delete draft.nodes[nodeId];
+    });
   },
 
   selectLaceShuiArchetype: (archetype) => {

@@ -14,6 +14,7 @@ import {
   FlipHorizontal2,
   FlipVertical2,
   Layers,
+  Leaf,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -627,6 +628,62 @@ export function ContextInspector() {
           >
             <Trash2 size={13} strokeWidth={1.5} />
             <span>Heal Delete</span>
+          </button>
+        </CollapsibleSection>
+      );
+    }
+
+    // Botanical Motif Node selected
+    if (primary.type === 'botanical-motif') {
+      const setBotanicalOpen = useAppStore.getState().setBotanicalOpen;
+      const bakeSelectedBotanicalMotifNode =
+        useAppStore.getState().bakeSelectedBotanicalMotifNode;
+      return (
+        <CollapsibleSection title="Botanical Motif" defaultOpen>
+          <div className="flex flex-col gap-0.5 py-0.5 text-[11px]">
+            <span style={{ color: 'var(--text-primary)' }} className="font-medium">
+              {primary.name}
+            </span>
+            <span
+              style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
+              className="tabular-nums text-[10px]"
+            >
+              {primary.width}×{primary.height}px ·{' '}
+              {primary.extraction.extractionMode === 'engrave-bw'
+                ? 'B&W Engrave'
+                : 'Lace Thread'}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setBotanicalOpen(true)}
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--bg-control)',
+              border: '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+          >
+            <Leaf size={13} strokeWidth={1.5} />
+            <span>Open Botanical Studio</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => bakeSelectedBotanicalMotifNode(primary.id)}
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: 'var(--accent)',
+              color: '#ffffff',
+              borderRadius: 'var(--radius-sm)',
+            }}
+            className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium"
+          >
+            <Layers size={13} strokeWidth={1.5} />
+            <span>Bake to Editable Layers</span>
           </button>
         </CollapsibleSection>
       );
