@@ -4,4 +4,4 @@
 - [x] **Bagian 2:** Dual-Mode Botanical Extractor & Vectorizer (`contourVectorizer.ts`, `engraveExtractor.ts`)
 - [x] **Bagian 3:** Image-to-Lace Architectural Synthesizer (`torusPoisson.ts`, `imageToLace.ts`)
 - [x] **Bagian 4:** `BotanicalMotifNode` Schema/Migration, Pipeline Wiring, Web Worker (`botanicalWorker.ts`), & `BotanicalStudioDrawer.tsx`
-- [~] **Bagian 5:** Unit Tests (`botanicalExtractor.test.ts`), Ban-List Audit, & Live Playwright Visual QA (`1440×900` & `1280×720`)
+- [x] **Bagian 5:** Unit Tests (`botanicalExtractor.test.ts`), Ban-List Audit, & Live Playwright Visual QA (`1440×900` & `1280×720`)
