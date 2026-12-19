@@ -78,11 +78,16 @@ Baseline commit: `a0857c4` (24 test files / 94 tests passing)
 
 ## FASE 3: Artisan Geometry Primitives (`src/engine/procedural/artisan/`)
 
-- [ ] **3.1** `curvilinearHatch.ts` — Flow-aligned embroidery hatching (`fan-longitudinal`, `chevron-vein`, `contour-inset`).
-- [ ] **3.2** `calligraphicRibbon.ts` — Variable-width cordonnet & scrolls dengan tapering kaligrafis.
-- [ ] **3.3** `organicBridges.ts` — Tangential S-curve Venetian brides & periodic $C^1$ scallops.
-- [ ] **3.4** `microAsymmetry.ts` — Controlled artisan perturbation deterministik.
-- [ ] **3.5** `botanicalMotifs.ts` — Parametric 3-tier flora library (`buildLayeredBlossom`, `buildLotusCluster`, `buildBellflower`, `buildAcanthusLeaf`, `buildClothoidSprig`).
+- [x] **3.1** `curvilinearHatch.ts` — Flow-aligned embroidery hatching (`fan-longitudinal`, `chevron-vein`, `contour-inset`), ter-clip ketat di dalam kontur inset (`cordonnetWidth * 0.45`) dengan penjaminan ujung segmen selalu strictly inside kontur.
+- [x] **3.2** `calligraphicRibbon.ts` — Variable-width cordonnet & scrolls dengan tapering `sin^gamma`, pembengkakan kelengkungan (`curvatureSwell`), drift organik berfrekuensi rendah (`periodicNoise`), guard self-intersection sisi cekung, dukungan `closedLoop` winding berlawanan, dan reduksi Bezier adaptif kelengkungan.
+- [x] **3.3** `organicBridges.ts` — Tangential S-curve Venetian brides berpinggang ramping (`0.72x`) dengan 1–3 picot tetesan tegak lurus normal kurva, serta `buildPeriodicC1Scallop` dengan kontinuitas posisi dan turunan pertama $C^1$ eksak across `x = 0 ↔ W`.
+- [x] **3.4** `microAsymmetry.ts` — Perturbasi deterministik `jitterScalar`, `jitterPetalParams` (±6% panjang, ±5% lebar, ±3.5° sudut), dan `breakMirrorSymmetry` berbasis `organicImperfection` (`0..1`).
+- [x] **3.5** `botanicalMotifs.ts` + `index.ts` — Pembangun motif 3-tier semantik (`buildLayeredBlossom`, `buildLotusCluster`, `buildBellflower`, `buildAcanthusLeaf`, `buildClothoidSprig`) dengan `knockoutBelow`, `curvilinearHatch`, `calligraphicRibbon`, dan lubang urat `hole`.
+
+### Verifikasi Fase 3
+- [x] Unit test `src/engine/__tests__/artisanPrimitives.test.ts` (10 tests passing: clipping ketat seluruh ujung & sampel interior arsiran di dalam kontur kelopak, tapering lebar ujung < tengah + curvature swell + `closedLoop` winding berlawanan, kontak tangensial & picot Venetian bride, kontinuitas $C^1$ periodik `|y(0)-y(W)| < 1e-5` & `|slope(0)-slope(W)| < 1e-3`, determinisme seed, zero `NaN`, dan 5 motif semantik).
+- [x] Hygiene scan 0 hits (`HYGIENE_OK`).
+- [x] Lulus `npx tsc --noEmit` exit 0, `npm test` (28 test files / 122 tests total; `artisanPrimitives.test.ts`, `laceShui.test.ts`, dan `v4ProFix.test.ts` lulus 25/25 berurutan tanpa kontensi CPU paralel), `npm run build` exit 0 (967ms).
 
 ---
 
