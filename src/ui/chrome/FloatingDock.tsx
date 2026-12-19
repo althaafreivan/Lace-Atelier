@@ -70,15 +70,11 @@ type DockPopupId =
   | 'bot-insert'
   | null;
 
-type DnaGene = 'structure' | 'motif' | 'rhythm' | 'ground' | 'edge';
-
-const DNA_GENE_LABELS: ReadonlyArray<{ id: DnaGene; label: string }> = [
-  { id: 'structure', label: 'Structure' },
-  { id: 'motif', label: 'Motif' },
-  { id: 'rhythm', label: 'Rhythm' },
-  { id: 'ground', label: 'Ground Net' },
-  { id: 'edge', label: 'Edge & Hatch' },
-];
+import {
+  GENE_KEYS,
+  GENE_LABELS,
+  type GeneKey,
+} from '../../engine/procedural/freeform/genome';
 
 const DOMAIN_OPTIONS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
   { id: 'trim-1d', label: '1D Trim' },
@@ -128,6 +124,7 @@ export const FloatingDock = memo(function FloatingDock({
     symmetryMode,
     laceStudioMode,
     laceDnaLocks,
+    rollFreeformGene,
     setActiveTool,
     setHandPanActive,
     setLayerDrawerOpen,
@@ -169,6 +166,7 @@ export const FloatingDock = memo(function FloatingDock({
       symmetryMode: s.doc.symmetry.mode,
       laceStudioMode: s.laceStudioMode,
       laceDnaLocks: s.laceDnaLocks,
+      rollFreeformGene: s.rollFreeformGene,
       setActiveTool: s.setActiveTool,
       setHandPanActive: s.setHandPanActive,
       setLayerDrawerOpen: s.setLayerDrawerOpen,
@@ -949,27 +947,40 @@ export const FloatingDock = memo(function FloatingDock({
           >
             Lock DNA Genes
           </div>
-          {DNA_GENE_LABELS.map((gene) => {
-            const locked = laceDnaLocks[gene.id];
+          {GENE_KEYS.map((gene: GeneKey) => {
+            const locked = laceDnaLocks[gene];
             return (
-              <button
-                key={gene.id}
-                type="button"
-                onClick={() => toggleLaceDnaLock(gene.id)}
+              <div
+                key={gene}
                 style={{
                   backgroundColor: locked ? 'var(--accent-subtle)' : 'transparent',
                   color: locked ? 'var(--text-primary)' : 'var(--text-secondary)',
                   borderRadius: '10px',
                 }}
-                className="ui-control flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
+                className="flex items-center justify-between px-1.5 py-0.5 hover:bg-[var(--bg-control-hover)]"
               >
-                <span className="font-medium">{gene.label}</span>
-                {locked ? (
-                  <Lock size={13} strokeWidth={1.7} style={{ color: 'var(--accent)' }} />
-                ) : (
-                  <Unlock size={13} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => toggleLaceDnaLock(gene)}
+                  className="ui-control flex flex-1 items-center gap-2 px-1 py-1 text-left"
+                >
+                  {locked ? (
+                    <Lock size={12} strokeWidth={1.7} style={{ color: 'var(--accent)' }} />
+                  ) : (
+                    <Unlock size={12} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
+                  )}
+                  <span className="font-medium">{GENE_LABELS[gene].full}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Roll ${GENE_LABELS[gene].full}`}
+                  onClick={() => rollFreeformGene(gene)}
+                  style={{ color: 'var(--text-secondary)' }}
+                  className="ui-control rounded-full p-1 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+                >
+                  <Dices size={12} strokeWidth={1.6} />
+                </button>
+              </div>
             );
           })}
         </SpringPresence>

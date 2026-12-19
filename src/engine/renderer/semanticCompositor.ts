@@ -20,6 +20,8 @@ import {
   identityMatrix,
   multiplyMatrix,
   padBBox,
+  rotateMatrix,
+  scaleMatrix,
   transformBBox,
   translateMatrix,
   type BBox,
@@ -235,7 +237,16 @@ export class SemanticCompositor {
 
       if (geo.layers && geo.layers.length > 0) {
         for (const subLayer of geo.layers) {
-          if (subLayer.subPaths.length === 0) continue;
+          const symDef =
+            subLayer.sourceSymbolId && geo.symbolDefs
+              ? geo.symbolDefs[subLayer.sourceSymbolId]
+              : undefined;
+          const isInstanced = Boolean(
+            symDef && subLayer.symbolInstances && subLayer.symbolInstances.length > 0,
+          );
+          const effectiveSubPaths = isInstanced ? symDef!.subPaths : subLayer.subPaths;
+          if (effectiveSubPaths.length === 0) continue;
+
           const subPad =
             (subLayer.strokeEnabled
               ? computeStyleStrokePad(
@@ -249,7 +260,34 @@ export class SemanticCompositor {
                   subLayer.strokeWidth,
                 )
               : 0) + (subLayer.knockoutGapPx ?? sem.knockoutGapPx);
-          const subMatrices = nodeMatricesForBox(computeEvaluatedBBox(subLayer.subPaths, subPad));
+          const localSubBox = computeEvaluatedBBox(effectiveSubPaths, subPad);
+
+          let subMatrices: Mat2D[];
+          if (isInstanced && subLayer.symbolInstances) {
+            subMatrices = [];
+            for (const inst of subLayer.symbolInstances) {
+              const instLocal = multiplyMatrix(
+                translateMatrix(inst.x, inst.y),
+                multiplyMatrix(rotateMatrix(inst.rotation), scaleMatrix(inst.scaleX, inst.scaleY)),
+              );
+              const instNode = multiplyMatrix(nodeWorld, instLocal);
+              for (const symM of symMatrices) {
+                const combined = multiplyMatrix(symM, instNode);
+                const symBox = transformBBox(localSubBox, combined);
+                const wraps = getWrapOffsets(symBox, doc.symmetry.mode, doc.tileWidth, doc.tileHeight);
+                for (const wOff of wraps) {
+                  subMatrices.push(
+                    multiplyMatrix(
+                      translateMatrix(wOff.x + offsetTileX, wOff.y + offsetTileY),
+                      combined,
+                    ),
+                  );
+                }
+              }
+            }
+          } else {
+            subMatrices = nodeMatricesForBox(localSubBox);
+          }
           if (subMatrices.length === 0) continue;
 
           const role: LayerRole = nodeIsHole
@@ -277,6 +315,9 @@ export class SemanticCompositor {
                   : sem.punchThroughFond)
               : false;
           const maskColor = toMaskColor(subLayer.elevation, subLayer.threadRoundness);
+          const symbolCacheKey = isInstanced && subLayer.sourceSymbolId
+            ? `${subLayer.sourceSymbolId}|${subLayer.fillEnabled ? subLayer.fillColor : 'nf'}|${(subLayer.fillOpacity ?? 1).toFixed(2)}|${subLayer.strokeEnabled ? `${subLayer.strokeColor}:${subLayer.strokeWidth.toFixed(2)}` : 'ns'}|${subLayer.elevation.toFixed(2)}|${subLayer.threadRoundness.toFixed(2)}`
+            : undefined;
 
           items.push({
             role,
@@ -284,7 +325,9 @@ export class SemanticCompositor {
             knockoutGapPx,
             punchThroughFond,
             booleanOp: effectiveOp,
-            subPaths: subLayer.subPaths,
+            subPaths: effectiveSubPaths,
+            symbolCacheKey,
+            symbolLocalBBox: symbolCacheKey ? localSubBox : undefined,
             styleOpts: {
               baseAlpha: node.style.opacity * subLayer.opacity,
               booleanOp: role === 'hole' && subLayer.strokeEnabled && subLayer.strokeWidth > 0

@@ -15,6 +15,8 @@ export type CanonicalV7Pattern2DId =
   | 'pat2d-swiss-eyelet';
 
 export type CanonicalLaceShuiArchetypeId =
+  | 'freeform-trim-1d'
+  | 'freeform-pattern-2d'
   | CanonicalV7Trim1DId
   | CanonicalV7Pattern2DId
   | 'raschel-floral-lotus'
@@ -34,6 +36,8 @@ export interface PresetDomainMeta {
 }
 
 const ARCHETYPE_ALIASES: Record<LaceShuiArchetypeId, CanonicalLaceShuiArchetypeId> = {
+  'freeform-trim-1d': 'freeform-trim-1d',
+  'freeform-pattern-2d': 'freeform-pattern-2d',
   'trim-spoked-wheel': 'trim-spoked-wheel',
   'trim-scalloped-shell': 'trim-scalloped-shell',
   'trim-double-rail-vine': 'trim-double-rail-vine',
@@ -312,7 +316,49 @@ export const LACE_SHUI_ARCHETYPES: ArchetypePreset[] = [
   },
 ];
 
+const FREEFORM_PRESETS: ArchetypePreset[] = [
+  {
+    id: 'freeform-trim-1d',
+    name: 'Freeform 1D Trim',
+    subtitle: 'Seed-driven 7-gene scalloped lace trim with parametric species',
+    defaults: {
+      archetype: 'freeform-trim-1d',
+      archCount: 3,
+      archPointiness: 1.0,
+      floralDensity: 0.55,
+      vineComplexity: 0.6,
+      bridgeTulleMix: 0.65,
+      threadWeight: 1.0,
+      organicImperfection: 0.45,
+      fondMeshScale: 24,
+      knockoutGapPx: 1.5,
+      flowAlignedHatch: true,
+      openworkHoles: true,
+    },
+  },
+  {
+    id: 'freeform-pattern-2d',
+    name: 'Freeform 2D All-Over',
+    subtitle: 'Seed-driven 7-gene seamless 2D pattern with symbol instancing',
+    defaults: {
+      archetype: 'freeform-pattern-2d',
+      archCount: 2,
+      archPointiness: 1.0,
+      floralDensity: 0.55,
+      vineComplexity: 0.6,
+      bridgeTulleMix: 0.72,
+      threadWeight: 1.0,
+      organicImperfection: 0.45,
+      fondMeshScale: 26,
+      knockoutGapPx: 1.5,
+      flowAlignedHatch: true,
+      openworkHoles: true,
+    },
+  },
+];
+
 const ALL_PRESETS: ArchetypePreset[] = [
+  ...FREEFORM_PRESETS,
   ...V7_TRIM1D_PRESETS,
   ...V7_PATTERN2D_PRESETS,
   ...LACE_SHUI_ARCHETYPES,
@@ -322,6 +368,26 @@ export function getPresetDomainMeta(id: LaceShuiArchetypeId): PresetDomainMeta {
   const canonical = normalizeArchetypeId(id);
   const preset = ALL_PRESETS.find((p) => p.id === canonical) ?? V7_TRIM1D_PRESETS[4];
   switch (canonical) {
+    case 'freeform-trim-1d':
+      return {
+        domain: 'trim-1d',
+        tileWidth: 1024,
+        tileHeight: 512,
+        defaultSymmetryMode: 'frieze-p1',
+        name: preset.name,
+        subtitle: preset.subtitle,
+        isV7: true,
+      };
+    case 'freeform-pattern-2d':
+      return {
+        domain: 'pattern-2d',
+        tileWidth: 1024,
+        tileHeight: 1024,
+        defaultSymmetryMode: 'wall-p2mm',
+        name: preset.name,
+        subtitle: preset.subtitle,
+        isV7: true,
+      };
     case 'pat2d-chantilly-ogee':
       return {
         domain: 'pattern-2d',

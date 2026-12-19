@@ -1,6 +1,7 @@
 import { get, set } from 'idb-keyval';
 import type { DocumentStore } from './documentStore';
 import { normalizeArchetypeId } from '../procedural/laceShui/presets';
+import { sanitizeFreeformRecipe } from '../procedural/freeform/genome';
 import {
   createDefaultBotanicalExtractionParams,
   createDefaultPBRConfig,
@@ -86,6 +87,9 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
             typeof rawNode.params.openworkHoles === 'boolean'
               ? rawNode.params.openworkHoles
               : true,
+          freeformRecipe: rawNode.params.freeformRecipe
+            ? sanitizeFreeformRecipe(rawNode.params.freeformRecipe)
+            : undefined,
         },
       };
     } else if (rawNode.type === 'botanical-motif') {

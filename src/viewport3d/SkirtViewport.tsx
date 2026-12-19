@@ -81,6 +81,7 @@ export function SkirtViewport({
   } | null>(null);
   const [modelError, setModelError] = useState<string | null>(null);
 
+  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
   const channel = useAppStore((s) => s.viewport.viewport3DChannel);
   const cameraPreset = useAppStore((s) => s.viewport.camera3DPreset ?? 'front-full');
   const studioTheme: StudioThemeId = useAppStore((s) => s.viewport.studioTheme ?? 'bright');
@@ -773,7 +774,7 @@ export function SkirtViewport({
       onDrop={handleDropModel}
     >
       {/* Single-Row 32px Viewport Header (SPEC_V4 §3.3) */}
-      {!compact && (
+      {!compact && workspaceMode !== '3d-lookdev' && (
         <div
           data-testid="viewport-3d-header"
           style={{

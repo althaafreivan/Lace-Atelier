@@ -165,4 +165,16 @@ describe('V8 UI Hygiene & GPU-Only Motion Guardrails', () => {
     expect(appShell).toContain('TopCapsuleBar');
     expect(appShell).toContain('BotanicalHeroViewport');
   });
+
+  it('enforces Phase 5 Freeform Seed UI wiring and selectable DNA code', () => {
+    const laceDrawer = readFileSync(join(UI_ROOT, 'LaceShuiDrawer.tsx'), 'utf8');
+    const floatingDock = readFileSync(join(UI_ROOT, 'chrome', 'FloatingDock.tsx'), 'utf8');
+    expect(laceDrawer).toContain('Freeform Seed');
+    expect(laceDrawer).toContain('Curated Presets');
+    expect(laceDrawer).toContain('data-selectable-text="true"');
+    expect(laceDrawer).toContain('freeform-dna-code');
+    expect(laceDrawer).toContain('GENE_KEYS');
+    expect(floatingDock).toContain('GENE_KEYS');
+    expect(floatingDock).toContain('rollFreeformGene');
+  });
 });

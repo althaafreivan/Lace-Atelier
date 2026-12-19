@@ -4,10 +4,15 @@ import type {
   FillPattern,
   LayerRole,
   StrokeAlign,
+  SymbolDef,
   Vec2,
 } from '../../document/schema';
+import type { FreeformRecipe } from '../freeform/genome';
 
 export type LaceShuiArchetypeId =
+  // V8 Freeform Seed-Driven Engine
+  | 'freeform-trim-1d'
+  | 'freeform-pattern-2d'
   // V7 Dual-Domain 1D Trim Presets (trim1d/)
   | 'trim-spoked-wheel'
   | 'trim-scalloped-shell'
@@ -57,6 +62,8 @@ export interface LaceShuiParams {
   flowAlignedHatch?: boolean;
   /** V7 toggle openwork eyelet/vein hole cutouts (default true) */
   openworkHoles?: boolean;
+  /** V8 Freeform Seed-Driven DNA recipe (used when archetype is freeform-*) */
+  freeformRecipe?: FreeformRecipe;
 }
 
 export interface ArchetypePreset {
@@ -109,6 +116,15 @@ export interface GeneratedSubLayer {
   doubleOutlineWidth?: number;
   opacity: number;
   subPaths: Array<{ closed: boolean; anchors: BezierAnchor[] }>;
+  /** V8 optional symbol instancing reference resolved against GeneratedLayerSet.symbolDefs */
+  sourceSymbolId?: string;
+  symbolInstances?: Array<{
+    x: number;
+    y: number;
+    rotation: number;
+    scaleX: number;
+    scaleY: number;
+  }>;
 }
 
 export interface FanPetalSpec {
@@ -159,6 +175,16 @@ export interface GeneratedLayerSet {
   tileHeight: number;
   frame: SilhouetteFrame;
   layers: GeneratedSubLayer[];
+  symbolDefs?: Record<string, SymbolDef>;
+  freeformMeta?: {
+    speciesTag: string;
+    structureKind: string;
+    symmetryMode: string;
+    tasteScore: number;
+    coverage: number;
+    anchorCount: number;
+    attemptCount: number;
+  };
   stats: {
     generationMs: number;
     bridgeCount: number;

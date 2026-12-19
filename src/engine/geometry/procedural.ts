@@ -39,6 +39,8 @@ export interface EvaluatedGeometry {
   overrideStrokeWidth?: number;
   /** Multi-layer evaluated output (used by ProceduralLaceShuiNode) */
   layers?: GeneratedSubLayer[];
+  /** Optional symbol definitions referenced by instanced GeneratedSubLayers */
+  symbolDefs?: Record<string, SymbolDef>;
   /** Optional simplified silhouette polygons used for fast instanced knockout */
   knockoutSilhouettePolys?: Vec2[][];
 }
@@ -51,7 +53,11 @@ export function flattenEvaluatedSubPaths(geo: EvaluatedGeometry): SubPathData[] 
   ];
   if (geo.layers) {
     for (const layer of geo.layers) {
-      out.push(...layer.subPaths);
+      if (layer.subPaths.length > 0) {
+        out.push(...layer.subPaths);
+      } else if (layer.sourceSymbolId && geo.symbolDefs?.[layer.sourceSymbolId]) {
+        out.push(...geo.symbolDefs[layer.sourceSymbolId].subPaths);
+      }
     }
   }
   return out;
@@ -618,6 +624,7 @@ export function evaluateNodeGeometry(
       return {
         subPaths: [],
         layers: layerSet.layers,
+        symbolDefs: layerSet.symbolDefs,
       };
     }
     case 'botanical-motif': {

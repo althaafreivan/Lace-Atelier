@@ -1,3 +1,4 @@
+import { GENE_KEYS, GENE_LABELS, type GeneKey } from '../../engine/procedural/freeform/genome';
 import type { ArrangeDirection } from '../../engine/input/shortcutManager';
 import type {
   LayerRole,
@@ -146,6 +147,8 @@ export interface ContextMenuActionContext {
   bakeLaceStudio: () => void;
   copySeedDna: () => void;
   exportCleanSvg: () => void;
+  dnaLocks?: Record<GeneKey, boolean>;
+  toggleDnaLock?: (gene: GeneKey) => void;
 
   // Botanical Studio actions
   botanicalToggleCompare: () => void;
@@ -359,6 +362,19 @@ export function buildContextMenuItems(
   if (target.kind === 'lace-studio') {
     return [
       { kind: 'action', id: 'lace-roll', label: 'Roll Seed', icon: 'dice', shortcut: 'R', action: ctx.rollSeed },
+      {
+        kind: 'submenu',
+        id: 'lace-dna-locks',
+        label: 'Lock / Unlock DNA',
+        icon: 'lock',
+        items: GENE_KEYS.map((gene) => ({
+          kind: 'action' as const,
+          id: `dna-${gene}`,
+          label: GENE_LABELS[gene].full,
+          checked: Boolean(ctx.dnaLocks?.[gene]),
+          action: () => ctx.toggleDnaLock?.(gene),
+        })),
+      },
       { kind: 'action', id: 'lace-offset', label: 'Toggle Offset 50%', icon: 'split', shortcut: 'O', checked: ctx.seamOffset50, action: ctx.toggleOffset50 },
       {
         kind: 'submenu',

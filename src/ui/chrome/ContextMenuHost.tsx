@@ -42,6 +42,7 @@ import {
 } from '../../engine/document/schema';
 import { sanitizeProjectFilename, triggerBrowserDownload } from '../../export/exportManager';
 import { exportCleanClippedSvg } from '../../export/svgExporter';
+import { encodeFreeformDNA } from '../../engine/procedural/freeform/genome';
 import { documentStore, useAppStore } from '../../store/useAppStore';
 import {
   buildContextMenuItems,
@@ -343,9 +344,16 @@ export const ContextMenuHost = memo(function ContextMenuHost({
         st.bakeLaceShuiToLayers();
         st.showToast('Baked to editable layers', 'success');
       },
+      dnaLocks: st.laceDnaLocks,
+      toggleDnaLock: (gene) => st.toggleLaceDnaLock(gene),
       copySeedDna: () => {
         const p = st.laceShuiParams;
-        const code = `${p.archetype}:${p.seed}`;
+        const code =
+          st.laceStudioMode === 'freeform'
+            ? encodeFreeformDNA(st.freeformRecipe)
+            : p.freeformRecipe
+              ? encodeFreeformDNA(p.freeformRecipe)
+              : `${p.archetype}:${p.seed}`;
         if (typeof navigator !== 'undefined' && navigator.clipboard) {
           void navigator.clipboard.writeText(code).catch((err) => {
             console.warn('Clipboard copy failed:', err);

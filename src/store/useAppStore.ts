@@ -76,11 +76,19 @@ import {
   generateLaceShuiLayers,
 } from '../engine/procedural/laceShui/laceShuiEngine';
 import type { GeneratedSubLayer, LaceShuiArchetypeId, LaceShuiParams } from '../engine/procedural/laceShui/grammarTypes';
-import { nextDeterministicSeed } from '../engine/procedural/shared/prng';
+import {
+  createFreeformRecipe,
+  decodeFreeformDNA,
+  getFreeformSymmetryMode,
+  rollSingleGene,
+  rollUnlockedGenes,
+  setMasterSeedPreservingLocks,
+  toggleGeneLock,
+  type FreeformRecipe,
+  type GeneKey,
+} from '../engine/procedural/freeform/genome';
 import type { SynthesizedLaceScene } from '../engine/botanical/imageToLace';
 import {
-  V7_PATTERN2D_PRESETS,
-  V7_TRIM1D_PRESETS,
   createDefaultLaceShuiParams,
   getArchetypePreset,
   getPresetDomainMeta,
@@ -96,6 +104,7 @@ import {
 } from '../engine/procedural/laceComposer';
 
 const initialLaceShuiParams = createDefaultLaceShuiParams('trim-raschel-lotus', 4208);
+const initialFreeformRecipe: FreeformRecipe = createFreeformRecipe(4208, 'trim-1d');
 
 function buildStarterLaceShuiDocument(params: LaceShuiParams = initialLaceShuiParams) {
   const preset = getArchetypePreset(params.archetype);
@@ -152,11 +161,12 @@ interface AppStoreState extends DocumentStoreSnapshot {
   inlineRenameNodeId: NodeId | null;
   internalClipboardJson: string | null;
 
-  // V8 Phase 4 Canvas-First UI ephemeral state (outside Undo stack)
+  // V8 Phase 4/5 Canvas-First UI & Freeform Seed state (outside Undo stack)
   showRulers: boolean;
   handPanActive: boolean;
   laceStudioMode: 'curated' | 'freeform';
-  laceDnaLocks: Record<'structure' | 'motif' | 'rhythm' | 'ground' | 'edge', boolean>;
+  freeformRecipe: FreeformRecipe;
+  laceDnaLocks: Record<GeneKey, boolean>;
 
   openContextMenu: (menu: ContextMenuState) => void;
   closeContextMenu: () => void;
@@ -168,7 +178,10 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setShowRulers: (show: boolean) => void;
   setHandPanActive: (active: boolean) => void;
   setLaceStudioMode: (mode: 'curated' | 'freeform') => void;
-  toggleLaceDnaLock: (gene: 'structure' | 'motif' | 'rhythm' | 'ground' | 'edge') => void;
+  toggleLaceDnaLock: (gene: GeneKey) => void;
+  rollFreeformGene: (gene: GeneKey) => void;
+  updateFreeformRecipe: (partial: Partial<Pick<FreeformRecipe, 'seed' | 'density' | 'organicImperfection' | 'complexity' | 'openworkRatio'>>) => void;
+  applyFreeformDnaCode: (code: string) => boolean;
 
   // V8 Phase 2 Scoped interaction & clipboard actions
   selectAllVisibleUnlocked: () => NodeId[];
@@ -411,13 +424,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   showRulers: false,
   handPanActive: false,
-  laceStudioMode: 'curated',
+  laceStudioMode: 'freeform',
+  freeformRecipe: initialFreeformRecipe,
   laceDnaLocks: {
+    symmetry: false,
     structure: false,
-    motif: false,
+    motifSpecies: false,
     rhythm: false,
-    ground: false,
+    groundNet: false,
     edge: false,
+    artisan: false,
   },
 
   openContextMenu: (contextMenu) => set({ contextMenu }),
@@ -438,14 +454,257 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setInlineRenameNodeId: (inlineRenameNodeId) => set({ inlineRenameNodeId }),
   setShowRulers: (showRulers) => set({ showRulers }),
   setHandPanActive: (handPanActive) => set({ handPanActive }),
-  setLaceStudioMode: (laceStudioMode) => set({ laceStudioMode }),
+  setLaceStudioMode: (laceStudioMode) => {
+    set({ laceStudioMode });
+    if (!get().laceShuiOpen) return;
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const curDomain = resolvePatternDomain(doc);
+    if (laceStudioMode === 'freeform') {
+      const curRecipe = get().freeformRecipe;
+      const nextRecipe: FreeformRecipe =
+        curRecipe.domain === curDomain
+          ? curRecipe
+          : createFreeformRecipe(curRecipe.seed, curDomain, {
+              lockedGenes: curRecipe.lockedGenes,
+              geneSeeds: curRecipe.geneSeeds,
+              density: curRecipe.density,
+              organicImperfection: curRecipe.organicImperfection,
+              complexity: curRecipe.complexity,
+              openworkRatio: curRecipe.openworkRatio,
+            });
+      const archetype: LaceShuiArchetypeId =
+        curDomain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+      const base = createDefaultLaceShuiParams(archetype, nextRecipe.seed);
+      const nextParams: LaceShuiParams = {
+        ...base,
+        floralDensity: nextRecipe.density,
+        organicImperfection: nextRecipe.organicImperfection,
+        vineComplexity: nextRecipe.complexity,
+        freeformRecipe: nextRecipe,
+      };
+      const symMode = getFreeformSymmetryMode(nextRecipe);
+      const symDefaults = createDefaultSymmetryConfig(symMode);
+      const targetId = createNodeId('laceshui');
+      set({ freeformRecipe: nextRecipe, laceShuiParams: nextParams });
+      documentStore.execute(
+        'Switch to Freeform Seed Mode',
+        sel,
+        (draft) => {
+          draft.name = curDomain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim';
+          draft.patternDomain = curDomain;
+          draft.tileWidth = 1024;
+          draft.tileHeight = curDomain === 'pattern-2d' ? 1024 : 512;
+          draft.symmetry.mode = symMode;
+          draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+          draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+          const freshNode = createProceduralLaceShuiNode(nextParams, curDomain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim');
+          freshNode.id = targetId;
+          draft.nodes = { [targetId]: freshNode };
+          draft.rootIds = [targetId];
+          draft.symbolDefs = {};
+        },
+        [targetId],
+      );
+      set((state) => ({
+        fitRequestNonce: state.fitRequestNonce + 1,
+        ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+      }));
+    } else {
+      const presetId: LaceShuiArchetypeId =
+        curDomain === 'pattern-2d' ? 'pat2d-baroque-damask' : 'trim-raschel-lotus';
+      get().selectLaceShuiArchetype(presetId, 'replace');
+    }
+  },
   toggleLaceDnaLock: (gene) =>
-    set((state) => ({
-      laceDnaLocks: {
-        ...state.laceDnaLocks,
-        [gene]: !state.laceDnaLocks[gene],
+    set((state) => {
+      const nextRecipe = toggleGeneLock(state.freeformRecipe, gene);
+      const nextLocks = {
+        symmetry: Boolean(nextRecipe.lockedGenes.symmetry),
+        structure: Boolean(nextRecipe.lockedGenes.structure),
+        motifSpecies: Boolean(nextRecipe.lockedGenes.motifSpecies),
+        rhythm: Boolean(nextRecipe.lockedGenes.rhythm),
+        groundNet: Boolean(nextRecipe.lockedGenes.groundNet),
+        edge: Boolean(nextRecipe.lockedGenes.edge),
+        artisan: Boolean(nextRecipe.lockedGenes.artisan),
+      };
+      const nextParams =
+        state.laceShuiParams.archetype === 'freeform-trim-1d' ||
+        state.laceShuiParams.archetype === 'freeform-pattern-2d'
+          ? { ...state.laceShuiParams, freeformRecipe: nextRecipe }
+          : state.laceShuiParams;
+      return { freeformRecipe: nextRecipe, laceDnaLocks: nextLocks, laceShuiParams: nextParams };
+    }),
+  rollFreeformGene: (gene) => {
+    const curRecipe = get().freeformRecipe;
+    const nextRecipe = rollSingleGene(curRecipe, gene);
+    const archetype: LaceShuiArchetypeId =
+      nextRecipe.domain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+    const base =
+      get().laceShuiParams.archetype === archetype
+        ? get().laceShuiParams
+        : createDefaultLaceShuiParams(archetype, nextRecipe.seed);
+    const nextParams: LaceShuiParams = {
+      ...base,
+      archetype,
+      seed: nextRecipe.seed,
+      floralDensity: nextRecipe.density,
+      organicImperfection: nextRecipe.organicImperfection,
+      vineComplexity: nextRecipe.complexity,
+      freeformRecipe: nextRecipe,
+    };
+    const symMode = getFreeformSymmetryMode(nextRecipe);
+    const symDefaults = createDefaultSymmetryConfig(symMode);
+    set({ laceStudioMode: 'freeform', freeformRecipe: nextRecipe, laceShuiParams: nextParams });
+
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find((n) => n.type === 'procedural-laceshui');
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    documentStore.execute(
+      `Roll DNA Gene: ${gene}`,
+      sel,
+      (draft) => {
+        draft.patternDomain = nextRecipe.domain;
+        draft.tileWidth = 1024;
+        draft.tileHeight = nextRecipe.domain === 'pattern-2d' ? 1024 : 512;
+        draft.symmetry.mode = symMode;
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const cur = draft.nodes[targetId];
+        if (cur && cur.type === 'procedural-laceshui') {
+          cur.params = { ...nextParams };
+        } else {
+          const freshNode = createProceduralLaceShuiNode(nextParams, nextRecipe.domain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim');
+          freshNode.id = targetId;
+          draft.nodes[targetId] = freshNode;
+          draft.rootIds.push(targetId);
+        }
       },
-    })),
+      [targetId],
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+    }));
+  },
+  updateFreeformRecipe: (partial) => {
+    const curRecipe = get().freeformRecipe;
+    const nextRecipeBase =
+      typeof partial.seed === 'number' && Number.isFinite(partial.seed)
+        ? setMasterSeedPreservingLocks(curRecipe, partial.seed)
+        : curRecipe;
+    const clamp01 = (v: number | undefined, fb: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : fb;
+    const nextRecipe: FreeformRecipe = {
+      ...nextRecipeBase,
+      density: clamp01(partial.density, nextRecipeBase.density),
+      organicImperfection: clamp01(partial.organicImperfection, nextRecipeBase.organicImperfection),
+      complexity: clamp01(partial.complexity, nextRecipeBase.complexity),
+      openworkRatio: clamp01(partial.openworkRatio, nextRecipeBase.openworkRatio),
+    };
+    const archetype: LaceShuiArchetypeId =
+      nextRecipe.domain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+    const base =
+      get().laceShuiParams.archetype === archetype
+        ? get().laceShuiParams
+        : createDefaultLaceShuiParams(archetype, nextRecipe.seed);
+    const nextParams: LaceShuiParams = {
+      ...base,
+      archetype,
+      seed: nextRecipe.seed,
+      floralDensity: nextRecipe.density,
+      organicImperfection: nextRecipe.organicImperfection,
+      vineComplexity: nextRecipe.complexity,
+      freeformRecipe: nextRecipe,
+    };
+    const symMode = getFreeformSymmetryMode(nextRecipe);
+    const symDefaults = createDefaultSymmetryConfig(symMode);
+    set({ laceStudioMode: 'freeform', freeformRecipe: nextRecipe, laceShuiParams: nextParams });
+
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const existingLs = Object.values(doc.nodes).find((n) => n.type === 'procedural-laceshui');
+    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const mutate = (draft: Draft<DocumentState>) => {
+      draft.patternDomain = nextRecipe.domain;
+      draft.symmetry.mode = symMode;
+      draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+      draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+      const cur = draft.nodes[targetId];
+      if (cur && cur.type === 'procedural-laceshui') {
+        cur.params = { ...nextParams };
+      } else {
+        const freshNode = createProceduralLaceShuiNode(nextParams, nextRecipe.domain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim');
+        freshNode.id = targetId;
+        draft.nodes[targetId] = freshNode;
+        draft.rootIds.push(targetId);
+      }
+    };
+    if (documentStore.getHistoryManager().isTransactionActive()) {
+      documentStore.updateDraft(mutate);
+    } else {
+      documentStore.execute('Update Freeform Recipe', sel, mutate, [targetId], 'laceshui:freeform');
+    }
+  },
+  applyFreeformDnaCode: (code) => {
+    const decoded = decodeFreeformDNA(code);
+    if (!decoded) return false;
+    const archetype: LaceShuiArchetypeId =
+      decoded.domain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+    const base = createDefaultLaceShuiParams(archetype, decoded.seed);
+    const nextParams: LaceShuiParams = {
+      ...base,
+      floralDensity: decoded.density,
+      organicImperfection: decoded.organicImperfection,
+      vineComplexity: decoded.complexity,
+      freeformRecipe: decoded,
+    };
+    const nextLocks = {
+      symmetry: Boolean(decoded.lockedGenes.symmetry),
+      structure: Boolean(decoded.lockedGenes.structure),
+      motifSpecies: Boolean(decoded.lockedGenes.motifSpecies),
+      rhythm: Boolean(decoded.lockedGenes.rhythm),
+      groundNet: Boolean(decoded.lockedGenes.groundNet),
+      edge: Boolean(decoded.lockedGenes.edge),
+      artisan: Boolean(decoded.lockedGenes.artisan),
+    };
+    const symMode = getFreeformSymmetryMode(decoded);
+    const symDefaults = createDefaultSymmetryConfig(symMode);
+    const targetId = createNodeId('laceshui');
+    const sel = get().ephemeral.selectedIds;
+    set({
+      laceStudioMode: 'freeform',
+      freeformRecipe: decoded,
+      laceDnaLocks: nextLocks,
+      laceShuiParams: nextParams,
+    });
+    documentStore.execute(
+      `Apply Seed DNA #${decoded.seed}`,
+      sel,
+      (draft) => {
+        draft.patternDomain = decoded.domain;
+        draft.tileWidth = 1024;
+        draft.tileHeight = decoded.domain === 'pattern-2d' ? 1024 : 512;
+        draft.symmetry.mode = symMode;
+        draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+        draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+        const freshNode = createProceduralLaceShuiNode(
+          nextParams,
+          decoded.domain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim',
+        );
+        freshNode.id = targetId;
+        draft.nodes = { [targetId]: freshNode };
+        draft.rootIds = [targetId];
+        draft.symbolDefs = {};
+      },
+      [targetId],
+    );
+    set((state) => ({
+      fitRequestNonce: state.fitRequestNonce + 1,
+      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+    }));
+    return true;
+  },
 
   selectAllVisibleUnlocked: () => {
     const doc = documentStore.getDocument();
@@ -1015,6 +1274,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const existingLs = Object.values(doc.nodes).find(
       (n) => n.type === 'procedural-laceshui',
     );
+    const shouldSyncFreeform =
+      open &&
+      get().laceStudioMode === 'freeform' &&
+      doc.rootIds.length === 1 &&
+      existingLs?.type === 'procedural-laceshui' &&
+      existingLs.params.archetype !== 'freeform-trim-1d' &&
+      existingLs.params.archetype !== 'freeform-pattern-2d';
+
     set((state) => ({
       laceShuiOpen: open,
       botanicalOpen: open ? false : state.botanicalOpen,
@@ -1033,6 +1300,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           ? { ...existingLs.params }
           : state.laceShuiParams,
     }));
+
+    if (shouldSyncFreeform) {
+      get().setLaceStudioMode('freeform');
+    }
   },
 
   setBotanicalOpen: (open) => {
@@ -1341,47 +1612,66 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   rollLaceShuiSeed: () => {
-    const curParams = get().laceShuiParams;
     const mode = get().laceStudioMode;
-    const locks = get().laceDnaLocks;
-    const nextSeed = nextDeterministicSeed(curParams.seed);
-    let next: LaceShuiParams = { ...curParams, seed: nextSeed };
-
     if (mode === 'freeform') {
-      const sStruct = nextDeterministicSeed(nextSeed ^ 0x1357);
-      const sRhythm = nextDeterministicSeed(nextSeed ^ 0x2468);
-      const sMotif = nextDeterministicSeed(nextSeed ^ 0x369b);
-      const sGround = nextDeterministicSeed(nextSeed ^ 0x48ac);
-      const sEdge = nextDeterministicSeed(nextSeed ^ 0x5adf);
-      const curMeta = getPresetDomainMeta(curParams.archetype);
+      const nextRecipe = rollUnlockedGenes(get().freeformRecipe);
+      const archetype: LaceShuiArchetypeId =
+        nextRecipe.domain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+      const base =
+        get().laceShuiParams.archetype === archetype
+          ? get().laceShuiParams
+          : createDefaultLaceShuiParams(archetype, nextRecipe.seed);
+      const nextParams: LaceShuiParams = {
+        ...base,
+        archetype,
+        seed: nextRecipe.seed,
+        floralDensity: nextRecipe.density,
+        organicImperfection: nextRecipe.organicImperfection,
+        vineComplexity: nextRecipe.complexity,
+        freeformRecipe: nextRecipe,
+      };
+      const symMode = getFreeformSymmetryMode(nextRecipe);
+      const symDefaults = createDefaultSymmetryConfig(symMode);
+      set({ freeformRecipe: nextRecipe, laceShuiParams: nextParams });
 
-      if (!locks.structure) {
-        const pool =
-          curMeta.domain === 'pattern-2d' ? V7_PATTERN2D_PRESETS : V7_TRIM1D_PRESETS;
-        if (pool.length > 0) {
-          next.archetype = pool[sStruct % pool.length].id;
-        }
-      }
-      if (!locks.rhythm) {
-        next.archCount =
-          curMeta.domain === 'pattern-2d'
-            ? 1 + (sRhythm % 4)
-            : 2 + (sRhythm % 6);
-      }
-      if (!locks.motif) {
-        next.floralDensity = Math.round((0.35 + ((sMotif % 65) / 100)) * 100) / 100;
-        next.organicImperfection = Math.round((0.2 + ((sMotif % 70) / 100)) * 100) / 100;
-      }
-      if (!locks.ground) {
-        next.fondMeshScale = 14 + (sGround % 31);
-        next.knockoutGapPx = Math.round(((sGround % 7) * 0.5) * 10) / 10;
-      }
-      if (!locks.edge) {
-        next.openworkHoles = (sEdge & 1) === 0;
-        next.flowAlignedHatch = (sEdge & 2) === 0;
-      }
+      const doc = documentStore.getDocument();
+      const sel = get().ephemeral.selectedIds;
+      const existingLs = Object.values(doc.nodes).find((n) => n.type === 'procedural-laceshui');
+      const targetId = existingLs?.id ?? createNodeId('laceshui');
+      documentStore.execute(
+        `Roll Freeform Seed #${nextRecipe.seed}`,
+        sel,
+        (draft) => {
+          draft.patternDomain = nextRecipe.domain;
+          draft.tileWidth = 1024;
+          draft.tileHeight = nextRecipe.domain === 'pattern-2d' ? 1024 : 512;
+          draft.symmetry.mode = symMode;
+          draft.symmetry.previewTilesX = symDefaults.previewTilesX;
+          draft.symmetry.previewTilesY = symDefaults.previewTilesY;
+          const cur = draft.nodes[targetId];
+          if (cur && cur.type === 'procedural-laceshui') {
+            cur.params = { ...nextParams };
+          } else {
+            const freshNode = createProceduralLaceShuiNode(
+              nextParams,
+              nextRecipe.domain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim',
+            );
+            freshNode.id = targetId;
+            draft.nodes[targetId] = freshNode;
+            draft.rootIds.push(targetId);
+          }
+        },
+        [targetId],
+      );
+      set((state) => ({
+        ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+      }));
+      return;
     }
 
+    const curParams = get().laceShuiParams;
+    const nextSeed = ((curParams.seed * 1664525 + 1013904223) >>> 0) % 990000 + 1000;
+    const next: LaceShuiParams = { ...curParams, seed: nextSeed };
     const meta = getPresetDomainMeta(next.archetype);
     set({ laceShuiParams: next });
 
@@ -1497,7 +1787,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     const params = existingLs ? existingLs.params : get().laceShuiParams;
     const layerSet = generateLaceShuiLayers(params, doc.tileWidth, doc.tileHeight);
-    const { group, semanticGroups, children } = bakeLaceShuiToGroup(
+    const { group, semanticGroups, children, symbolDefs } = bakeLaceShuiToGroup(
       layerSet,
       existingLs ? existingLs.transform : undefined,
       existingLs ? `${existingLs.name} (Baked)` : undefined,
@@ -1507,6 +1797,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       'Bake Lace-Shui to Editable Layers',
       sel,
       (draft) => {
+        if (Object.keys(symbolDefs).length > 0) {
+          draft.symbolDefs = { ...(draft.symbolDefs ?? {}), ...symbolDefs };
+        }
         if (existingLs) {
           const idx = draft.rootIds.indexOf(existingLs.id);
           delete draft.nodes[existingLs.id];
@@ -2277,7 +2570,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
               : 'frieze-p1m1';
     const defaults = createDefaultSymmetryConfig(nextSymMode);
     const lsParams = get().laceShuiParams;
+    const isFreeformActive = get().laceStudioMode === 'freeform';
     let swappedParams: LaceShuiParams | null = null;
+    let swappedRecipe: FreeformRecipe | null = null;
 
     documentStore.execute(
       domain === 'pattern-2d' ? 'Switch Domain: 2D All-Over Pattern' : 'Switch Domain: 1D Edge Trim',
@@ -2288,6 +2583,44 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         draft.symmetry.previewTilesX = defaults.previewTilesX;
         draft.symmetry.previewTilesY = defaults.previewTilesY;
         if (shouldSwapPreset) {
+          if (isFreeformActive && get().laceShuiOpen) {
+            const curR = get().freeformRecipe;
+            const nextR = createFreeformRecipe(curR.seed, domain, {
+              lockedGenes: curR.lockedGenes,
+              geneSeeds: curR.geneSeeds,
+              density: curR.density,
+              organicImperfection: curR.organicImperfection,
+              complexity: curR.complexity,
+              openworkRatio: curR.openworkRatio,
+            });
+            const arch: LaceShuiArchetypeId =
+              domain === 'pattern-2d' ? 'freeform-pattern-2d' : 'freeform-trim-1d';
+            const ffParams: LaceShuiParams = {
+              ...createDefaultLaceShuiParams(arch, nextR.seed),
+              floralDensity: nextR.density,
+              organicImperfection: nextR.organicImperfection,
+              vineComplexity: nextR.complexity,
+              freeformRecipe: nextR,
+            };
+            const ffSym = getFreeformSymmetryMode(nextR);
+            const ffSymDef = createDefaultSymmetryConfig(ffSym);
+            const freshNode = createProceduralLaceShuiNode(
+              ffParams,
+              domain === 'pattern-2d' ? 'Freeform 2D All-Over' : 'Freeform 1D Trim',
+            );
+            swappedParams = ffParams;
+            swappedRecipe = nextR;
+            draft.name = freshNode.name;
+            draft.tileWidth = 1024;
+            draft.tileHeight = domain === 'pattern-2d' ? 1024 : 512;
+            draft.symmetry.mode = ffSym;
+            draft.symmetry.previewTilesX = ffSymDef.previewTilesX;
+            draft.symmetry.previewTilesY = ffSymDef.previewTilesY;
+            draft.nodes = { [freshNode.id]: freshNode };
+            draft.rootIds = [freshNode.id];
+            draft.symbolDefs = {};
+            return;
+          }
           if (domain === 'pattern-2d') {
             const p2d = createDefaultLaceShuiParams('pat2d-baroque-damask', lsParams.seed);
             const meta2d = getPresetDomainMeta(p2d.archetype);
@@ -2342,6 +2675,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             : curDisplay;
       return {
         laceShuiParams: swappedParams ?? state.laceShuiParams,
+        freeformRecipe: swappedRecipe ?? state.freeformRecipe,
         fitRequestNonce: state.fitRequestNonce + 1,
         viewport: {
           ...state.viewport,

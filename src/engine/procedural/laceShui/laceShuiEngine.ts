@@ -5,6 +5,7 @@ import {
   type GroupNode,
   type PathNode,
   type ProceduralLaceShuiNode,
+  type SymbolDef,
 } from '../../document/schema';
 import { createPRNG } from './prng';
 import { createPeriodicNoise } from './periodicNoise';
@@ -17,6 +18,7 @@ import { generateMeshPicotLayers } from './meshPicotGen';
 import { getArchetypePreset } from './presets';
 import { generateTrim1DLayers, isTrim1DPresetId } from '../trim1d';
 import { generatePattern2DLayers, isPattern2DPresetId } from '../pattern2d';
+import { createFreeformRecipe, encodeFreeformDNA, generateFreeformLace } from '../freeform';
 
 const CACHE_LIMIT = 24;
 const layerSetCache = new Map<string, GeneratedLayerSet>();
@@ -36,6 +38,7 @@ function cacheKey(params: LaceShuiParams, tileWidth: number, tileHeight: number)
     (params.knockoutGapPx ?? 1.5).toFixed(2),
     params.flowAlignedHatch ?? true ? 1 : 0,
     params.openworkHoles ?? true ? 1 : 0,
+    params.freeformRecipe ? encodeFreeformDNA(params.freeformRecipe) : '',
     tileWidth,
     tileHeight,
   ].join('|');
@@ -54,6 +57,26 @@ export function generateLaceShuiLayers(
   const key = cacheKey(params, tileWidth, tileHeight);
   const hit = layerSetCache.get(key);
   if (hit) return hit;
+
+  if (params.archetype === 'freeform-trim-1d' || params.archetype === 'freeform-pattern-2d') {
+    const domain = params.archetype === 'freeform-pattern-2d' ? 'pattern-2d' : 'trim-1d';
+    const recipe =
+      params.freeformRecipe && params.freeformRecipe.domain === domain
+        ? params.freeformRecipe
+        : createFreeformRecipe(params.seed, domain, {
+            density: params.floralDensity,
+            organicImperfection: params.organicImperfection ?? 0.45,
+            complexity: params.vineComplexity,
+            openworkRatio: params.openworkHoles === false ? 0.1 : 0.5,
+          });
+    const result = generateFreeformLace(recipe, params, tileWidth, tileHeight);
+    if (layerSetCache.size >= CACHE_LIMIT) {
+      const oldest = layerSetCache.keys().next().value;
+      if (oldest !== undefined) layerSetCache.delete(oldest);
+    }
+    layerSetCache.set(key, result);
+    return result;
+  }
 
   if (isTrim1DPresetId(params.archetype)) {
     const result = generateTrim1DLayers(params, tileWidth, tileHeight);
@@ -192,10 +215,11 @@ export function bakeLaceShuiToGroup(
   layerSet: GeneratedLayerSet,
   baseTransform = createIdentityTransform(0, 0),
   groupName?: string,
-): { group: GroupNode; semanticGroups: GroupNode[]; children: PathNode[] } {
+): { group: GroupNode; semanticGroups: GroupNode[]; children: PathNode[]; symbolDefs: Record<string, SymbolDef> } {
   const preset = getArchetypePreset(layerSet.params.archetype);
   const groupId = createNodeId('grp');
   const children: PathNode[] = [];
+  const bakedSymbolDefs: Record<string, SymbolDef> = {};
 
   const makeSemanticGroup = (
     name: string,
@@ -235,6 +259,77 @@ export function bakeLaceShuiToGroup(
     }));
 
   for (const sub of layerSet.layers) {
+    // Handle symbol-instanced Freeform layers
+    if (sub.sourceSymbolId && sub.symbolInstances && sub.symbolInstances.length > 0 && layerSet.symbolDefs?.[sub.sourceSymbolId]) {
+      const sym = layerSet.symbolDefs[sub.sourceSymbolId];
+      bakedSymbolDefs[sub.sourceSymbolId] = sym;
+      const layerRole: 'fond' | 'motif' | 'hole' =
+        sub.semanticRole ?? (sub.booleanOp === 'subtract' ? 'hole' : 'motif');
+      const knockoutBelow = layerRole === 'motif' ? sub.knockoutBelow === true : false;
+      const knockoutGapPx = typeof sub.knockoutGapPx === 'number' ? sub.knockoutGapPx : 0;
+      const punchThroughFond =
+        layerRole === 'hole'
+          ? typeof sub.punchThroughFond === 'boolean'
+            ? sub.punchThroughFond
+            : true
+          : false;
+      const targetGroup =
+        layerRole === 'fond'
+          ? fondGroup
+          : layerRole === 'hole'
+            ? holeGroup
+            : sub.role === 'botanical'
+              ? floralsGroup
+              : scrollsBordersGroup;
+
+      sub.symbolInstances.forEach((inst, idx) => {
+        const pid = createNodeId('path');
+        children.push({
+          id: pid,
+          type: 'path',
+          name: `${sub.name} ${idx + 1}`,
+          parentId: targetGroup.id,
+          visible: true,
+          locked: false,
+          booleanOp: sub.booleanOp,
+          layerRole,
+          knockoutBelow,
+          knockoutGapPx,
+          punchThroughFond,
+          transform: {
+            x: inst.x,
+            y: inst.y,
+            rotation: inst.rotation,
+            scaleX: inst.scaleX,
+            scaleY: inst.scaleY,
+          },
+          style: createDefaultStyle({
+            fillEnabled: sub.fillEnabled,
+            fillColor: sub.fillColor,
+            fillPattern: sub.fillPattern ?? 'solid',
+            fillHatchSpacing: sub.fillHatchSpacing ?? 5,
+            fillHatchAngleDeg: sub.fillHatchAngleDeg ?? 45,
+            fillOpacity: sub.fillOpacity ?? 1,
+            strokeEnabled: sub.strokeEnabled,
+            strokeColor: sub.strokeColor,
+            strokeWidth: sub.strokeWidth,
+            strokeAlign: sub.strokeAlign ?? 'center',
+            doubleOutline: sub.doubleOutline ?? false,
+            doubleOutlineGap: sub.doubleOutlineGap ?? 6,
+            doubleOutlineWidth: sub.doubleOutlineWidth ?? 2.5,
+            opacity: sub.opacity,
+            elevation: sub.elevation,
+            threadRoundness: sub.threadRoundness,
+          }),
+          closed: true,
+          anchors: [],
+          sourceSymbolId: sub.sourceSymbolId,
+        });
+        targetGroup.childIds.push(pid);
+      });
+      continue;
+    }
+
     if (sub.subPaths.length === 0) continue;
 
     const layerRole: 'fond' | 'motif' | 'hole' =
@@ -387,5 +482,5 @@ export function bakeLaceShuiToGroup(
     expanded: true,
   };
 
-  return { group, semanticGroups, children };
+  return { group, semanticGroups, children, symbolDefs: bakedSymbolDefs };
 }

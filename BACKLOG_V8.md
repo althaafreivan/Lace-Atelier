@@ -103,15 +103,18 @@ Baseline V7: `BACKLOG_V7.md` (29 test files / 126 tests passing)
 ## FASE 5: Freeform Seed-Driven Generative Lace Engine & Verification
 
 ### 5.1 Modular Genome & Species Generator (`src/engine/procedural/freeform/`)
-- [ ] Buat `genome.ts` (7 independent gene streams via `prng.ts` `fork(salt)`, `Lock`/`Roll` per gen, shareable DNA code encode/decode).
-- [ ] Buat `motifGenome.ts` (parametric floral, leaf/foliage, geometric/medallion, ornamental scroll).
+- [x] Buat `genome.ts` (7 independent gene streams via `prng.ts` `fork(salt)`, `Lock`/`Roll` per gen, shareable DNA code encode/decode `LACE1D-...` / `LACE2D-...` + short code + JSON).
+- [x] Buat `motifGenome.ts` (parametric floral, leaf/foliage, geometric/medallion, ornamental scroll dengan fast interior curvilinear hatching bebas Clipper2 overhead di dalam loop).
 
 ### 5.2 Composition Grammars & Taste Scorer
-- [ ] Buat `freeformTrim1d.ts` (frieze symmetry, rhythm periodicity, heading rail, zone budget, C1 periodic edge + picots).
-- [ ] Buat `freeformPattern2d.ts` (`wall-p1/p2mm/p4m/halfdrop`, 5 makro struktur, `groundNetGen.ts`, Auto-Knockout, `symbolDefs` instancing `< 7,500` anchor).
-- [ ] Buat `tasteScorer.ts` (coverage, hierarchy variance, seam & margin check, connectivity, rejection sampling maks 6 percobaan).
+- [x] Buat `freeformTrim1d.ts` (frieze symmetry, rhythm periodicity, heading rail, zone budget, C1 periodic edge + picots, isolasi penuh gen `motifSpecies` vs `edge`).
+- [x] Buat `freeformPattern2d.ts` (`wall-p1/p2mm/p4m/halfdrop`, 5 makro struktur, `groundNetGen.ts`, Auto-Knockout, `symbolDefs` instancing `< 7,500` anchor).
+- [x] Buat `tasteScorer.ts` (coverage, hierarchy variance, seam & margin check, connectivity, rejection sampling maks 6 percobaan).
 
 ### 5.3 Integrasi UI, Tests, & Live Playwright Audit
-- [ ] Integrasikan tab `Freeform Seed | Curated Presets`, 7 DNA Genome Chips (`Lock`/`Roll`), dan `Bake to Editable Layers` di Lace Studio.
-- [ ] Unit tests `src/engine/__tests__/freeformGenerator.test.ts` & `src/engine/__tests__/uiHygieneV8.test.ts`.
-- [ ] Live Playwright Audit (`1440×900`, `1280×720`, `1024×768`): Ctrl+A scoping, Context Menu, Canvas-First Hero Viewport, Anti-Lag & Vibrancy.
+- [x] Integrasikan tab `Freeform Seed | Curated Presets`, 7 DNA Genome Chips (`Lock`/`Roll`), selectable DNA Code + Paste/Apply, 4 slider makro (`Density`, `Organic Imperfection`, `Complexity`, `Openwork Ratio`), dan `Bake to Editable Layers` (`[Fond]/[Motif]/[Hole]` + `symbolDefs` single-step Undo) di Lace Studio.
+- [x] Integrasi 4-way parity `symbolDefs` instancing pada `procedural.ts`, `semanticCompositor.ts`, `booleanSolver.ts` (`bakeTopDownKnockout` & `booleanFlattenNodes`), dan `persistence.ts`.
+- [x] Polish visual hasil QA: sinkronisasi `draft.name` di mode Freeform, spacing `freeform-meta-pill`, dan sembunyikan redundant header `SkirtViewport` di mode `3d-lookdev` agar tidak bertumpuk di belakang `TopCapsuleBar`.
+- [x] Unit tests `src/engine/__tests__/freeformGenerator.test.ts` (6 tests) & `src/engine/__tests__/uiHygieneV8.test.ts` (7 tests) — total **34/34 test files, 161/161 tests passed** (`--maxWorkers=1`), `npx tsc --noEmit` (`exit code 0`), `npm run build` (`exit code 0`, 1.13s).
+- [x] Live Playwright Audit (`1440×900`, `1280×720`, `1024×768`, SwiftShader WebGL2): `0` console error, `0` page error, `0` WebGL error, `0` `<input type="range">`, `6` dock slots, `3` simultaneous blur surfaces (`<= 4`), `0` rigid borders, `Ctrl+A` scoping verified (`""` on canvas vs full input select + `user-select: text` on DNA code), **5/5 context menus zero clipping**, Botanical Studio Split-Wipe verified, **3× 1D & 3× 2D Freeform seeds visually inspected**, 3D PBR `Sheer Lace`/`Opaque Brocade` clean.
+- [x] Commit: `feat(v8-phase5): add freeform seed-driven lace engine with lockable dna and complete v8 qa`.

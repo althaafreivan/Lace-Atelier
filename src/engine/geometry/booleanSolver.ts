@@ -40,6 +40,8 @@ import {
   identityMatrix,
   multiplyMatrix,
   padBBox,
+  rotateMatrix,
+  scaleMatrix,
   transformBBox,
   translateMatrix,
   type BBox,
@@ -382,7 +384,32 @@ export function bakeTopDownKnockout(params: {
 
     if (geo.layers && geo.layers.length > 0) {
       for (const subLayer of geo.layers) {
-        if (subLayer.subPaths.length === 0) continue;
+        const symDef =
+          subLayer.sourceSymbolId && geo.symbolDefs
+            ? geo.symbolDefs[subLayer.sourceSymbolId]
+            : undefined;
+        const isInstanced = Boolean(
+          symDef && subLayer.symbolInstances && subLayer.symbolInstances.length > 0,
+        );
+        const effectiveSubPaths = isInstanced ? symDef!.subPaths : subLayer.subPaths;
+        if (effectiveSubPaths.length === 0) continue;
+
+        let layerMats: Mat2D[];
+        if (isInstanced && subLayer.symbolInstances) {
+          layerMats = [];
+          for (const inst of subLayer.symbolInstances) {
+            const instMat = multiplyMatrix(
+              translateMatrix(inst.x, inst.y),
+              multiplyMatrix(rotateMatrix(inst.rotation), scaleMatrix(inst.scaleX, inst.scaleY)),
+            );
+            for (const m of mats) {
+              layerMats.push(multiplyMatrix(m, instMat));
+            }
+          }
+        } else {
+          layerMats = mats;
+        }
+
         const role: LayerRole = nodeIsHole
           ? 'hole'
           : subLayer.semanticRole ??
@@ -406,11 +433,11 @@ export function bakeTopDownKnockout(params: {
         const closedBatches: PathsD[] = [];
         const strokeBatches: PathsD[] = [];
         const eyeletRingBatches: PathsD[] = [];
-        for (const m of mats) {
+        for (const m of layerMats) {
           if (subLayer.fillEnabled || role === 'hole') {
             closedBatches.push(
               subPathsToClipperPaths(
-                subLayer.subPaths.filter((s) => s.closed),
+                effectiveSubPaths.filter((s) => s.closed),
                 m,
                 0.55,
               ),
@@ -418,7 +445,7 @@ export function bakeTopDownKnockout(params: {
           }
           if (includeStrokes && subLayer.strokeEnabled && subLayer.strokeWidth > 0) {
             if (role === 'hole') {
-              const closedHoleSp = subLayer.subPaths.filter((s) => s.closed);
+              const closedHoleSp = effectiveSubPaths.filter((s) => s.closed);
               if (closedHoleSp.length > 0) {
                 eyeletRingBatches.push(
                   strokeSubPathsToPolys(
@@ -437,7 +464,7 @@ export function bakeTopDownKnockout(params: {
             } else {
               strokeBatches.push(
                 strokeSubPathsToPolys(
-                  subLayer.subPaths,
+                  effectiveSubPaths,
                   m,
                   subLayer.strokeWidth,
                   subLayer.strokeAlign ?? 'center',
@@ -861,10 +888,32 @@ export function flattenBooleanNodes(
     if (geo.layers && geo.layers.length > 0) {
       let layerAccum: PathsD = [];
       for (const subLayer of geo.layers) {
-        if (!subLayer.fillEnabled || subLayer.subPaths.length === 0) continue;
-        const closedSp = subLayer.subPaths.filter((sp) => sp.closed);
+        if (!subLayer.fillEnabled) continue;
+        const symDef =
+          subLayer.sourceSymbolId && geo.symbolDefs
+            ? geo.symbolDefs[subLayer.sourceSymbolId]
+            : undefined;
+        const isInstanced = Boolean(
+          symDef && subLayer.symbolInstances && subLayer.symbolInstances.length > 0,
+        );
+        const effSp = isInstanced ? symDef!.subPaths : subLayer.subPaths;
+        if (effSp.length === 0) continue;
+        const closedSp = effSp.filter((sp) => sp.closed);
         if (closedSp.length === 0) continue;
-        const lp = subPathsToClipperPaths(closedSp, worldMat, 0.35);
+
+        let lp: PathsD = [];
+        if (isInstanced && subLayer.symbolInstances) {
+          const baseMat = worldMat ?? identityMatrix();
+          for (const inst of subLayer.symbolInstances) {
+            const instMat = multiplyMatrix(
+              translateMatrix(inst.x, inst.y),
+              multiplyMatrix(rotateMatrix(inst.rotation), scaleMatrix(inst.scaleX, inst.scaleY)),
+            );
+            lp.push(...subPathsToClipperPaths(closedSp, multiplyMatrix(baseMat, instMat), 0.35));
+          }
+        } else {
+          lp = subPathsToClipperPaths(closedSp, worldMat, 0.35);
+        }
         if (lp.length === 0) continue;
         if (layerAccum.length === 0) {
           if (subLayer.booleanOp === 'add' || subLayer.booleanOp === 'exclude') {
