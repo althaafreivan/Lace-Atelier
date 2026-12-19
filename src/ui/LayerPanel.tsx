@@ -1,4 +1,4 @@
-import { memo, useState, type DragEvent } from 'react';
+import { memo, useEffect, useRef, useState, type DragEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   CircleDashed,
@@ -83,11 +83,17 @@ function NodeTypeGlyph({ node }: { node: SceneNode }) {
 
 export const LayerPanel = memo(function LayerPanel() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState<string>('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
   const {
     rootIds,
     nodes,
     selectedIds,
+    inlineRenameNodeId,
     setSelectedIds,
+    setInlineRenameNodeId,
+    renameNode,
+    openContextMenu,
     toggleNodeVisibility,
     toggleNodeLock,
     setNodeLayerRole,
@@ -100,7 +106,11 @@ export const LayerPanel = memo(function LayerPanel() {
       rootIds: s.doc.rootIds,
       nodes: s.doc.nodes,
       selectedIds: s.ephemeral.selectedIds,
+      inlineRenameNodeId: s.inlineRenameNodeId,
       setSelectedIds: s.setSelectedIds,
+      setInlineRenameNodeId: s.setInlineRenameNodeId,
+      renameNode: s.renameNode,
+      openContextMenu: s.openContextMenu,
       toggleNodeVisibility: s.toggleNodeVisibility,
       toggleNodeLock: s.toggleNodeLock,
       setNodeLayerRole: s.setNodeLayerRole,
@@ -110,6 +120,27 @@ export const LayerPanel = memo(function LayerPanel() {
       flattenSelectedBoolean: s.flattenSelectedBoolean,
     })),
   );
+
+  useEffect(() => {
+    if (!inlineRenameNodeId) return;
+    const node = nodes[inlineRenameNodeId];
+    if (!node) {
+      setInlineRenameNodeId(null);
+      return;
+    }
+    setRenameDraft(node.name);
+    requestAnimationFrame(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    });
+  }, [inlineRenameNodeId, nodes, setInlineRenameNodeId]);
+
+  const commitInlineRename = () => {
+    if (!inlineRenameNodeId) return;
+    const trimmed = renameDraft.trim();
+    if (trimmed) renameNode(inlineRenameNodeId, trimmed);
+    setInlineRenameNodeId(null);
+  };
 
   const reversedRootIndices = rootIds
     .map((id, rootIdx) => ({ id, rootIdx }))
@@ -154,11 +185,23 @@ export const LayerPanel = memo(function LayerPanel() {
     return (
       <div key={node.id} className="flex flex-col">
         <div
-          draggable={isRoot}
+          draggable={isRoot && inlineRenameNodeId !== node.id}
           onDragStart={() => isRoot && setDragIndex(rootIdx)}
           onDragOver={(e) => isRoot && e.preventDefault()}
           onDrop={(e) => isRoot && handleDrop(rootIdx, e)}
           onClick={(e) => handleSelect(node.id, e.shiftKey)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!selectedIds.includes(node.id)) {
+              setSelectedIds([node.id]);
+            }
+            openContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              target: { kind: 'layer', nodeId: node.id },
+            });
+          }}
           style={{
             height: '28px',
             paddingLeft: `${8 + depth * 12}px`,
@@ -197,8 +240,44 @@ export const LayerPanel = memo(function LayerPanel() {
             <NodeTypeGlyph node={node} />
           </span>
 
-          {/* Layer Name */}
-          <span className="min-w-0 flex-1 truncate font-medium">{node.name}</span>
+          {/* Layer Name (double-click to inline rename) */}
+          {inlineRenameNodeId === node.id ? (
+            <input
+              ref={renameInputRef}
+              type="text"
+              data-testid="layer-inline-rename-input"
+              value={renameDraft}
+              onClick={(e) => e.stopPropagation()}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={commitInlineRename}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  commitInlineRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setInlineRenameNodeId(null);
+                }
+              }}
+              style={{
+                backgroundColor: 'var(--bg-control-active)',
+                color: 'var(--text-primary)',
+                borderRadius: '4px',
+                height: '20px',
+              }}
+              className="min-w-0 flex-1 px-1 text-[11px] font-medium outline-none"
+            />
+          ) : (
+            <span
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setInlineRenameNodeId(node.id);
+              }}
+              className="min-w-0 flex-1 truncate font-medium"
+            >
+              {node.name}
+            </span>
+          )}
 
           {/* Mini Elevation Bar 24x3px */}
           <div
@@ -269,6 +348,7 @@ export const LayerPanel = memo(function LayerPanel() {
 
   return (
     <aside
+      data-focus-scope="layers"
       style={{
         width: '216px',
         backgroundColor: 'var(--bg-panel)',

@@ -8,8 +8,9 @@ import {
 } from 'react';
 import { Columns2, Maximize2, Minimize2, Move } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { focusScopeManager } from '../engine/input/focusScope';
+import { ShortcutManager } from '../engine/input/shortcutManager';
 import {
-  copySelectionToSystemClipboard,
   LACE_CLIPBOARD_MIME,
   parseClipboardContent,
 } from '../export/clipboardInterop';
@@ -30,8 +31,13 @@ import { LayerPanel } from './LayerPanel';
 import { StatusBar } from './StatusBar';
 import { ToolbarLeft } from './ToolbarLeft';
 import { Viewport2DHost, type Viewport2DHostHandle } from './Viewport2DHost';
+import { ContextMenuHost } from './chrome/ContextMenuHost';
+import { FloatingToast } from './chrome/FloatingToast';
+import { ShortcutCheatSheet } from './chrome/ShortcutCheatSheet';
+import { getBotanicalBridge, getViewport3DBridge } from './chrome/studioActionBridge';
 
 export function AppShell() {
+  const shellRef = useRef<HTMLDivElement | null>(null);
   const viewportHostRef = useRef<Viewport2DHostHandle | null>(null);
   const pbrRef = useRef<PBRPipeline | null>(null);
 
@@ -56,6 +62,7 @@ export function AppShell() {
     laceShuiOpen,
     botanicalOpen,
     displayMode,
+    shortcutSheetOpen,
     setSkirtDisplayMode,
     hydrateRecoveredDocument,
   } = useAppStore(
@@ -66,6 +73,7 @@ export function AppShell() {
       laceShuiOpen: s.laceShuiOpen,
       botanicalOpen: s.botanicalOpen,
       displayMode: s.viewport.skirtParams.displayMode ?? 'ruffle-petticoat',
+      shortcutSheetOpen: s.shortcutSheetOpen,
       setSkirtDisplayMode: s.setSkirtDisplayMode,
       hydrateRecoveredDocument: s.hydrateRecoveredDocument,
     })),
@@ -122,101 +130,194 @@ export function AppShell() {
     useAppStore.getState().redo();
   }, []);
 
-  // Global keyboard shortcuts with strict text-input focus guard
+  // Sync modal focus scope whenever Export / Palette / Shortcut Sheet opens
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target;
-      const isInput =
-        target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
+    focusScopeManager.setModalOpen(exportOpen || paletteOpen || shortcutSheetOpen);
+  }, [exportOpen, paletteOpen, shortcutSheetOpen]);
 
-      const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === 'k') {
+  // Prevent browser ctrl+wheel page zoom globally inside app shell & sync focus scope
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    const onWheelPreventZoom = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        setPaletteOpen((open) => !open);
-        return;
       }
+    };
+    const onPointerDownScope = (e: PointerEvent) => {
+      focusScopeManager.syncFromEventTarget(e.target);
+    };
+    const onFocusInScope = (e: FocusEvent) => {
+      focusScopeManager.syncFromEventTarget(e.target);
+    };
+    const onFocusOutScope = () => {
+      requestAnimationFrame(() => {
+        focusScopeManager.syncFromEventTarget(document.activeElement);
+      });
+    };
 
-      if (isInput) return;
+    shell.addEventListener('wheel', onWheelPreventZoom, { passive: false });
+    shell.addEventListener('pointerdown', onPointerDownScope, true);
+    shell.addEventListener('focusin', onFocusInScope, true);
+    shell.addEventListener('focusout', onFocusOutScope, true);
+    return () => {
+      shell.removeEventListener('wheel', onWheelPreventZoom);
+      shell.removeEventListener('pointerdown', onPointerDownScope, true);
+      shell.removeEventListener('focusin', onFocusInScope, true);
+      shell.removeEventListener('focusout', onFocusOutScope, true);
+    };
+  }, []);
 
-      if (e.key === 'Tab') {
-        e.preventDefault();
+  // Centralized capture-phase shortcut router with focus scope isolation
+  useEffect(() => {
+    const manager = new ShortcutManager({
+      toggleCommandPalette: () => setPaletteOpen((open) => !open),
+      undo: () => {
+        const label = documentStore.getHistoryManager().getUndoLabel();
+        handleUndo();
+        if (label) useAppStore.getState().showToast(`Undo: ${label}`, 'info');
+      },
+      redo: () => {
+        const label = documentStore.getHistoryManager().getRedoLabel();
+        handleRedo();
+        if (label) useAppStore.getState().showToast(`Redo: ${label}`, 'info');
+      },
+      saveProject: () => {
+        void downloadProjectFile(documentStore.getDocument());
+        useAppStore.getState().showToast('Saved .laceproj', 'success');
+      },
+      toggleShortcutSheet: () => {
+        const cur = useAppStore.getState().shortcutSheetOpen;
+        useAppStore.getState().setShortcutSheetOpen(!cur);
+      },
+      togglePanelsTab: () => {
         const st = useAppStore.getState();
         const bothOpen = st.viewport.layerDrawerOpen && st.viewport.inspectorOpen;
         st.setLayerDrawerOpen(!bothOpen);
         st.setInspectorOpen(!bothOpen);
-        return;
-      }
-
-      if (mod && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) {
-          handleRedo();
-        } else {
-          handleUndo();
+      },
+      isContextMenuOpen: () => useAppStore.getState().contextMenu !== null,
+      closeContextMenu: () => useAppStore.getState().closeContextMenu(),
+      isModalOrPopoverOpen: () =>
+        exportOpen || paletteOpen || useAppStore.getState().shortcutSheetOpen,
+      closeModalOrPopover: () => {
+        if (useAppStore.getState().shortcutSheetOpen) {
+          useAppStore.getState().setShortcutSheetOpen(false);
+        } else if (paletteOpen) {
+          setPaletteOpen(false);
+        } else if (exportOpen) {
+          setExportOpen(false);
         }
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        handleRedo();
-        return;
-      }
-      if (mod && e.key === '0') {
-        e.preventDefault();
-        viewportHostRef.current?.fitMasterTile();
-        return;
-      }
-      if (mod && e.key.toLowerCase() === 'c') {
-        const sel = useAppStore.getState().ephemeral.selectedIds;
-        if (sel.length > 0) {
-          e.preventDefault();
-          void copySelectionToSystemClipboard(documentStore.getDocument(), sel);
+      },
+      isToolDrafting: () => viewportHostRef.current?.isToolDrafting() ?? false,
+      cancelToolDraft: () => {
+        const fakeEsc = new KeyboardEvent('keydown', { key: 'Escape' });
+        viewportHostRef.current?.handleToolKeyDown(fakeEsc);
+      },
+      hasActiveGroupEdit: () => useAppStore.getState().activeGroupEditId !== null,
+      exitGroupEdit: () => useAppStore.getState().setActiveGroupEditId(null),
+      getSelectedCount: () => useAppStore.getState().ephemeral.selectedIds.length,
+      deselectAll: () => useAppStore.getState().deselectAll(),
+      getActiveTool: () => useAppStore.getState().viewport.activeTool,
+      setActiveTool: (tool) => useAppStore.getState().setActiveTool(tool),
+
+      selectAll: () => {
+        const ids = useAppStore.getState().selectAllVisibleUnlocked();
+        useAppStore.getState().showToast(`Selected ${ids.length} item${ids.length === 1 ? '' : 's'}`, 'info');
+      },
+      copySelection: () => {
+        if (useAppStore.getState().copySelectionToInternalClipboard()) {
+          useAppStore.getState().showToast('Copied', 'info');
         }
-        return;
-      }
-
-      if (viewportHostRef.current?.handleToolKeyDown(e)) {
-        e.preventDefault();
-        return;
-      }
-
-      if (!mod && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'f') {
-          viewportHostRef.current?.fitMasterTile();
-          return;
+      },
+      cutSelection: () => {
+        if (useAppStore.getState().cutSelection()) {
+          useAppStore.getState().showToast('Cut selection', 'info');
         }
-        if (k === 'v') useAppStore.getState().setActiveTool('select');
-        else if (k === 'a') useAppStore.getState().setActiveTool('node-edit');
-        else if (k === 'p') useAppStore.getState().setActiveTool('pen');
-        else if (k === 'l') useAppStore.getState().setActiveTool('line');
-        else if (k === 'r') useAppStore.getState().setActiveTool('rect');
-        else if (k === 'o') useAppStore.getState().setActiveTool('ellipse');
-        else if (k === 's') useAppStore.getState().setActiveTool('petal');
-        else if (k === 'c') useAppStore.getState().setActiveTool('curvature');
-        else if (k === 'b') useAppStore.getState().setActiveTool('brush');
-        else if (k === 'm') useAppStore.getState().setActiveTool('shape-builder');
-        else if (k === 'w') useAppStore.getState().setActiveTool('width');
-        else if (k === 'g') useAppStore.getState().setActiveTool('stamp');
-      }
-
-      if (e.key === 'Delete' || e.key === 'Backspace') {
+      },
+      pasteSelection: () => {
+        if (useAppStore.getState().pasteFromInternalClipboard()) {
+          useAppStore.getState().showToast('Pasted', 'success');
+        }
+      },
+      duplicateSelection: () => {
+        useAppStore.getState().duplicateSelectedNodes();
+        useAppStore.getState().showToast('Duplicated', 'success');
+      },
+      groupSelection: () => {
+        useAppStore.getState().groupSelectedNodes();
+        useAppStore.getState().showToast('Grouped', 'success');
+      },
+      ungroupSelection: () => {
+        if (useAppStore.getState().ungroupSelectedNodes()) {
+          useAppStore.getState().showToast('Ungrouped', 'success');
+        }
+      },
+      deleteSelection: () => {
         if (useAppStore.getState().ephemeral.selectedIds.length > 0) {
-          e.preventDefault();
           useAppStore.getState().deleteSelectedNodes();
+          useAppStore.getState().showToast('Deleted', 'info');
         }
-      }
-    };
+      },
+      nudgeSelection: (dx, dy) => {
+        useAppStore.getState().nudgeSelectedNodes(dx, dy);
+      },
+      arrangeSelection: (dir) => {
+        useAppStore.getState().arrangeSelectedNodes(dir);
+      },
+      fitMasterTile: () => viewportHostRef.current?.fitMasterTile(),
+      setZoom100: () => viewportHostRef.current?.setZoom100(),
+      toggleOffset50: () => {
+        const st = useAppStore.getState();
+        st.setSeamOffset50(!st.viewport.seamOffset50);
+      },
+      toggleHemGuide: () => {
+        const st = useAppStore.getState();
+        st.setShowHemLine(!st.viewport.showHemLine);
+      },
+      toggleGridAndSnap: () => {
+        const st = useAppStore.getState();
+        const next = !st.viewport.showGrid;
+        st.setShowGrid(next);
+        st.updateSnapConfig({ enabled: next });
+      },
+      forwardToolKeyDown: (ev) =>
+        ev instanceof KeyboardEvent
+          ? (viewportHostRef.current?.handleToolKeyDown(ev) ?? false)
+          : false,
+
+      rollSeed: () => {
+        useAppStore.getState().rollLaceShuiSeed();
+        useAppStore.getState().showToast('Rolled new seed', 'info');
+      },
+      duplicateStudioSnapshot: () => {
+        useAppStore.getState().showToast('DNA snapshot noted', 'info');
+      },
+      toggleStudioOverlay: () => {
+        const st = useAppStore.getState();
+        if (st.botanicalOpen) {
+          getBotanicalBridge()?.toggleCompare();
+        } else {
+          st.setSeamOffset50(!st.viewport.seamOffset50);
+        }
+      },
+
+      orbit3DNudge: (dx, dy) => getViewport3DBridge()?.orbitNudge(dx, dy),
+      reset3DCamera: () => setReset3DSignal((n) => n + 1),
+      toggle3DLining: () => {
+        const st = useAppStore.getState();
+        st.updateSkirtParams({
+          showFabricLining: !(st.viewport.skirtParams.showFabricLining ?? true),
+        });
+      },
+    });
 
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target;
       if (
         target instanceof HTMLElement &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       ) {
         return;
       }
@@ -248,15 +349,15 @@ export function AppShell() {
         parsed.rootIds,
       );
       useAppStore.getState().setSelectedIds(parsed.rootIds);
+      useAppStore.getState().showToast('Pasted', 'success');
     };
 
-    window.addEventListener('keydown', onKeyDown);
     window.addEventListener('paste', onPaste);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      manager.dispose();
       window.removeEventListener('paste', onPaste);
     };
-  }, []);
+  }, [exportOpen, paletteOpen, handleUndo, handleRedo]);
 
   const paletteCommands: PaletteCommand[] = useMemo(
     () => [
@@ -421,6 +522,18 @@ export function AppShell() {
 
   return (
     <div
+      ref={shellRef}
+      data-app-shell="true"
+      onDragStart={(e) => {
+        const el = e.target;
+        if (
+          el instanceof HTMLElement &&
+          (el.closest('[data-dropzone="true"]') || el.getAttribute('draggable') === 'true')
+        ) {
+          return;
+        }
+        e.preventDefault();
+      }}
       style={{ backgroundColor: 'var(--bg-well)', color: 'var(--text-primary)' }}
       className="flex h-screen w-screen flex-col"
     >
@@ -617,6 +730,14 @@ export function AppShell() {
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
       />
+      <ContextMenuHost
+        onFitTile={() => viewportHostRef.current?.fitMasterTile()}
+        onZoom100={() => viewportHostRef.current?.setZoom100()}
+        onOpenExport={() => setExportOpen(true)}
+        onReset3DCamera={() => setReset3DSignal((n) => n + 1)}
+      />
+      <FloatingToast />
+      <ShortcutCheatSheet />
     </div>
   );
 }

@@ -40,19 +40,21 @@ Baseline V7: `BACKLOG_V7.md` (29 test files / 126 tests passing)
 ## FASE 2: Focus Scope Manager, Scoped Shortcuts, & Universal Context Menu
 
 ### 2.1 Browser Interaction Lockdown & Focus Scope Machine
-- [ ] Terapkan CSS workspace lockdown di `src/ui/tokens.css` (`user-select: none`, `overscroll-behavior: none`, `overflow: hidden`, `touch-action: none` di kanvas, re-enable `user-select: text` khusus input/textarea/selectable).
-- [ ] Bangun `src/engine/input/focusScope.ts` (`'canvas-2d' | 'layers' | 'studio-preview' | 'viewport-3d' | 'text-input' | 'modal' | 'context-menu'`).
-- [ ] Bangun `src/engine/input/shortcutManager.ts` (capture-phase global router dengan `preventDefault()` dan bypass penuh saat `'text-input'`).
-- [ ] Intercept `wheel` dengan `{ passive: false }` saat `ctrlKey || metaKey` pada root workspace.
+- [x] Terapkan CSS workspace lockdown di `src/ui/tokens.css` (`user-select: none`, `overscroll-behavior: none`, `overflow: hidden`, `touch-action: none` di kanvas, re-enable `user-select: text` khusus input/textarea/selectable, matikan ghost image drag, tambah V8 borderless surface/shadow/specular tokens).
+- [x] Bangun `src/engine/input/focusScope.ts` (`'canvas-2d' | 'layers' | 'studio-preview' | 'viewport-3d' | 'text-input' | 'modal' | 'context-menu'`).
+- [x] Bangun `src/engine/input/shortcutManager.ts` (capture-phase global router dengan `preventDefault()` dan bypass penuh saat `'text-input'`).
+- [x] Intercept `wheel` dengan `{ passive: false }` saat `ctrlKey || metaKey` pada root workspace.
 
 ### 2.2 Matriks Shortcut Wajib (Cross-Platform `Ctrl` / `Cmd`)
-- [ ] Implementasikan `Ctrl/Cmd+A`, `Shift+A`, `C/X/V`, `D`, `G`/`Shift+G`, `Delete`/`Backspace`, `Arrow`/`Shift+Arrow`, `]`/`[`, `Z`/`Shift+Z`/`Y`, `Space+Drag`, `0`/`1`, `O`/`H`/`G`, `R`, `Esc` bertingkat, dan `?` cheat-sheet.
+- [x] Implementasikan `Ctrl/Cmd+A`, `Shift+A`, `C/X/V`, `D`, `G`/`Shift+G`, `Delete`/`Backspace`, `Arrow`/`Shift+Arrow` (debounce Undo `300 ms`), `]`/`[`, `Z`/`Shift+Z`/`Y`, `Space+Drag`, `0`/`1`, `O`/`H`/`G`, `R`, `Esc` bertingkat (6-tier), dan `?` cheat-sheet (`ShortcutCheatSheet.tsx`).
 
 ### 2.3 Universal Spring Context Menu System & Micro-Interactions
-- [ ] Bangun `src/ui/chrome/ContextMenuHost.tsx` dengan spring enter/exit, collision clamping, submenu hover intent `160 ms`, navigasi keyboard, dan ikon monoline 14px.
-- [ ] Context menu untuk: Canvas kosong, Node/Multi-selection, Layer row, Lace Studio viewport, Botanical Studio viewport, dan 3D viewport.
-- [ ] Tambah rubber-band bounds clamp, inline rename layer, dan Floating Toast Pill non-intrusif.
-- [ ] Unit test `src/engine/__tests__/focusScopeAndShortcuts.test.ts`.
+- [x] Bangun `src/ui/chrome/contextMenuBuilder.ts`, `src/ui/chrome/ContextMenuHost.tsx` (collision clamping, submenu hover intent `160 ms`, navigasi keyboard, ikon monoline 14px, borderless soft elevation), dan `src/ui/chrome/studioActionBridge.ts`.
+- [x] Context menu terhubung ke 6 konteks / 5 titik: Canvas kosong, Node/Multi-selection, Layer row (`inline rename`, `role`, `solo`), Lace Studio viewport, Botanical Studio viewport, dan 3D viewport.
+- [x] Tambah bounds clamp saat pan di `viewport2d.ts`, inline rename layer di `LayerPanel.tsx`, dan Floating Toast Pill (`FloatingToast.tsx`).
+- [x] Unit test `src/engine/__tests__/focusScopeAndShortcuts.test.ts` (6 tests passing).
+- [x] Lulus `npx tsc --noEmit` (`exit code 0`), `npx vitest run --maxWorkers=1` (**31 test files / 138 tests passed**), dan `npm run build` (`exit code 0`, 1.05s).
+- [x] Commit: `feat(v8-phase2): add focus scope manager, scoped shortcuts, and universal context menus`.
 
 ---
 

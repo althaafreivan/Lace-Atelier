@@ -83,6 +83,7 @@ export const Viewport2DHost = memo(
         onDropSvg: (svgText, fileName) =>
           useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
         onDraftStateChange: (isDrafting) => useAppStore.getState().setToolDrafting(isDrafting),
+        onOpenContextMenu: (payload) => useAppStore.getState().openContextMenu(payload),
       });
       viewportRef.current = vp;
 
@@ -156,6 +157,8 @@ export const Viewport2DHost = memo(
 
     return (
       <div
+        data-focus-scope="canvas-2d"
+        data-canvas-container="true"
         style={{ backgroundColor: 'var(--bg-well)' }}
         className="relative h-full w-full overflow-hidden"
       >

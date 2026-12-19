@@ -118,6 +118,13 @@ export interface Viewport2DCallbacks {
   onCursorMove?: (tilePos: Vec2 | null) => void;
   onDropSvg?: (svgText: string, fileName: string) => void;
   onDraftStateChange?: (isDrafting: boolean) => void;
+  onOpenContextMenu?: (payload: {
+    x: number;
+    y: number;
+    target:
+      | { kind: 'canvas'; worldPos: Vec2 }
+      | { kind: 'node'; nodeIds: NodeId[]; worldPos: Vec2 };
+  }) => void;
 }
 
 export interface Viewport2DPerfStats {
@@ -160,6 +167,9 @@ export class Viewport2D {
   private modifiers: ModifierState = createEmptyModifiers();
   private panning = false;
   private panPointerId: number | null = null;
+  private rightButtonDown = false;
+  private rightDownScreenPos: Vec2 = { x: 0, y: 0 };
+  private rightDragMoved = false;
   private lastScreenPos: Vec2 = { x: 0, y: 0 };
   private lastWorldPos: Vec2 | null = null;
   private hoverWorldPos: Vec2 | null = null;
@@ -540,8 +550,53 @@ export class Viewport2D {
     });
   };
 
+  private clampPanBounds(camera: Camera2D): Camera2D {
+    const doc = this.store.getDocument();
+    const scaledW = doc.tileWidth * camera.zoom;
+    const scaledH = doc.tileHeight * camera.zoom;
+    const marginX = Math.max(120, this.cssWidth * 0.65);
+    const marginY = Math.max(120, this.cssHeight * 0.65);
+    const minPanX = -scaledW - marginX;
+    const maxPanX = this.cssWidth + marginX;
+    const minPanY = -scaledH - marginY;
+    const maxPanY = this.cssHeight + marginY;
+    return {
+      ...camera,
+      panX: Math.min(maxPanX, Math.max(minPanX, camera.panX)),
+      panY: Math.min(maxPanY, Math.max(minPanY, camera.panY)),
+    };
+  }
+
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
+    if (this.rightDragMoved) {
+      this.rightDragMoved = false;
+      return;
+    }
+    const local = this.getCanvasLocalPos(e);
+    const cam = this.callbacks.getCamera();
+    const worldPos = this.toLogicalWorld(screenToWorld(local, cam));
+    const doc = this.store.getDocument();
+    const hitRadius = getHitRadiusWorld(cam);
+    const hitId = this.spatialIndex.hitTestPath(doc, worldPos, hitRadius);
+    if (hitId) {
+      const currentSel = this.callbacks.getSelectedIds();
+      const nodeIds = currentSel.includes(hitId) ? currentSel : [hitId];
+      if (!currentSel.includes(hitId)) {
+        this.callbacks.setSelectedIds([hitId]);
+      }
+      this.callbacks.onOpenContextMenu?.({
+        x: e.clientX,
+        y: e.clientY,
+        target: { kind: 'node', nodeIds, worldPos },
+      });
+    } else {
+      this.callbacks.onOpenContextMenu?.({
+        x: e.clientX,
+        y: e.clientY,
+        target: { kind: 'canvas', worldPos },
+      });
+    }
   };
 
   private onWindowBlur = (): void => {
@@ -588,9 +643,6 @@ export class Viewport2D {
     }
     if (changed) {
       this.toolManager.handleModifiersChange({ ...this.modifiers }, this.lastWorldPos);
-    }
-    if (!this.isTextInputFocused(e.target)) {
-      this.toolManager.handleKeyDown(e);
     }
   };
 
@@ -639,10 +691,16 @@ export class Viewport2D {
     const cam = this.callbacks.getCamera();
     this.lastWorldPos = this.toLogicalWorld(screenToWorld(local, cam));
 
-    const shouldPan =
-      e.button === 1 ||
-      e.button === 2 ||
-      (e.button === 0 && this.modifiers.space);
+    if (e.button === 2) {
+      this.rightButtonDown = true;
+      this.rightDownScreenPos = local;
+      this.rightDragMoved = false;
+      this.panPointerId = e.pointerId;
+      this.patternCanvas.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    const shouldPan = e.button === 1 || (e.button === 0 && this.modifiers.space);
     if (shouldPan) {
       this.panning = true;
       this.panPointerId = e.pointerId;
@@ -663,15 +721,29 @@ export class Viewport2D {
     this.hoverWorldPos = worldPos;
     this.callbacks.onCursorMove?.(worldPos);
 
+    if (
+      this.rightButtonDown &&
+      !this.panning &&
+      e.pointerId === this.panPointerId &&
+      Math.hypot(local.x - this.rightDownScreenPos.x, local.y - this.rightDownScreenPos.y) > 4
+    ) {
+      this.panning = true;
+      this.rightDragMoved = true;
+      this.lastScreenPos = local;
+      this.updateCursorStyle();
+    }
+
     if (this.panning && e.pointerId === this.panPointerId) {
       const dx = local.x - this.lastScreenPos.x;
       const dy = local.y - this.lastScreenPos.y;
       this.lastScreenPos = local;
-      this.callbacks.setCamera({
-        ...cam,
-        panX: cam.panX + dx,
-        panY: cam.panY + dy,
-      });
+      this.callbacks.setCamera(
+        this.clampPanBounds({
+          ...cam,
+          panX: cam.panX + dx,
+          panY: cam.panY + dy,
+        }),
+      );
       // Cache key is pan-independent: fast GPU drawImage blit only
       this.patternDirty = true;
       this.overlayDirty = true;
@@ -694,6 +766,16 @@ export class Viewport2D {
 
   private onPointerUp = (e: PointerEvent): void => {
     this.syncModifiersFromEvent(e);
+    if (e.button === 2 && this.rightButtonDown && e.pointerId === this.panPointerId) {
+      this.rightButtonDown = false;
+      this.panning = false;
+      this.panPointerId = null;
+      if (this.patternCanvas.hasPointerCapture(e.pointerId)) {
+        this.patternCanvas.releasePointerCapture(e.pointerId);
+      }
+      this.updateCursorStyle();
+      return;
+    }
     if (this.panning && e.pointerId === this.panPointerId) {
       if (this.patternCanvas.hasPointerCapture(e.pointerId)) {
         this.patternCanvas.releasePointerCapture(e.pointerId);

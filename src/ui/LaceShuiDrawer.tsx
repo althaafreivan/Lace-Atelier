@@ -69,6 +69,15 @@ export function LaceShuiDrawer() {
     <aside
       aria-label="Lace-Shui Procedural Studio"
       data-testid="lace-shui-dock"
+      data-focus-scope="studio-preview"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        useAppStore.getState().openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          target: { kind: 'lace-studio' },
+        });
+      }}
       style={{
         width: '264px',
         backgroundColor: 'var(--bg-panel)',

@@ -41,6 +41,7 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { botanicalWorkerClient } from '../workers/botanicalWorkerClient';
 import type { BotanicalWorkerResponse } from '../workers/botanicalWorker';
+import { registerBotanicalBridge } from './chrome/studioActionBridge';
 import { CollapsibleSection, FillSlider, SegmentedControl } from './primitives';
 
 const EXTRACT_MODE_OPTS: ReadonlyArray<{
@@ -427,9 +428,44 @@ export function BotanicalStudioDrawer() {
     applySynthesizedBotanicalLace(scene);
   };
 
+  useEffect(() => {
+    registerBotanicalBridge({
+      toggleCompare: () =>
+        setPreviewView((cur) => (cur === 'extracted' ? 'original' : 'extracted')),
+      rerunFull: () => {
+        void runExtraction(sourceImage, extraction, deltaMask, 'full');
+      },
+      resetMask: () => {
+        setDeltaMask(new Int8Array(sourceImage.width * sourceImage.height));
+      },
+      exportPng: () => {
+        void handleExportPng();
+      },
+      exportSvg: () => {
+        void handleExportSvg();
+      },
+      insertCanvas: () => {
+        void handleApplyToCanvas(false);
+      },
+      bakeLayers: () => {
+        void handleApplyToCanvas(true);
+      },
+    });
+    return () => registerBotanicalBridge(null);
+  });
+
   return (
     <aside
       data-testid="botanical-studio-drawer"
+      data-focus-scope="studio-preview"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        useAppStore.getState().openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          target: { kind: 'botanical-studio' },
+        });
+      }}
       style={{
         width: '320px',
         backgroundColor: 'var(--bg-panel)',
@@ -471,6 +507,7 @@ export function BotanicalStudioDrawer() {
       <div className="flex flex-1 flex-col overflow-y-auto px-3 py-2.5 gap-2.5">
         {/* Dropzone & Sample Library */}
         <div
+          data-dropzone="true"
           onDragOver={(e) => {
             e.preventDefault();
             setIsDraggingFile(true);

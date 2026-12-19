@@ -16,6 +16,7 @@ import type {
   PBRTransferCanvases,
 } from '../gpu/pbrPipeline';
 import { useAppStore } from '../store/useAppStore';
+import { registerViewport3DBridge } from '../ui/chrome/studioActionBridge';
 import { loadCustom3DModel, type LoadedCustomModel } from './customModelLoader';
 import {
   generateProceduralSkirtGeometries,
@@ -700,11 +701,70 @@ export function SkirtViewport({
 
   const displayMode: SkirtDisplayMode = skirtParams.displayMode ?? 'ruffle-petticoat';
   const isSquareTile = tileWidth === tileHeight;
+  const rightDownRef = useRef<{ x: number; y: number; moved: boolean }>({ x: 0, y: 0, moved: false });
+
+  useEffect(() => {
+    registerViewport3DBridge({
+      captureSnapshot: () => {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        ctx.renderer.render(ctx.scene, ctx.camera);
+        const url = ctx.renderer.domElement.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'lace-atelier-3d-snapshot.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      },
+      orbitNudge: (dx, dy) => {
+        const ctx = threeRef.current;
+        if (!ctx) return;
+        const offset = ctx.camera.position.clone().sub(ctx.controls.target);
+        const spherical = new THREE.Spherical().setFromVector3(offset);
+        spherical.theta -= dx * 0.025;
+        spherical.phi = Math.max(0.15, Math.min(Math.PI - 0.15, spherical.phi + dy * 0.02));
+        offset.setFromSpherical(spherical);
+        ctx.camera.position.copy(ctx.controls.target).add(offset);
+        ctx.controls.update();
+      },
+    });
+    return () => registerViewport3DBridge(null);
+  }, []);
 
   return (
     <div
+      data-focus-scope="viewport-3d"
+      data-viewport-3d="true"
+      data-dropzone="true"
       className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-well)' }}
+      onPointerDownCapture={(e) => {
+        if (e.button === 2) {
+          rightDownRef.current = { x: e.clientX, y: e.clientY, moved: false };
+        }
+      }}
+      onPointerMoveCapture={(e) => {
+        if (
+          e.buttons === 2 &&
+          !rightDownRef.current.moved &&
+          Math.hypot(e.clientX - rightDownRef.current.x, e.clientY - rightDownRef.current.y) > 4
+        ) {
+          rightDownRef.current.moved = true;
+        }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (rightDownRef.current.moved) {
+          rightDownRef.current.moved = false;
+          return;
+        }
+        useAppStore.getState().openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          target: { kind: 'viewport-3d' },
+        });
+      }}
       onDragOver={(e) => {
         if (e.dataTransfer?.types.includes('Files')) {
           e.preventDefault();

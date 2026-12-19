@@ -2,6 +2,12 @@ import type { Draft } from 'immer';
 import { create } from 'zustand';
 import { DocumentStore, type DocumentStoreSnapshot } from '../engine/document/documentStore';
 import {
+  copySelectionToSystemClipboard,
+  parseClipboardContent,
+} from '../export/clipboardInterop';
+import type { ArrangeDirection } from '../engine/input/shortcutManager';
+import type { ContextMenuState } from '../ui/chrome/contextMenuBuilder';
+import {
   loadRecoveredDocument,
   PersistenceManager,
   type PersistenceStatus,
@@ -135,6 +141,41 @@ interface AppStoreState extends DocumentStoreSnapshot {
   persistenceStatus: PersistenceStatus;
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
+
+  // V8 Phase 2 UI Chrome ephemeral state (outside Undo stack)
+  contextMenu: ContextMenuState | null;
+  toast: { id: number; text: string; kind: 'info' | 'success' | 'warning' } | null;
+  shortcutSheetOpen: boolean;
+  activeGroupEditId: NodeId | null;
+  inlineRenameNodeId: NodeId | null;
+  internalClipboardJson: string | null;
+
+  openContextMenu: (menu: ContextMenuState) => void;
+  closeContextMenu: () => void;
+  showToast: (text: string, kind?: 'info' | 'success' | 'warning') => void;
+  clearToast: () => void;
+  setShortcutSheetOpen: (open: boolean) => void;
+  setActiveGroupEditId: (id: NodeId | null) => void;
+  setInlineRenameNodeId: (id: NodeId | null) => void;
+
+  // V8 Phase 2 Scoped interaction & clipboard actions
+  selectAllVisibleUnlocked: () => NodeId[];
+  deselectAll: () => void;
+  copySelectionToInternalClipboard: () => boolean;
+  cutSelection: () => boolean;
+  pasteFromInternalClipboard: () => boolean;
+  ungroupSelectedNodes: () => boolean;
+  arrangeSelectedNodes: (dir: ArrangeDirection) => boolean;
+  nudgeSelectedNodes: (dx: number, dy: number, now?: number) => boolean;
+  renameNode: (id: NodeId, name: string) => void;
+  soloNodeVisibility: (id: NodeId) => void;
+  setAllGroupsExpanded: (expanded: boolean) => void;
+  moveNodeToSemanticGroup: (id: NodeId, role: LayerRole) => void;
+  makeSymbolInstanceFromSelection: () => boolean;
+  addQuickPrimitive: (
+    kind: 'ground-net-fond' | 'eyelet-hole' | 'blossom-motif' | 'rect' | 'ellipse',
+    atPos?: Vec2,
+  ) => NodeId;
 
   setWorkspaceMode: (mode: WorkspaceMode) => void;
   setSeamOffset50: (enabled: boolean) => void;
@@ -324,6 +365,9 @@ function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKe
 }
 
 const defaultVp = createDefaultViewportState();
+let toastSeq = 1;
+let lastNudgeAt = 0;
+let nudgeEpoch = 1;
 
 export const useAppStore = create<AppStoreState>((set, get) => ({
   ...documentStore.getSnapshot(),
@@ -344,6 +388,541 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   persistenceStatus: 'idle',
   lastSavedAt: null,
   recoveredFromStorage: false,
+
+  contextMenu: null,
+  toast: null,
+  shortcutSheetOpen: false,
+  activeGroupEditId: null,
+  inlineRenameNodeId: null,
+  internalClipboardJson: null,
+
+  openContextMenu: (contextMenu) => set({ contextMenu }),
+  closeContextMenu: () => {
+    if (get().contextMenu === null) return;
+    set({ contextMenu: null });
+  },
+  showToast: (text, kind = 'info') => {
+    toastSeq += 1;
+    set({ toast: { id: toastSeq, text, kind } });
+  },
+  clearToast: () => {
+    if (get().toast === null) return;
+    set({ toast: null });
+  },
+  setShortcutSheetOpen: (shortcutSheetOpen) => set({ shortcutSheetOpen }),
+  setActiveGroupEditId: (activeGroupEditId) => set({ activeGroupEditId }),
+  setInlineRenameNodeId: (inlineRenameNodeId) => set({ inlineRenameNodeId }),
+
+  selectAllVisibleUnlocked: () => {
+    const doc = documentStore.getDocument();
+    const activeGrpId = get().activeGroupEditId;
+    const activeGrp = activeGrpId ? doc.nodes[activeGrpId] : null;
+    const candidateIds =
+      activeGrp && activeGrp.type === 'group' ? activeGrp.childIds : doc.rootIds;
+    const next = candidateIds.filter((id) => {
+      const n = doc.nodes[id];
+      return Boolean(n && n.visible && !n.locked);
+    });
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: next,
+        selectedAnchorIds: [],
+      },
+    }));
+    return next;
+  },
+
+  deselectAll: () => {
+    const cur = get().ephemeral;
+    if (cur.selectedIds.length === 0 && cur.selectedAnchorIds.length === 0) return;
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        selectedIds: [],
+        selectedAnchorIds: [],
+      },
+    }));
+  },
+
+  copySelectionToInternalClipboard: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds.filter((id) => Boolean(doc.nodes[id]));
+    if (sel.length === 0) return false;
+    const collect = (id: NodeId, out: SceneNode[]) => {
+      const node = doc.nodes[id];
+      if (!node) return;
+      out.push(node);
+      if (node.type === 'group') {
+        for (const cid of node.childIds) collect(cid, out);
+      }
+    };
+    const nodes: SceneNode[] = [];
+    for (const id of sel) collect(id, nodes);
+    const payload = JSON.stringify({
+      version: 1,
+      rootIds: sel,
+      nodes,
+    });
+    set({ internalClipboardJson: payload });
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void copySelectionToSystemClipboard(doc, sel);
+    }
+    return true;
+  },
+
+  cutSelection: () => {
+    const ok = get().copySelectionToInternalClipboard();
+    if (!ok) return false;
+    get().deleteSelectedNodes();
+    return true;
+  },
+
+  pasteFromInternalClipboard: () => {
+    const raw = get().internalClipboardJson;
+    if (!raw) return false;
+    const doc = documentStore.getDocument();
+    const parsed = parseClipboardContent(
+      { laceJson: raw },
+      doc.tileWidth,
+      doc.tileHeight,
+    );
+    if (!parsed || parsed.rootIds.length === 0) return false;
+
+    const selBefore = get().ephemeral.selectedIds;
+    const idMap = new Map<NodeId, NodeId>();
+    for (const n of parsed.nodes) {
+      idMap.set(n.id, createNodeId(n.type === 'group' ? 'grp' : 'node'));
+    }
+    const newRootIds = parsed.rootIds
+      .map((id) => idMap.get(id))
+      .filter((id): id is NodeId => Boolean(id));
+    const offset = 16;
+
+    documentStore.execute(
+      'Paste Selection',
+      selBefore,
+      (draft) => {
+        for (const orig of parsed.nodes) {
+          const newId = idMap.get(orig.id);
+          if (!newId) continue;
+          const clone = JSON.parse(JSON.stringify(orig)) as SceneNode;
+          clone.id = newId;
+          clone.parentId = orig.parentId ? (idMap.get(orig.parentId) ?? null) : null;
+          if (clone.type === 'group') {
+            clone.childIds = clone.childIds
+              .map((cid) => idMap.get(cid))
+              .filter((cid): cid is NodeId => Boolean(cid));
+          } else if (clone.type === 'path') {
+            clone.anchors = clone.anchors.map((a) => ({ ...a, id: createNodeId('anc') }));
+            if (clone.subPaths) {
+              clone.subPaths = clone.subPaths.map((sp) => ({
+                ...sp,
+                anchors: sp.anchors.map((a) => ({ ...a, id: createNodeId('anc') })),
+              }));
+            }
+          }
+          if (!clone.parentId) {
+            clone.transform.x = (clone.transform.x + offset) % Math.max(1, draft.tileWidth);
+            clone.transform.y = (clone.transform.y + offset) % Math.max(1, draft.tileHeight);
+          }
+          draft.nodes[newId] = clone;
+        }
+        draft.rootIds.push(...newRootIds);
+      },
+      newRootIds,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: newRootIds, selectedAnchorIds: [] },
+    }));
+    return true;
+  },
+
+  ungroupSelectedNodes: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    const groupIds = sel.filter((id) => doc.nodes[id]?.type === 'group');
+    if (groupIds.length === 0) return false;
+
+    const releasedIds: NodeId[] = [];
+    documentStore.execute(
+      'Ungroup Selection',
+      sel,
+      (draft) => {
+        for (const gid of groupIds) {
+          const grp = draft.nodes[gid];
+          if (!grp || grp.type !== 'group') continue;
+          const parentArr =
+            grp.parentId && draft.nodes[grp.parentId]?.type === 'group'
+              ? (draft.nodes[grp.parentId] as GroupNode).childIds
+              : draft.rootIds;
+          const idx = parentArr.indexOf(gid);
+          const validChildren: NodeId[] = [];
+          for (const cid of grp.childIds) {
+            const child = draft.nodes[cid];
+            if (!child) continue;
+            child.parentId = grp.parentId;
+            child.transform.x += grp.transform.x;
+            child.transform.y += grp.transform.y;
+            validChildren.push(cid);
+            releasedIds.push(cid);
+          }
+          if (idx >= 0) {
+            parentArr.splice(idx, 1, ...validChildren);
+          } else {
+            parentArr.push(...validChildren);
+          }
+          delete draft.nodes[gid];
+        }
+      },
+      releasedIds,
+    );
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: releasedIds, selectedAnchorIds: [] },
+    }));
+    return true;
+  },
+
+  arrangeSelectedNodes: (dir) => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds.filter((id) => Boolean(doc.nodes[id]));
+    if (sel.length === 0) return false;
+
+    let changed = false;
+    documentStore.execute(
+      `Arrange ${dir}`,
+      sel,
+      (draft) => {
+        const reorderArray = (arr: NodeId[]) => {
+          const selectedSet = new Set(sel.filter((id) => arr.includes(id)));
+          if (selectedSet.size === 0) return;
+          const before = arr.join('|');
+          if (dir === 'front') {
+            const rest = arr.filter((id) => !selectedSet.has(id));
+            const picked = arr.filter((id) => selectedSet.has(id));
+            arr.splice(0, arr.length, ...rest, ...picked);
+          } else if (dir === 'back') {
+            const rest = arr.filter((id) => !selectedSet.has(id));
+            const picked = arr.filter((id) => selectedSet.has(id));
+            arr.splice(0, arr.length, ...picked, ...rest);
+          } else if (dir === 'forward') {
+            for (let i = arr.length - 2; i >= 0; i--) {
+              if (selectedSet.has(arr[i]) && !selectedSet.has(arr[i + 1])) {
+                const tmp = arr[i];
+                arr[i] = arr[i + 1];
+                arr[i + 1] = tmp;
+              }
+            }
+          } else if (dir === 'backward') {
+            for (let i = 1; i < arr.length; i++) {
+              if (selectedSet.has(arr[i]) && !selectedSet.has(arr[i - 1])) {
+                const tmp = arr[i];
+                arr[i] = arr[i - 1];
+                arr[i - 1] = tmp;
+              }
+            }
+          }
+          if (arr.join('|') !== before) changed = true;
+        };
+
+        reorderArray(draft.rootIds);
+        for (const node of Object.values(draft.nodes)) {
+          if (node.type === 'group') {
+            reorderArray(node.childIds);
+          }
+        }
+      },
+      sel,
+    );
+    return changed;
+  },
+
+  nudgeSelectedNodes: (dx, dy, now = Date.now()) => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds.filter((id) => {
+      const n = doc.nodes[id];
+      return Boolean(n && !n.locked);
+    });
+    if (sel.length === 0 || (dx === 0 && dy === 0)) return false;
+
+    if (now - lastNudgeAt > 300) {
+      nudgeEpoch += 1;
+    }
+    lastNudgeAt = now;
+    const key = `nudge-${nudgeEpoch}`;
+
+    documentStore.execute(
+      'Nudge Selection',
+      sel,
+      (draft) => {
+        for (const id of sel) {
+          const n = draft.nodes[id];
+          if (n && !n.locked) {
+            n.transform.x += dx;
+            n.transform.y += dy;
+          }
+        }
+      },
+      sel,
+      key,
+      now,
+    );
+    return true;
+  },
+
+  renameNode: (id, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const doc = documentStore.getDocument();
+    if (!doc.nodes[id] || doc.nodes[id].name === trimmed) return;
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      'Rename Layer',
+      sel,
+      (draft) => {
+        if (draft.nodes[id]) {
+          draft.nodes[id].name = trimmed;
+        }
+      },
+      sel,
+    );
+  },
+
+  soloNodeVisibility: (id) => {
+    const doc = documentStore.getDocument();
+    if (!doc.nodes[id]) return;
+    const sel = get().ephemeral.selectedIds;
+    const isAlreadySolo = doc.rootIds.every((rid) =>
+      rid === id ? Boolean(doc.nodes[rid]?.visible) : !doc.nodes[rid]?.visible,
+    );
+    documentStore.execute(
+      isAlreadySolo ? 'Restore Layer Visibility' : 'Solo Layer',
+      sel,
+      (draft) => {
+        for (const rid of draft.rootIds) {
+          const n = draft.nodes[rid];
+          if (n) {
+            n.visible = isAlreadySolo ? true : rid === id;
+          }
+        }
+      },
+      sel,
+    );
+  },
+
+  setAllGroupsExpanded: (expanded) => {
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      expanded ? 'Expand All Groups' : 'Collapse All Groups',
+      sel,
+      (draft) => {
+        for (const n of Object.values(draft.nodes)) {
+          if (n.type === 'group') {
+            n.expanded = expanded;
+          }
+        }
+      },
+      sel,
+    );
+  },
+
+  moveNodeToSemanticGroup: (id, role) => {
+    const doc = documentStore.getDocument();
+    if (!doc.nodes[id]) return;
+    const labelMap: Record<LayerRole, string> = {
+      fond: '[Fond] Ground Net',
+      motif: '[Motif] Primary',
+      hole: '[Hole] Openwork',
+    };
+    const targetName = labelMap[role];
+    const sel = get().ephemeral.selectedIds;
+    documentStore.execute(
+      `Move to ${targetName}`,
+      sel,
+      (draft) => {
+        const node = draft.nodes[id];
+        if (!node) return;
+        node.layerRole = role;
+        node.booleanOp = role === 'hole' ? 'subtract' : 'add';
+        node.knockoutBelow = role === 'motif';
+        node.punchThroughFond = role === 'hole';
+
+        let grp = Object.values(draft.nodes).find(
+          (n): n is GroupNode => n.type === 'group' && n.name === targetName,
+        );
+        if (!grp) {
+          const gid = createNodeId('grp');
+          grp = {
+            id: gid,
+            type: 'group',
+            name: targetName,
+            parentId: null,
+            visible: true,
+            locked: false,
+            booleanOp: 'add',
+            layerRole: role,
+            knockoutBelow: role === 'motif',
+            punchThroughFond: role === 'hole',
+            transform: createIdentityTransform(),
+            style: createDefaultStyle(),
+            childIds: [],
+            expanded: true,
+          };
+          draft.nodes[gid] = grp;
+          if (role === 'fond') {
+            draft.rootIds.unshift(gid);
+          } else {
+            draft.rootIds.push(gid);
+          }
+        }
+        if (grp.id === id) return;
+        // Remove from previous parent
+        if (node.parentId && draft.nodes[node.parentId]?.type === 'group') {
+          const prevGrp = draft.nodes[node.parentId] as GroupNode;
+          prevGrp.childIds = prevGrp.childIds.filter((cid) => cid !== id);
+        } else {
+          draft.rootIds = draft.rootIds.filter((rid) => rid !== id);
+        }
+        node.parentId = grp.id;
+        if (!grp.childIds.includes(id)) {
+          grp.childIds.push(id);
+        }
+      },
+      [id],
+    );
+  },
+
+  makeSymbolInstanceFromSelection: () => {
+    const doc = documentStore.getDocument();
+    const sel = get().ephemeral.selectedIds;
+    if (sel.length !== 1) return false;
+    const node = doc.nodes[sel[0]];
+    if (!node || node.type !== 'path' || node.sourceSymbolId) return false;
+    const subPaths = [
+      { closed: node.closed, anchors: node.anchors },
+      ...(node.subPaths ?? []),
+    ];
+    if (subPaths.every((sp) => sp.anchors.length === 0)) return false;
+
+    const bbox = getBBoxForNodes(doc, [node.id]);
+    const w = isEmptyBBox(bbox) ? 100 : Math.max(1, bbox.maxX - bbox.minX);
+    const h = isEmptyBBox(bbox) ? 100 : Math.max(1, bbox.maxY - bbox.minY);
+    const symId = createNodeId('sym');
+
+    documentStore.execute(
+      'Make Symbol Instance',
+      sel,
+      (draft) => {
+        if (!draft.symbolDefs) draft.symbolDefs = {};
+        draft.symbolDefs[symId] = {
+          id: symId,
+          width: w,
+          height: h,
+          subPaths: JSON.parse(JSON.stringify(subPaths)),
+        };
+        const target = draft.nodes[node.id];
+        if (target && target.type === 'path') {
+          target.sourceSymbolId = symId;
+        }
+      },
+      sel,
+    );
+    return true;
+  },
+
+  addQuickPrimitive: (kind, atPos) => {
+    const doc = documentStore.getDocument();
+    const cx = atPos ? atPos.x : doc.tileWidth * 0.5;
+    const cy = atPos ? atPos.y : doc.tileHeight * 0.5;
+    let createdId = '';
+
+    if (kind === 'ground-net-fond') {
+      const tulle = createDefaultTulleNode(null);
+      tulle.layerRole = 'fond';
+      tulle.knockoutBelow = false;
+      createdId = tulle.id;
+      documentStore.execute('Add Ground Net Fond', [createdId], (draft) => {
+        draft.nodes[createdId] = tulle;
+        draft.rootIds.unshift(createdId);
+      });
+    } else if (kind === 'eyelet-hole') {
+      const hole = createSampleMotifNode('eyelet', cx, cy);
+      hole.name = 'Eyelet Hole';
+      hole.layerRole = 'hole';
+      hole.booleanOp = 'subtract';
+      hole.punchThroughFond = true;
+      createdId = hole.id;
+      documentStore.execute('Add Eyelet Hole', [createdId], (draft) => {
+        draft.nodes[createdId] = hole;
+        draft.rootIds.push(createdId);
+      });
+    } else if (kind === 'blossom-motif') {
+      const motif = createSampleMotifNode('petal', cx, cy);
+      motif.name = 'Blossom Motif';
+      motif.layerRole = 'motif';
+      motif.knockoutBelow = true;
+      createdId = motif.id;
+      documentStore.execute('Add Blossom Motif', [createdId], (draft) => {
+        draft.nodes[createdId] = motif;
+        draft.rootIds.push(createdId);
+      });
+    } else if (kind === 'rect') {
+      const id = createNodeId('rect');
+      createdId = id;
+      const anchors = buildRectAnchors(cx - 60, cy - 40, 120, 80, 0);
+      documentStore.execute('Add Rectangle', [id], (draft) => {
+        draft.nodes[id] = {
+          id,
+          type: 'path',
+          name: 'Rectangle',
+          parentId: null,
+          visible: true,
+          locked: false,
+          booleanOp: 'add',
+          layerRole: 'motif',
+          knockoutBelow: true,
+          transform: createIdentityTransform(),
+          style: createDefaultStyle({ fillEnabled: true, strokeEnabled: true, strokeWidth: 2 }),
+          closed: true,
+          anchors,
+        };
+        draft.rootIds.push(id);
+      });
+    } else {
+      const id = createNodeId('ellipse');
+      createdId = id;
+      const r = 48;
+      const k = r * 0.55228475;
+      documentStore.execute('Add Ellipse', [id], (draft) => {
+        draft.nodes[id] = {
+          id,
+          type: 'path',
+          name: 'Ellipse',
+          parentId: null,
+          visible: true,
+          locked: false,
+          booleanOp: 'add',
+          layerRole: 'motif',
+          knockoutBelow: true,
+          transform: createIdentityTransform(),
+          style: createDefaultStyle({ fillEnabled: true, strokeEnabled: true, strokeWidth: 2 }),
+          closed: true,
+          anchors: [
+            { id: createNodeId('anc'), pos: { x: cx, y: cy - r }, handleIn: { x: -k, y: 0 }, handleOut: { x: k, y: 0 }, mode: 'mirrored' },
+            { id: createNodeId('anc'), pos: { x: cx + r, y: cy }, handleIn: { x: 0, y: -k }, handleOut: { x: 0, y: k }, mode: 'mirrored' },
+            { id: createNodeId('anc'), pos: { x: cx, y: cy + r }, handleIn: { x: k, y: 0 }, handleOut: { x: -k, y: 0 }, mode: 'mirrored' },
+            { id: createNodeId('anc'), pos: { x: cx - r, y: cy }, handleIn: { x: 0, y: k }, handleOut: { x: 0, y: -k }, mode: 'mirrored' },
+          ],
+        };
+        draft.rootIds.push(id);
+      });
+    }
+
+    set((state) => ({
+      ephemeral: { ...state.ephemeral, selectedIds: [createdId], selectedAnchorIds: [] },
+    }));
+    return createdId;
+  },
 
   setWorkspaceMode: (mode) => {
     set((state) => ({
