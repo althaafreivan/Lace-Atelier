@@ -18,6 +18,24 @@ export interface PillRect {
   height: number;
 }
 
+export interface ElasticStretch {
+  stretchX: number;
+  squashY: number;
+}
+
+export function computeVelocityStretch(
+  velocityX: number,
+  reducedMotion = false,
+): ElasticStretch {
+  if (reducedMotion || !Number.isFinite(velocityX) || Math.abs(velocityX) < 1e-3) {
+    return { stretchX: 1, squashY: 1 };
+  }
+  const extra = Math.min(0.14, Math.max(0, Math.abs(velocityX) * 0.00018));
+  const stretchX = Math.min(1.14, 1 + extra);
+  const squashY = 1 / Math.sqrt(stretchX);
+  return { stretchX, squashY };
+}
+
 export interface FlipTransitionResult {
   startX: number;
   startY: number;
@@ -73,6 +91,7 @@ export interface SharedPillIndicatorProps {
   containerRef: RefObject<HTMLElement | null>;
   getActiveElement: () => HTMLElement | null;
   spring?: SpringConfig;
+  elastic?: boolean;
   className?: string;
   style?: CSSProperties;
 }
@@ -82,14 +101,20 @@ export const SharedPillIndicator = memo(function SharedPillIndicator({
   containerRef,
   getActiveElement,
   spring = SPRING_SNAPPY,
+  elastic = true,
   className = '',
   style,
 }: SharedPillIndicatorProps) {
   const id = useId();
   const pillRef = useRef<HTMLDivElement | null>(null);
   const lastRectRef = useRef<PillRect | null>(null);
+  const currentSizeRef = useRef({ width: 0, height: 0 });
   const hasMountedRef = useRef(false);
   const reducedMotion = useReducedMotion();
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+  const elasticRef = useRef(elastic);
+  elasticRef.current = elastic;
   const getActiveRef = useRef(getActiveElement);
   getActiveRef.current = getActiveElement;
 
@@ -111,7 +136,26 @@ export const SharedPillIndicator = memo(function SharedPillIndicator({
   useLayoutEffect(() => {
     const el = pillRef.current;
     if (!el) return;
-    motionDriver.register(id, el, { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 }, { spring });
+    motionDriver.register(
+      id,
+      el,
+      { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+      {
+        spring,
+        composeTransform: (v, vel) => {
+          const { stretchX, squashY } = elasticRef.current
+            ? computeVelocityStretch(vel.x, reducedMotionRef.current)
+            : { stretchX: 1, squashY: 1 };
+          const sx = v.scaleX * stretchX;
+          const sy = v.scaleY * squashY;
+          const compX =
+            -0.5 * currentSizeRef.current.width * v.scaleX * (stretchX - 1);
+          const compY =
+            -0.5 * currentSizeRef.current.height * v.scaleY * (squashY - 1);
+          return `translate3d(${(v.x + compX).toFixed(3)}px, ${(v.y + compY).toFixed(3)}px, 0) scale3d(${sx.toFixed(5)}, ${sy.toFixed(5)}, 1)`;
+        },
+      },
+    );
     return () => {
       motionDriver.unregister(id);
     };
@@ -137,6 +181,7 @@ export const SharedPillIndicator = memo(function SharedPillIndicator({
 
     const flip = computeFlipTransition(hasMountedRef.current ? visualPrev : null, next);
 
+    currentSizeRef.current = { width: flip.width, height: flip.height };
     el.style.width = `${flip.width}px`;
     el.style.height = `${flip.height}px`;
     el.style.opacity = '1';
@@ -181,6 +226,7 @@ export const SharedPillIndicator = memo(function SharedPillIndicator({
       const el = pillRef.current;
       const next = measureActiveRect();
       if (!el || !next) return;
+      currentSizeRef.current = { width: next.width, height: next.height };
       el.style.width = `${next.width}px`;
       el.style.height = `${next.height}px`;
       motionDriver.snapTo(id, {

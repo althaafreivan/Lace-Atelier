@@ -20,7 +20,10 @@ export interface MotionStyleElement {
   style: Pick<CSSStyleDeclaration, 'transform' | 'opacity' | 'willChange'>;
 }
 
-export type MotionTransformComposer = (values: MotionValues) => string;
+export type MotionTransformComposer = (
+  values: MotionValues,
+  velocities: MotionValues,
+) => string;
 
 export interface MotionScheduler {
   raf: (callback: (timestamp: number) => void) => number;
@@ -121,7 +124,8 @@ function extractVelocities(channels: Record<MotionChannelKey, SpringState>): Mot
 
 function applyStyles(track: MotionTrack): void {
   const values = extractValues(track.channels);
-  track.element.style.transform = track.composeTransform(values);
+  const velocities = extractVelocities(track.channels);
+  track.element.style.transform = track.composeTransform(values, velocities);
   if (track.tracksOpacity) {
     track.element.style.opacity = clampOpacity(values.opacity).toFixed(4);
   }
@@ -317,6 +321,43 @@ export class MotionDriver {
   public getTrackVelocities(id: string): MotionValues | null {
     const track = this.tracks.get(id);
     return track ? extractVelocities(track.channels) : null;
+  }
+
+  public impulse(
+    id: string,
+    velocityDelta: MotionTarget,
+    options?: { spring?: SpringConfig; reducedMotion?: boolean },
+  ): void {
+    const track = this.tracks.get(id);
+    if (!track) return;
+
+    const reducedMotion = options?.reducedMotion ?? this.getReducedMotion();
+    if (reducedMotion) return;
+
+    if (options?.spring) {
+      track.spring = options.spring;
+    }
+
+    let anyUpdated = false;
+    for (const key of CHANNEL_KEYS) {
+      const delta = velocityDelta[key];
+      if (delta !== undefined && Number.isFinite(delta) && delta !== 0) {
+        const ch = track.channels[key];
+        track.channels[key] = {
+          position: ch.position,
+          velocity: ch.velocity + delta,
+          target: ch.target,
+          settled: false,
+        };
+        anyUpdated = true;
+      }
+    }
+
+    if (!anyUpdated) return;
+
+    track.element.style.willChange = 'transform';
+    this.activeIds.add(id);
+    this.ensureRunning();
   }
 
   public isRunning(): boolean {

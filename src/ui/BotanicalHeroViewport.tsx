@@ -1,6 +1,8 @@
 import {
   memo,
   useEffect,
+  useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -22,6 +24,7 @@ import {
   safeCloseImageBitmap,
 } from '../workers/botanicalWorkerClient';
 import { registerBotanicalBridge } from './chrome/studioActionBridge';
+import { SPRING_DETENT, SPRING_SNAPPY, motionDriver, useReducedMotion } from './motion';
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 4.0;
@@ -94,10 +97,14 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
 
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [rootSize, setRootSize] = useState({ width: 1200, height: 800 });
+  const reducedMotion = useReducedMotion();
+  const handlePillId = useId();
 
   const splitRootRef = useRef<HTMLDivElement | null>(null);
   const originalClipRef = useRef<HTMLDivElement | null>(null);
   const dividerRef = useRef<HTMLDivElement | null>(null);
+  const hairlineRef = useRef<HTMLDivElement | null>(null);
+  const handlePillRef = useRef<HTMLDivElement | null>(null);
   const originalBadgeRef = useRef<HTMLDivElement | null>(null);
   const resultBadgeRef = useRef<HTMLDivElement | null>(null);
   const brushCursorRef = useRef<HTMLDivElement | null>(null);
@@ -109,21 +116,43 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
   const splitDraggingRef = useRef(false);
   const panDraggingRef = useRef(false);
   const paintDraggingRef = useRef(false);
+  const dividerEngagedRef = useRef(false);
+  const currentSplitPxRef = useRef(600);
   const lastPanPointerRef = useRef({ x: 0, y: 0 });
   const currentSplitPctRef = useRef(splitPct);
   currentSplitPctRef.current = splitPct;
 
-  const updateBadgesDom = (splitPx: number, splitRatio: number, rootW: number) => {
+  useLayoutEffect(() => {
+    const el = handlePillRef.current;
+    if (!el || !splitCompare) return;
+    motionDriver.register(
+      handlePillId,
+      el,
+      { scaleX: 1, scaleY: 1, x: 0, y: 0, rotate: 0 },
+      { spring: SPRING_SNAPPY },
+    );
+    return () => {
+      motionDriver.unregister(handlePillId);
+    };
+  }, [handlePillId, splitCompare]);
+
+  const updateBadgesDom = (
+    splitPx: number,
+    splitRatio: number,
+    rootW: number,
+    engaged = dividerEngagedRef.current,
+  ) => {
     const nearEdge =
       splitCompare &&
       (splitRatio < BADGE_EDGE_HIDE_RATIO || splitRatio > 1 - BADGE_EDGE_HIDE_RATIO);
+    const shouldShow = splitCompare ? engaged && !nearEdge : true;
 
     if (originalBadgeRef.current) {
       const x = splitCompare
         ? Math.max(BADGE_MARGIN_PX, Math.min(rootW - BADGE_EST_W_PX, splitPx - BADGE_EST_W_PX - 12))
         : BADGE_MARGIN_PX;
       originalBadgeRef.current.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
-      originalBadgeRef.current.style.opacity = nearEdge ? '0' : '1';
+      originalBadgeRef.current.style.opacity = shouldShow ? '1' : '0';
     }
 
     if (resultBadgeRef.current) {
@@ -131,8 +160,30 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
         ? Math.max(BADGE_MARGIN_PX, Math.min(rootW - BADGE_EST_W_PX, splitPx + 12))
         : Math.max(BADGE_MARGIN_PX, rootW - BADGE_EST_W_PX - BADGE_MARGIN_PX);
       resultBadgeRef.current.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
-      resultBadgeRef.current.style.opacity = nearEdge ? '0' : '1';
+      resultBadgeRef.current.style.opacity = shouldShow ? '1' : '0';
     }
+  };
+
+  const setDividerEngaged = (engaged: boolean, dragging = false) => {
+    const nextEngaged = engaged || dragging;
+    dividerEngagedRef.current = nextEngaged;
+
+    if (handlePillRef.current) {
+      const targetScale = dragging ? 1.08 : engaged ? 1.18 : 1.0;
+      motionDriver.animateTo(
+        handlePillId,
+        { scaleX: targetScale, scaleY: targetScale },
+        { spring: dragging ? SPRING_DETENT : SPRING_SNAPPY, reducedMotion },
+      );
+    }
+
+    if (hairlineRef.current) {
+      hairlineRef.current.style.opacity = nextEngaged ? '0.96' : '0.72';
+    }
+
+    const r = rootRectRef.current;
+    const ratio = r.width > 0 ? currentSplitPxRef.current / r.width : 0.5;
+    updateBadgesDom(currentSplitPxRef.current, ratio, r.width, nextEngaged);
   };
 
   const applySplitMetricsDom = (
@@ -144,6 +195,7 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
     rootW: number,
   ) => {
     currentSplitPctRef.current = splitPctValue;
+    currentSplitPxRef.current = splitPx;
 
     if (splitRootRef.current) {
       splitRootRef.current.style.setProperty('--botanical-split', `${splitPctValue}%`);
@@ -160,7 +212,7 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
       dividerRef.current.style.transform = dividerTransform;
     }
 
-    updateBadgesDom(splitPx, splitRatio, rootW);
+    updateBadgesDom(splitPx, splitRatio, rootW, dividerEngagedRef.current);
   };
 
   const syncSplitFromRatio = (ratio: number) => {
@@ -459,6 +511,14 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
       lastPanPointerRef.current = { x: e.clientX, y: e.clientY };
       const curPan = useBotanicalStore.getState().heroPan;
       setHeroPan({ x: curPan.x + dx, y: curPan.y + dy });
+      return;
+    }
+    if (splitCompare && brushMode === 'view') {
+      const dist = Math.abs(e.clientX - rootRectRef.current.left - currentSplitPxRef.current);
+      const shouldEngage = dist <= 36;
+      if (shouldEngage !== dividerEngagedRef.current) {
+        setDividerEngaged(shouldEngage, false);
+      }
     }
   };
 
@@ -474,6 +534,8 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
       if (e.currentTarget.hasPointerCapture(e.pointerId)) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
+      const dist = Math.abs(e.clientX - rootRectRef.current.left - currentSplitPxRef.current);
+      setDividerEngaged(dist <= 36, false);
       setSplitPct(currentSplitPctRef.current);
     }
     if (panDraggingRef.current) {
@@ -530,6 +592,9 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
       onPointerUp={handleRootPointerUp}
       onPointerLeave={() => {
         if (brushCursorRef.current) brushCursorRef.current.style.opacity = '0';
+        if (!splitDraggingRef.current) {
+          setDividerEngaged(false, false);
+        }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -632,7 +697,11 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
               e.stopPropagation();
               measureRoot();
               splitDraggingRef.current = true;
+              setDividerEngaged(true, true);
               splitRootRef.current?.setPointerCapture(e.pointerId);
+            }}
+            onPointerEnter={() => {
+              setDividerEngaged(true, splitDraggingRef.current);
             }}
             style={{
               position: 'absolute',
@@ -647,14 +716,18 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
             className="flex items-center justify-center"
           >
             <div
+              ref={hairlineRef}
               style={{
                 width: '1.5px',
-                backgroundColor: 'rgba(255, 255, 255, 0.82)',
+                backgroundColor: 'rgba(255, 255, 255, 0.96)',
                 boxShadow: '0 0 8px rgba(0, 0, 0, 0.45)',
+                opacity: 0.72,
               }}
-              className="h-full"
+              className="ui-control h-full"
             />
             <div
+              ref={handlePillRef}
+              data-testid="botanical-split-handle-pill"
               style={{
                 position: 'absolute',
                 width: '28px',
@@ -672,10 +745,11 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
         </div>
       )}
 
-      {/* Viewport-Anchored Micro Labels (clamped & faded near edges) */}
+      {/* Viewport-Anchored Micro Labels (auto-fade on hover & near edges) */}
       {(splitCompare || previewView === 'original') && (
         <div
           ref={originalBadgeRef}
+          data-testid="botanical-label-original"
           style={{
             position: 'absolute',
             top: '66px',
@@ -684,6 +758,7 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
             boxShadow: 'var(--specular-hairline-subtle)',
             borderRadius: '999px',
             color: 'var(--text-primary)',
+            opacity: splitCompare ? 0 : 1,
             zIndex: 3,
           }}
           className="ui-control pointer-events-none px-2.5 py-1 text-[10.5px] font-medium whitespace-nowrap"
@@ -694,6 +769,7 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
       {(splitCompare || previewView === 'extracted') && (
         <div
           ref={resultBadgeRef}
+          data-testid="botanical-label-result"
           style={{
             position: 'absolute',
             top: '66px',
@@ -702,11 +778,12 @@ export const BotanicalHeroViewport = memo(function BotanicalHeroViewport() {
             boxShadow: 'var(--specular-hairline-subtle)',
             borderRadius: '999px',
             color: 'var(--text-primary)',
+            opacity: splitCompare ? 0 : 1,
             zIndex: 3,
           }}
           className="ui-control pointer-events-none px-2.5 py-1 text-[10.5px] font-medium whitespace-nowrap"
         >
-          {isProcessing ? 'Processing…' : rightLabel}
+          {isProcessing ? 'Processing…' : splitCompare ? 'Result' : rightLabel}
         </div>
       )}
 

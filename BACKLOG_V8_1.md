@@ -37,24 +37,31 @@ Baseline V8: `BACKLOG_V8.md` (34 test files / 161 tests passing)
 
 ---
 
-## FASE B: macOS/iOS Fluid Morph Choreography & Satisfying Tactile Hover System (Pending)
+## FASE B: macOS/iOS Fluid Morph Choreography & Satisfying Tactile Hover System (Complete)
 
 ### 2.1 Continuous Workspace Mode Morph
-- [ ] Buat `src/ui/motion/ModeMorphStage.tsx` dengan directional depth-parallax (`translate3d` + `scale` + `opacity`, zero blank gap).
-- [ ] Signature 3D PiP ↔ Full 3D Hero FLIP morph.
-- [ ] Upgrade `src/ui/motion/SharedPillIndicator.tsx` dengan velocity-coupled elastic stretch (`stretchX` / `squashY`).
+- [x] Buat `src/ui/motion/ModeMorphStage.tsx` dengan directional depth-parallax (`translate3d` + `scale` + `opacity`, `pointer-events: none` saat exit, zero blank gap, pembatalan exit aman pada re-enter cepat, dan single persistent `<SkirtViewport />`).
+- [x] Signature 3D PiP ↔ Full 3D Hero FLIP morph (`SPRING_PIP_MORPH`, `transform-origin: 0 0`).
+- [x] Upgrade `src/ui/motion/SharedPillIndicator.tsx` dengan velocity-coupled elastic stretch (`stretchX` / `squashY`, capped tepat `<= 1.14`, kembali presisi `(1.0, 1.0)` saat mendarat).
 
 ### 2.2 Dynamic Island-Style Floating Dock Morph (`src/ui/chrome/FloatingDock.tsx`)
-- [ ] GPU `scaleX` width-morph capsule background.
-- [ ] Staggered icon choreography (`18 ms` micro-stagger).
-- [ ] Restrained macOS dock hover wave (`scale(1.13)` / `scale(1.05)`) + sliding hover pill + detent click feedback.
+- [x] GPU `scaleX` width-morph capsule background (`floating-dock-pill-bg`, zero CSS `width` animation, callback-ref `dockEl` mount tracking agar aman saat kembali dari mode `3D`).
+- [x] Staggered icon choreography (`18 ms` micro-stagger, cancelable via `staggerGenRef`).
+- [x] Restrained macOS dock hover wave (`scale(1.13)` / `scale(1.05)`) + sliding hover pill (`dock-hover-pill`) + detent click feedback (`scale(0.94)`) + spring bump pada ikon `Layers` & spin pada `Roll Seed`.
 
 ### 2.3 Origin-Anchored Popover, Context Menu, & Sheet Morphs
-- [ ] Upgrade `SpringPresence.tsx` untuk `originRect` / `(cursorX, cursorY)` `transform-origin`.
-- [ ] Buat `src/ui/motion/SlidingRowHighlight.tsx` dan integrasikan pada `ContextMenuHost`, `LayerPanel`, dan `History` popover.
-- [ ] Cross-slide vertikal mikro pada pergantian konten `ContextInspector`.
+- [x] Upgrade `src/ui/motion/SpringPresence.tsx` untuk `originRect` / `(cursorX, cursorY)` `transform-origin` + `SpringContentSlide` + pemulihan `pointerEvents` target saat re-enter.
+- [x] Buat `src/ui/motion/SlidingRowHighlight.tsx` dan integrasikan pada `ContextMenuHost`, `LayerPanel`, dan `History` popover (ditempatkan setelah sibling rows agar inline refs React 19 selalu terpasang sebelum `useLayoutEffect`).
+- [x] Cross-slide vertikal mikro pada pergantian konten `ContextInspector` dan right-sheet drawer di `AppShell.tsx`.
 
 ### 2.4 Tactile Micro-Hover, Specular Gleam & Verification
-- [ ] Buat `src/ui/motion/SpecularSurface.tsx` untuk `TopCapsuleBar` & `FloatingDock` (cursor-tracked gleam `<= 0.07`, respects `prefers-reduced-motion`).
-- [ ] Botanical Split-Wipe hover feedback & `<FillSlider>` magnetic bound elasticity.
-- [ ] Tambahkan `src/engine/__tests__/motionMorph.test.ts` & audit Playwright Fase B.
+- [x] Buat `src/ui/motion/SpecularSurface.tsx` untuk `TopCapsuleBar` & `FloatingDock` (cursor-tracked gleam `<= 0.07`, non-aktif saat `prefers-reduced-motion`).
+- [x] Botanical Split-Wipe hover feedback (`1.18` hover / `1.08` drag pada inner pill agar drift tetap `0.000px`, auto-fading `"Original"` / `"Result"` labels) & `<FillSlider>` magnetic bound elasticity (`<= 1.02`).
+- [x] Tambahkan `src/engine/__tests__/motionMorph.test.ts` (4/4 passed) & perluas `src/engine/__tests__/uiHygieneV8.test.ts` (9/9 passed).
+- [x] Live Playwright QA (`1440×900`, `1280×720`, `1024×768`, SwiftShader WebGL2):
+  - Re-entry stress test 2 putaran (`Canvas → Lace → Botanical → Canvas → Botanical → Lace → 3D → Canvas → Botanical`) + rapid `< 120 ms` burst: **PASS** (`0` pageerror, `0` console.error, `0` ErrorBoundary, `<= 1` visible 3D WebGL canvas, non-blank Botanical canvas).
+  - TopBar true centering: **`0.00px` offset** pada `1440×900` (gaps `239.6 / 403.0px`), `1280×720` (gaps `159.6 / 323.0px`), dan `1024×768` (gaps `157.8 / 235.3px`).
+  - Botanical split-wipe drift `<= 1px` di `100% / 200% / 350%` + horizontal pan, hover handle expansion, & edge auto-fade (`opacity: 0` di tepi): **PASS**.
+  - Dock GPU pill bg (zero `width` transition), `dock-hover-pill` & hover wave, `LayerPanel` / `History` / `ContextMenu` `SlidingRowHighlight`, simultaneous blur surfaces **`4 <= 4`**: **PASS**.
+  - `prefers-reduced-motion: reduce`: **`gleamCount: 0`, `rmErrors: []`**: **PASS**.
+- [x] Final gate lulus: `npx tsc --noEmit` (`exit code 0`), `npx vitest run --maxWorkers=1` (**36/36 test files, 171/171 tests passed**), `npm run build` (`exit code 0`, `1.14s`).

@@ -193,4 +193,48 @@ describe('V8 UI Hygiene & GPU-Only Motion Guardrails', () => {
     expect(botanicalHero).not.toContain('activePreviewBitmapRef');
     expect(botanicalHero).toContain('isImageBitmapUsable');
   });
+
+  it('enforces V8.1 Phase B fluid morph architecture and preserves Phase A invariants', () => {
+    const motionIndex = readFileSync(join(UI_ROOT, 'motion', 'index.ts'), 'utf8');
+    const modeMorph = readFileSync(join(UI_ROOT, 'motion', 'ModeMorphStage.tsx'), 'utf8');
+    const specular = readFileSync(join(UI_ROOT, 'motion', 'SpecularSurface.tsx'), 'utf8');
+    const slidingRow = readFileSync(join(UI_ROOT, 'motion', 'SlidingRowHighlight.tsx'), 'utf8');
+    const springPresence = readFileSync(join(UI_ROOT, 'motion', 'SpringPresence.tsx'), 'utf8');
+    const appShell = readFileSync(join(UI_ROOT, 'AppShell.tsx'), 'utf8');
+    const topCapsule = readFileSync(join(UI_ROOT, 'chrome', 'TopCapsuleBar.tsx'), 'utf8');
+    const floatingDock = readFileSync(join(UI_ROOT, 'chrome', 'FloatingDock.tsx'), 'utf8');
+    const contextMenu = readFileSync(join(UI_ROOT, 'chrome', 'ContextMenuHost.tsx'), 'utf8');
+    const layerPanel = readFileSync(join(UI_ROOT, 'LayerPanel.tsx'), 'utf8');
+    const botanicalHero = readFileSync(join(UI_ROOT, 'BotanicalHeroViewport.tsx'), 'utf8');
+    const fillSlider = readFileSync(join(UI_ROOT, 'primitives', 'FillSlider.tsx'), 'utf8');
+
+    // Exports & single WebGL context
+    expect(motionIndex).toContain('ModeMorphStage');
+    expect(motionIndex).toContain('SpecularSurface');
+    expect(motionIndex).toContain('SlidingRowHighlight');
+    expect(appShell).toContain('<ModeMorphStage');
+    expect((appShell.match(/<SkirtViewport\b/g) ?? []).length).toBe(1);
+
+    // Bitmap lifecycle ownership invariant preserved
+    expect(modeMorph).not.toContain('.close(');
+    expect(botanicalHero).not.toMatch(/previewBitmap[^;]*\.close\(/);
+
+    // Specular gleam cap & reduced motion
+    expect(specular).toContain('MAX_SPECULAR_OPACITY = 0.07');
+    expect(specular).toContain('useReducedMotion');
+    expect(slidingRow).toContain('computeRowHighlightTarget');
+
+    // Dock, popovers, sliding row highlights, origin-anchoring, slider rubber-band
+    expect(floatingDock).toContain('floating-dock-pill-bg');
+    expect(floatingDock).toContain('dock-hover-pill');
+    expect(floatingDock).toContain('SpecularSurface');
+    expect(floatingDock).toContain('computeDockWavePose');
+    expect(topCapsule).toContain('SpecularSurface');
+    expect(topCapsule).toContain('SlidingRowHighlight');
+    expect(contextMenu).toContain('SlidingRowHighlight');
+    expect(layerPanel).toContain('SlidingRowHighlight');
+    expect(springPresence).toContain('originRect');
+    expect(springPresence).toContain('originPoint');
+    expect(fillSlider).toContain('computeSliderRubberBand');
+  });
 });

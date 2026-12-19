@@ -55,13 +55,44 @@ export {
 export {
   SharedPillIndicator,
   computeFlipTransition,
+  computeVelocityStretch,
+  type ElasticStretch,
   type FlipTransitionResult,
   type PillRect,
   type SharedPillIndicatorProps,
 } from './SharedPillIndicator';
 
 export {
+  SpringContentSlide,
   SpringPresence,
+  computeTransformOrigin,
+  type OriginPoint,
+  type OriginRect,
+  type SpringContentSlideProps,
   type SpringPose,
   type SpringPresenceProps,
 } from './SpringPresence';
+
+export {
+  DEFAULT_SPECULAR_OPACITY,
+  MAX_SPECULAR_OPACITY,
+  SpecularSurface,
+  type SpecularSurfaceProps,
+} from './SpecularSurface';
+
+export {
+  SlidingRowHighlight,
+  computeRowHighlightTarget,
+  type SlidingRowHighlightProps,
+} from './SlidingRowHighlight';
+
+export {
+  MODE_ORDER,
+  ModeMorphStage,
+  SPRING_PIP_MORPH,
+  computeMorphDirection,
+  computePiPFlipDelta,
+  type ModeMorphStageProps,
+  type PiPFlipDelta,
+  type RectLike,
+} from './ModeMorphStage';

@@ -26,6 +26,7 @@ import {
   type SceneNode,
 } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
+import { SlidingRowHighlight } from './motion';
 
 const ROLE_CYCLE: LayerRole[] = ['fond', 'motif', 'hole'];
 const ROLE_META: Record<
@@ -84,8 +85,11 @@ function NodeTypeGlyph({ node }: { node: SceneNode }) {
 
 export const LayerPanel = memo(function LayerPanel() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [hoveredLayerId, setHoveredLayerId] = useState<NodeId | null>(null);
   const [renameDraft, setRenameDraft] = useState<string>('');
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const layerListRef = useRef<HTMLDivElement | null>(null);
+  const layerRowRefs = useRef<Map<NodeId, HTMLDivElement>>(new Map());
   const {
     rootIds,
     nodes,
@@ -188,10 +192,16 @@ export const LayerPanel = memo(function LayerPanel() {
     return (
       <div key={node.id} className="flex flex-col">
         <div
+          ref={(el) => {
+            if (el) layerRowRefs.current.set(node.id, el);
+            else layerRowRefs.current.delete(node.id);
+          }}
           draggable={isRoot && inlineRenameNodeId !== node.id}
           onDragStart={() => isRoot && setDragIndex(rootIdx)}
           onDragOver={(e) => isRoot && e.preventDefault()}
           onDrop={(e) => isRoot && handleDrop(rootIdx, e)}
+          onPointerEnter={() => setHoveredLayerId(node.id)}
+          onPointerOver={() => setHoveredLayerId(node.id)}
           onClick={(e) => handleSelect(node.id, e.shiftKey)}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -209,11 +219,12 @@ export const LayerPanel = memo(function LayerPanel() {
             height: '28px',
             paddingLeft: `${8 + depth * 12}px`,
             paddingRight: '6px',
+            borderRadius: '7px',
             backgroundColor: isSelected ? 'var(--accent-subtle)' : 'transparent',
             boxShadow: 'inset 0 -1px 0 transparent',
             color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
-          className="group ui-control flex items-center gap-1.5 text-[11px] hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+          className="group ui-control relative z-10 mx-1 flex items-center gap-1.5 text-[11px] hover:text-[var(--text-primary)]"
         >
           {/* Clickable Semantic Role Badge (Fond / Motif / Hole) */}
           <button
@@ -442,9 +453,13 @@ export const LayerPanel = memo(function LayerPanel() {
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col overflow-y-auto py-1.5">
+      <div
+        ref={layerListRef}
+        onPointerLeave={() => setHoveredLayerId(null)}
+        className="relative flex flex-1 flex-col overflow-y-auto py-1.5"
+      >
         {reversedRootIndices.length === 0 ? (
-          <div style={{ color: 'var(--text-muted)' }} className="px-3 py-6 text-center text-[11px]">
+          <div style={{ color: 'var(--text-muted)' }} className="relative z-10 px-3 py-6 text-center text-[11px]">
             Empty document. Draw on canvas or open Lace Studio.
           </div>
         ) : (
@@ -453,6 +468,17 @@ export const LayerPanel = memo(function LayerPanel() {
             return node ? renderLayerRow(node, rootIdx, 0) : null;
           })
         )}
+        <SlidingRowHighlight
+          activeKey={hoveredLayerId}
+          containerRef={layerListRef}
+          getActiveRow={() =>
+            hoveredLayerId ? (layerRowRefs.current.get(hoveredLayerId) ?? null) : null
+          }
+          insetX={4}
+          borderRadius="7px"
+          backgroundColor="rgba(255, 255, 255, 0.075)"
+          dataTestId="layer-sliding-highlight"
+        />
       </div>
     </div>
   );

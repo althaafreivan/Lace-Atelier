@@ -38,7 +38,14 @@ import { FloatingToast } from './chrome/FloatingToast';
 import { ShortcutCheatSheet } from './chrome/ShortcutCheatSheet';
 import { TopCapsuleBar, type HeroStudioMode } from './chrome/TopCapsuleBar';
 import { getBotanicalBridge, getViewport3DBridge } from './chrome/studioActionBridge';
-import { SPRING_SHEET, SpringPresence, useGlassSurface, vibrancyController } from './motion';
+import {
+  ModeMorphStage,
+  SPRING_SHEET,
+  SpringContentSlide,
+  SpringPresence,
+  useGlassSurface,
+  vibrancyController,
+} from './motion';
 
 function BottomLeftCursorCoords() {
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
@@ -187,6 +194,18 @@ export function AppShell() {
   const [splitPct, setSplitPct] = useState(60);
   const [pipMinimized, setPipMinimized] = useState(false);
   const [pipOffset, setPipOffset] = useState({ x: 0, y: 0 });
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1440,
+    height: typeof window !== 'undefined' ? window.innerHeight : 900,
+  }));
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewportSize({ width: window.innerWidth, height: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const {
     workspaceMode,
@@ -723,7 +742,6 @@ export function AppShell() {
     window.addEventListener('pointerup', onUp);
   };
 
-  const is2DVisible = heroMode === 'canvas' || heroMode === 'lace';
   const isSplit = heroMode === 'canvas' && workspaceMode === 'split';
   const isPiP = (heroMode === 'canvas' && workspaceMode === '2d-design') || heroMode === 'lace';
   const showLayersSheet = heroMode === 'canvas' && layerDrawerOpen;
@@ -735,6 +753,17 @@ export function AppShell() {
   const useInspectorGlass = useGlassSurface('floating-inspector', showInspectorSheet);
 
   const pipBaseRight = showInspectorSheet ? 296 : 12;
+  const pipRightPx = pipBaseRight - pipOffset.x;
+  const pipBottomPx = 12 - pipOffset.y;
+  const pipRect = useMemo(
+    () => ({
+      left: viewportSize.width - pipRightPx - 206,
+      top: viewportSize.height - pipBottomPx - 224,
+      width: 206,
+      height: 224,
+    }),
+    [viewportSize.width, viewportSize.height, pipRightPx, pipBottomPx],
+  );
   const pipShortLabel =
     displayMode === 'ruffle-petticoat'
       ? 'Tier'
@@ -763,45 +792,48 @@ export function AppShell() {
       style={{ backgroundColor: 'var(--surface-canvas-void)', color: 'var(--text-primary)' }}
       className="relative h-screen w-screen overflow-hidden"
     >
-      {/* FULL-BLEED UNIFIED HERO VIEWPORT */}
+      {/* FULL-BLEED UNIFIED HERO VIEWPORT WITH FLUID MODE MORPHING */}
       <main
         ref={workspaceRef}
         style={{ backgroundColor: 'var(--surface-canvas-void)' }}
         className="relative flex h-full w-full overflow-hidden"
       >
-        {/* 2D Canvas / Lace Studio Live Tiled Preview */}
-        <div
-          data-testid="canvas-2d-pane"
-          style={isSplit ? { width: `${splitPct}%` } : undefined}
-          className={
-            !is2DVisible
-              ? 'hidden'
-              : isSplit
-                ? 'relative flex h-full min-w-[280px] flex-col overflow-hidden'
-                : 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden'
-          }
-        >
-          <ViewportErrorBoundary
-            title={heroMode === 'lace' ? 'Lace Studio Viewport' : '2D Canvas Viewport'}
-            resetKey={heroMode}
-            onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
-          >
-            {showRulers && heroMode === 'canvas' ? (
-              <CanvasRulers>
-                <Viewport2DHost ref={viewportHostRef} focusScope="canvas-2d" />
-              </CanvasRulers>
-            ) : (
-              <Viewport2DHost
-                ref={viewportHostRef}
-                focusScope={heroMode === 'lace' ? 'studio-preview' : 'canvas-2d'}
-              />
-            )}
-          </ViewportErrorBoundary>
-        </div>
-
-        {/* Full-Resolution Botanical Studio Split-Wipe Hero Viewport */}
-        {heroMode === 'botanical' && (
-          <div className="relative h-full w-full overflow-hidden">
+        <ModeMorphStage
+          heroMode={heroMode}
+          isSplit={isSplit}
+          isPiP={isPiP}
+          pipMinimized={pipMinimized}
+          splitPct={splitPct}
+          pipRect={pipRect}
+          pipStyle={{
+            right: `${pipRightPx}px`,
+            bottom: `${pipBottomPx}px`,
+            width: '206px',
+            height: '224px',
+            zIndex: 'var(--z-floating)',
+            backgroundColor: 'var(--surface-solid-1)',
+            boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
+            borderRadius: '18px',
+          }}
+          render2D={() => (
+            <ViewportErrorBoundary
+              title={heroMode === 'lace' ? 'Lace Studio Viewport' : '2D Canvas Viewport'}
+              resetKey={heroMode}
+              onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+            >
+              {showRulers && heroMode === 'canvas' ? (
+                <CanvasRulers>
+                  <Viewport2DHost ref={viewportHostRef} focusScope="canvas-2d" />
+                </CanvasRulers>
+              ) : (
+                <Viewport2DHost
+                  ref={viewportHostRef}
+                  focusScope={heroMode === 'lace' ? 'studio-preview' : 'canvas-2d'}
+                />
+              )}
+            </ViewportErrorBoundary>
+          )}
+          renderBotanical={() => (
             <ViewportErrorBoundary
               title="Botanical Studio Viewport"
               resetKey={heroMode}
@@ -809,155 +841,124 @@ export function AppShell() {
             >
               <BotanicalHeroViewport />
             </ViewportErrorBoundary>
-          </div>
-        )}
-
-        {/* Split Resizable Divider */}
-        {isSplit && (
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            onPointerDown={startSplitResize}
-            title="Drag to resize 2D / 3D split"
-            style={{ backgroundColor: 'var(--border-default)' }}
-            className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
-          />
-        )}
-
-        {/* Persistent Single Three.js 3D Viewport Wrapper (Full Hero in 3D, Pane in Split, Mini PiP in Canvas/Lace) */}
-        <div
-          style={
-            heroMode === 'botanical'
-              ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none', position: 'absolute' }
-              : isPiP
-                ? pipMinimized
-                  ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none', position: 'absolute' }
-                  : {
-                      right: `${pipBaseRight - pipOffset.x}px`,
-                      bottom: `${12 - pipOffset.y}px`,
-                      width: '206px',
-                      height: '224px',
-                      zIndex: 'var(--z-floating)',
-                      backgroundColor: 'var(--surface-solid-1)',
-                      boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
-                      borderRadius: '18px',
-                    }
-                : isSplit
-                  ? { width: `${100 - splitPct}%` }
-                  : undefined
-          }
-          className={
-            isPiP
-              ? 'fixed flex flex-col overflow-hidden'
-              : isSplit
-                ? 'relative flex h-full min-w-[260px] flex-col overflow-hidden'
-                : 'relative flex h-full w-full flex-col overflow-hidden'
-          }
-        >
-          {isPiP && !pipMinimized && (
-            <div
-              onPointerDown={startPipDrag}
-              style={{
-                height: '28px',
-                backgroundColor: 'var(--surface-solid-1)',
-                boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
-                color: 'var(--text-secondary)',
-              }}
-              className="flex shrink-0 cursor-grab items-center justify-between px-2.5 text-[10.5px] select-none active:cursor-grabbing"
-            >
-              <span style={{ color: 'var(--text-primary)' }} className="flex items-center gap-1 font-medium">
-                <Move size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                <span>3D PiP</span>
-              </span>
-              <div
-                className="flex items-center gap-1"
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSkirtDisplayMode(
-                      displayMode === 'ruffle-petticoat'
-                        ? 'single-strip'
-                        : displayMode === 'single-strip'
-                          ? 'hem-trim'
-                          : displayMode === 'hem-trim'
-                            ? 'full-skirt'
-                            : displayMode === 'full-skirt'
-                              ? 'draped-fabric'
-                              : 'ruffle-petticoat',
-                    )
-                  }
-                  title="Cycle 3D Model Preset"
-                  style={{
-                    backgroundColor:
-                      displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                    color: displayMode !== 'hem-trim' ? 'var(--accent)' : 'var(--text-secondary)',
-                    borderRadius: '6px',
-                  }}
-                  className="ui-control px-1.5 py-0.5 text-[9.5px] font-medium hover:text-[var(--text-primary)]"
-                >
-                  {pipShortLabel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectHeroMode('3d')}
-                  title="Expand to Full 3D Viewport"
-                  style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
-                  className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
-                >
-                  <Columns2 size={11} strokeWidth={1.5} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPipMinimized(true)}
-                  title="Minimize 3D PiP"
-                  style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
-                  className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
-                >
-                  <Minimize2 size={11} strokeWidth={1.5} />
-                </button>
-              </div>
-            </div>
           )}
+          renderSplitDivider={() => (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={startSplitResize}
+              title="Drag to resize 2D / 3D split"
+              style={{ backgroundColor: 'var(--border-default)' }}
+              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
+            />
+          )}
+          render3D={() => (
+            <>
+              {isPiP && !pipMinimized && (
+                <div
+                  onPointerDown={startPipDrag}
+                  style={{
+                    height: '28px',
+                    backgroundColor: 'var(--surface-solid-1)',
+                    boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
+                    color: 'var(--text-secondary)',
+                  }}
+                  className="flex shrink-0 cursor-grab items-center justify-between px-2.5 text-[10.5px] select-none active:cursor-grabbing"
+                >
+                  <span style={{ color: 'var(--text-primary)' }} className="flex items-center gap-1 font-medium">
+                    <Move size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                    <span>3D PiP</span>
+                  </span>
+                  <div
+                    className="flex items-center gap-1"
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSkirtDisplayMode(
+                          displayMode === 'ruffle-petticoat'
+                            ? 'single-strip'
+                            : displayMode === 'single-strip'
+                              ? 'hem-trim'
+                              : displayMode === 'hem-trim'
+                                ? 'full-skirt'
+                                : displayMode === 'full-skirt'
+                                  ? 'draped-fabric'
+                                  : 'ruffle-petticoat',
+                        )
+                      }
+                      title="Cycle 3D Model Preset"
+                      style={{
+                        backgroundColor:
+                          displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                        color: displayMode !== 'hem-trim' ? 'var(--accent)' : 'var(--text-secondary)',
+                        borderRadius: '6px',
+                      }}
+                      className="ui-control px-1.5 py-0.5 text-[9.5px] font-medium hover:text-[var(--text-primary)]"
+                    >
+                      {pipShortLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHeroMode('3d')}
+                      title="Expand to Full 3D Viewport"
+                      style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
+                      className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+                    >
+                      <Columns2 size={11} strokeWidth={1.5} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPipMinimized(true)}
+                      title="Minimize 3D PiP"
+                      style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
+                      className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+                    >
+                      <Minimize2 size={11} strokeWidth={1.5} />
+                    </button>
+                  </div>
+                </div>
+              )}
 
-          <div className="relative min-h-0 flex-1">
-            <ViewportErrorBoundary
-              title="3D LookDev Viewport"
-              resetKey={heroMode}
-              onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+              <div className="relative min-h-0 flex-1">
+                <ViewportErrorBoundary
+                  title="3D LookDev Viewport"
+                  resetKey={heroMode}
+                  onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+                >
+                  <SkirtViewport
+                    pipeline={pbrPipeline}
+                    canvases={pbrCanvases}
+                    pbrVersion={pbrVersion}
+                    resetSignal={reset3DSignal}
+                    compact={isPiP}
+                    onFpsUpdate={handleFpsUpdate}
+                  />
+                </ViewportErrorBoundary>
+              </div>
+            </>
+          )}
+          renderPipMinimizedButton={() => (
+            <button
+              type="button"
+              onClick={() => setPipMinimized(false)}
+              style={{
+                right: `${pipBaseRight}px`,
+                bottom: '12px',
+                zIndex: 'var(--z-floating)',
+                backgroundColor: 'var(--surface-solid-2)',
+                boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
+                borderRadius: '999px',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press fixed flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
             >
-              <SkirtViewport
-                pipeline={pbrPipeline}
-                canvases={pbrCanvases}
-                pbrVersion={pbrVersion}
-                resetSignal={reset3DSignal}
-                compact={isPiP}
-                onFpsUpdate={handleFpsUpdate}
-              />
-            </ViewportErrorBoundary>
-          </div>
-        </div>
-
-        {isPiP && pipMinimized && (
-          <button
-            type="button"
-            onClick={() => setPipMinimized(false)}
-            style={{
-              right: `${pipBaseRight}px`,
-              bottom: '12px',
-              zIndex: 'var(--z-floating)',
-              backgroundColor: 'var(--surface-solid-2)',
-              boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
-              borderRadius: '999px',
-              color: 'var(--text-primary)',
-            }}
-            className="ui-control ui-btn-press fixed flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
-          >
-            <Maximize2 size={12} strokeWidth={1.6} />
-            <span>3D Preview</span>
-          </button>
-        )}
+              <Maximize2 size={12} strokeWidth={1.6} />
+              <span>3D Preview</span>
+            </button>
+          )}
+        />
       </main>
 
       {/* DETACHED FLOATING CHROME LAYER (12px breathing margins, rounded 18–22px, zero hard borders) */}
@@ -976,7 +977,7 @@ export function AppShell() {
       <SpringPresence
         present={showLayersSheet}
         spring={SPRING_SHEET}
-        from={{ x: -20, y: 0, scale: 0.98, opacity: 0 }}
+        from={{ x: -16, y: 0, scale: 0.985, opacity: 0 }}
         style={{
           position: 'fixed',
           top: '64px',
@@ -999,7 +1000,7 @@ export function AppShell() {
       <SpringPresence
         present={showInspectorSheet}
         spring={SPRING_SHEET}
-        from={{ x: 20, y: 0, scale: 0.98, opacity: 0 }}
+        from={{ x: 16, y: 0, scale: 0.985, opacity: 0 }}
         style={{
           position: 'fixed',
           top: '64px',
@@ -1015,13 +1016,15 @@ export function AppShell() {
         }}
         className={`${useInspectorGlass ? 'glass-surface ' : ''}overflow-hidden`}
       >
-        {heroMode === 'lace' ? (
-          <LaceShuiDrawer />
-        ) : heroMode === 'botanical' ? (
-          <BotanicalStudioDrawer />
-        ) : (
-          <ContextInspector />
-        )}
+        <SpringContentSlide contentKey={heroMode} offsetY={6} className="h-full">
+          {heroMode === 'lace' ? (
+            <LaceShuiDrawer />
+          ) : heroMode === 'botanical' ? (
+            <BotanicalStudioDrawer />
+          ) : (
+            <ContextInspector />
+          )}
+        </SpringContentSlide>
       </SpringPresence>
 
       {/* Bottom-Center Morphing Floating Tool Dock (6 Slots) */}

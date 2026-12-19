@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Box,
   ChevronDown,
@@ -23,10 +23,16 @@ import { useShallow } from 'zustand/react/shallow';
 import { decompressProjectBytes, downloadProjectFile } from '../../export/projectIO';
 import { documentStore, useAppStore } from '../../store/useAppStore';
 import {
+  SPRING_DETENT,
   SPRING_SNAPPY,
   SharedPillIndicator,
+  SlidingRowHighlight,
+  SpecularSurface,
   SpringPresence,
+  motionDriver,
   useGlassSurface,
+  useReducedMotion,
+  type OriginRect,
 } from '../motion';
 import { ProTooltip } from '../primitives';
 
@@ -113,12 +119,24 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
 
   const [fileOpen, setFileOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [fileOriginRect, setFileOriginRect] = useState<OriginRect | null>(null);
+  const [historyOriginRect, setHistoryOriginRect] = useState<OriginRect | null>(null);
+  const [hoveredHistoryKey, setHoveredHistoryKey] = useState<string | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(docName);
+
+  const reducedMotion = useReducedMotion();
+  const baseId = useId();
+  const undoIconId = `${baseId}-undo-icon`;
+  const redoIconId = `${baseId}-redo-icon`;
+  const undoIconRef = useRef<HTMLSpanElement | null>(null);
+  const redoIconRef = useRef<HTMLSpanElement | null>(null);
 
   const leftClusterRef = useRef<HTMLDivElement | null>(null);
   const modeTabListRef = useRef<HTMLDivElement | null>(null);
   const modeBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const historyListRef = useRef<HTMLDivElement | null>(null);
+  const historyRowRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const svgInputRef = useRef<HTMLInputElement | null>(null);
   const projInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -127,6 +145,27 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
     0,
     HERO_MODES.findIndex((m) => m.id === heroMode),
   );
+
+  useLayoutEffect(() => {
+    if (undoIconRef.current) {
+      motionDriver.register(undoIconId, undoIconRef.current, { rotate: 0 }, {
+        spring: SPRING_DETENT,
+      });
+    }
+    if (redoIconRef.current) {
+      motionDriver.register(redoIconId, redoIconRef.current, { rotate: 0 }, {
+        spring: SPRING_DETENT,
+      });
+    }
+    return () => {
+      motionDriver.unregister(undoIconId);
+      motionDriver.unregister(redoIconId);
+    };
+  }, [undoIconId, redoIconId]);
+
+  useEffect(() => {
+    if (!historyOpen) setHoveredHistoryKey(null);
+  }, [historyOpen]);
 
   useEffect(() => {
     if (!fileOpen && !historyOpen) return;
@@ -253,7 +292,9 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
               type="button"
               data-testid="btn-file-menu"
               aria-label="File"
-              onClick={() => {
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setFileOriginRect({ left: r.left, top: r.top, width: r.width, height: r.height });
                 setHistoryOpen(false);
                 setFileOpen((o) => !o);
               }}
@@ -330,7 +371,16 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
             >
               <button
                 type="button"
-                onClick={onUndo}
+                onClick={() => {
+                  if (!reducedMotion) {
+                    motionDriver.animateTo(
+                      undoIconId,
+                      { rotate: 0 },
+                      { from: { rotate: -18 }, spring: SPRING_DETENT, reducedMotion },
+                    );
+                  }
+                  onUndo();
+                }}
                 disabled={!canUndo && !isToolDrafting}
                 aria-label="Undo"
                 style={{
@@ -341,14 +391,25 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
                 }}
                 className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] disabled:opacity-35"
               >
-                <Undo2 size={14} strokeWidth={1.6} />
+                <span ref={undoIconRef} className="inline-flex items-center justify-center">
+                  <Undo2 size={14} strokeWidth={1.6} />
+                </span>
               </button>
             </ProTooltip>
 
             <ProTooltip label={redoLabel ? `Redo: ${redoLabel}` : 'Redo'} shortcut="Ctrl+Y">
               <button
                 type="button"
-                onClick={onRedo}
+                onClick={() => {
+                  if (!reducedMotion) {
+                    motionDriver.animateTo(
+                      redoIconId,
+                      { rotate: 0 },
+                      { from: { rotate: 18 }, spring: SPRING_DETENT, reducedMotion },
+                    );
+                  }
+                  onRedo();
+                }}
                 disabled={!canRedo && !isToolDrafting}
                 aria-label="Redo"
                 style={{
@@ -359,7 +420,9 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
                 }}
                 className="ui-control ui-btn-press flex items-center justify-center hover:bg-[var(--bg-control)] disabled:opacity-35"
               >
-                <Redo2 size={14} strokeWidth={1.6} />
+                <span ref={redoIconRef} className="inline-flex items-center justify-center">
+                  <Redo2 size={14} strokeWidth={1.6} />
+                </span>
               </button>
             </ProTooltip>
 
@@ -369,7 +432,9 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
                 data-testid="btn-history-popover"
                 aria-label="History & Diagnostics"
                 aria-expanded={historyOpen}
-                onClick={() => {
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setHistoryOriginRect({ left: r.left, top: r.top, width: r.width, height: r.height });
                   setFileOpen(false);
                   setHistoryOpen((o) => !o);
                 }}
@@ -416,7 +481,8 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         <SpringPresence
           present={fileOpen}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: -6, scale: 0.96, opacity: 0 }}
+          originRect={fileOriginRect}
+          from={{ x: 0, y: -6, scale: 0.86, opacity: 0 }}
           dataTestId="file-menu-popover"
           style={{
             position: 'absolute',
@@ -532,7 +598,8 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         <SpringPresence
           present={historyOpen}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: -6, scale: 0.96, opacity: 0 }}
+          originRect={historyOriginRect}
+          from={{ x: 0, y: -6, scale: 0.86, opacity: 0 }}
           dataTestId="history-popover"
           style={{
             position: 'absolute',
@@ -565,75 +632,106 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
             </span>
           </div>
 
-          <div className="flex max-h-[260px] flex-col gap-0.5 overflow-y-auto p-1.5 text-[11.5px]">
+          <div
+            ref={historyListRef}
+            onPointerLeave={() => setHoveredHistoryKey(null)}
+            className="relative flex max-h-[260px] flex-col gap-0.5 overflow-y-auto p-1.5 text-[11.5px]"
+          >
             {redoEntries.length > 0 && (
               <>
                 <div
                   style={{ color: 'var(--text-muted)' }}
-                  className="px-2 pt-1 pb-0.5 text-[10px] font-medium uppercase tracking-[0.04em]"
+                  className="relative z-10 px-2 pt-1 pb-0.5 text-[10px] font-medium uppercase tracking-[0.04em]"
                 >
                   Redo ({redoCount})
                 </div>
-                {redoEntries.map((entry, idx) => (
-                  <button
-                    key={`redo-${idx}-${entry.timestamp}`}
-                    type="button"
-                    onClick={() => {
-                      const steps = redoEntries.length - idx;
-                      for (let i = 0; i < steps; i++) onRedo();
-                    }}
-                    style={{ color: 'var(--text-muted)', borderRadius: '9px' }}
-                    className="ui-control flex items-center justify-between gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
-                  >
-                    <span className="truncate">{entry.label}</span>
-                    <span
-                      style={{ fontFamily: 'var(--font-mono)' }}
-                      className="tabular-nums shrink-0 text-[10px] opacity-75"
+                {redoEntries.map((entry, idx) => {
+                  const rowKey = `redo-${idx}-${entry.timestamp}`;
+                  return (
+                    <button
+                      key={rowKey}
+                      ref={(el) => {
+                        if (el) historyRowRefs.current.set(rowKey, el);
+                        else historyRowRefs.current.delete(rowKey);
+                      }}
+                      type="button"
+                      onPointerEnter={() => setHoveredHistoryKey(rowKey)}
+                      onClick={() => {
+                        const steps = redoEntries.length - idx;
+                        for (let i = 0; i < steps; i++) onRedo();
+                      }}
+                      style={{ color: 'var(--text-muted)', borderRadius: '9px' }}
+                      className="ui-control relative z-10 flex items-center justify-between gap-2 px-2 py-1.5 text-left hover:text-[var(--text-primary)]"
                     >
-                      {entry.patchCount}p
-                    </span>
-                  </button>
-                ))}
-                <div className="my-1 h-px" style={{ backgroundColor: 'var(--menu-divider)' }} />
+                      <span className="truncate">{entry.label}</span>
+                      <span
+                        style={{ fontFamily: 'var(--font-mono)' }}
+                        className="tabular-nums shrink-0 text-[10px] opacity-75"
+                      >
+                        {entry.patchCount}p
+                      </span>
+                    </button>
+                  );
+                })}
+                <div className="relative z-10 my-1 h-px" style={{ backgroundColor: 'var(--menu-divider)' }} />
               </>
             )}
 
             <div
               style={{ color: 'var(--text-muted)' }}
-              className="px-2 pt-0.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.04em]"
+              className="relative z-10 px-2 pt-0.5 pb-0.5 text-[10px] font-medium uppercase tracking-[0.04em]"
             >
               Undo ({undoCount})
             </div>
 
             {undoEntries.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)' }} className="px-2 py-3 text-center text-[11px]">
+              <div style={{ color: 'var(--text-muted)' }} className="relative z-10 px-2 py-3 text-center text-[11px]">
                 No edits yet
               </div>
             ) : (
-              undoEntries.map((entry, idx) => (
-                <button
-                  key={`undo-${idx}-${entry.timestamp}`}
-                  type="button"
-                  onClick={() => {
-                    for (let i = 0; i <= idx; i++) onUndo();
-                  }}
-                  style={{
-                    color: idx === 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    backgroundColor: idx === 0 ? 'var(--bg-control)' : 'transparent',
-                    borderRadius: '9px',
-                  }}
-                  className="ui-control flex items-center justify-between gap-2 px-2 py-1.5 text-left hover:bg-[var(--bg-control-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <span className="truncate font-medium">{entry.label}</span>
-                  <span
-                    style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}
-                    className="tabular-nums shrink-0 text-[10px]"
+              undoEntries.map((entry, idx) => {
+                const rowKey = `undo-${idx}-${entry.timestamp}`;
+                return (
+                  <button
+                    key={rowKey}
+                    ref={(el) => {
+                      if (el) historyRowRefs.current.set(rowKey, el);
+                      else historyRowRefs.current.delete(rowKey);
+                    }}
+                    type="button"
+                    onPointerEnter={() => setHoveredHistoryKey(rowKey)}
+                    onClick={() => {
+                      for (let i = 0; i <= idx; i++) onUndo();
+                    }}
+                    style={{
+                      color: idx === 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
+                      backgroundColor: idx === 0 ? 'var(--bg-control)' : 'transparent',
+                      borderRadius: '9px',
+                    }}
+                    className="ui-control relative z-10 flex items-center justify-between gap-2 px-2 py-1.5 text-left hover:text-[var(--text-primary)]"
                   >
-                    {entry.patchCount}p
-                  </span>
-                </button>
-              ))
+                    <span className="truncate font-medium">{entry.label}</span>
+                    <span
+                      style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}
+                      className="tabular-nums shrink-0 text-[10px]"
+                    >
+                      {entry.patchCount}p
+                    </span>
+                  </button>
+                );
+              })
             )}
+            <SlidingRowHighlight
+              activeKey={hoveredHistoryKey}
+              containerRef={historyListRef}
+              getActiveRow={() =>
+                hoveredHistoryKey ? (historyRowRefs.current.get(hoveredHistoryKey) ?? null) : null
+              }
+              insetX={6}
+              borderRadius="9px"
+              backgroundColor="rgba(255, 255, 255, 0.075)"
+              dataTestId="history-sliding-highlight"
+            />
           </div>
 
           <div
@@ -670,17 +768,6 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         }}
         className={`${useCenterGlass ? 'glass-surface ' : ''}pointer-events-auto relative flex items-center gap-0.5`}
       >
-        <SharedPillIndicator
-          activeKey={heroMode}
-          containerRef={modeTabListRef}
-          getActiveElement={() => modeBtnRefs.current[activeModeIdx]}
-          spring={SPRING_SNAPPY}
-          style={{
-            backgroundColor: 'var(--bg-control-active)',
-            boxShadow: 'var(--specular-hairline)',
-            borderRadius: '15px',
-          }}
-        />
         {HERO_MODES.map((m, idx) => {
           const active = heroMode === m.id;
           const Icon = m.icon;
@@ -709,6 +796,34 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
             </button>
           );
         })}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            borderRadius: '19px',
+            overflow: 'hidden',
+            pointerEvents: 'none',
+            zIndex: 0,
+          }}
+        >
+          <SpecularSurface
+            hostRef={modeTabListRef}
+            borderRadius="19px"
+            dataTestId="topbar-specular-gleam"
+          />
+          <SharedPillIndicator
+            activeKey={heroMode}
+            containerRef={modeTabListRef}
+            getActiveElement={() => modeBtnRefs.current[activeModeIdx]}
+            spring={SPRING_SNAPPY}
+            style={{
+              backgroundColor: 'var(--bg-control-active)',
+              boxShadow: 'var(--specular-hairline)',
+              borderRadius: '15px',
+            }}
+          />
+        </div>
       </div>
 
       {/* Right Floating Capsule: [Command] [Export] [Inspector Toggle] */}

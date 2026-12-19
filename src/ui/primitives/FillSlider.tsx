@@ -1,5 +1,34 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { SPRING_DETENT, motionDriver, useReducedMotion } from '../motion';
 import { clampValue, evaluateNumericExpression, roundToStep } from './mathEval';
+
+export function computeSliderRubberBand(
+  rawValue: number,
+  min: number,
+  max: number,
+  reducedMotion = false,
+): { scaleX: number; x: number; origin: string } {
+  if (reducedMotion || !Number.isFinite(rawValue)) {
+    return { scaleX: 1, x: 0, origin: '50% 50%' };
+  }
+  const span = Math.max(1e-6, max - min);
+  if (rawValue < min) {
+    const t = Math.min(1, (min - rawValue) / (span * 0.25));
+    return { scaleX: 1 + 0.02 * t, x: -1.5 * t, origin: '100% 50%' };
+  }
+  if (rawValue > max) {
+    const t = Math.min(1, (rawValue - max) / (span * 0.25));
+    return { scaleX: 1 + 0.02 * t, x: 1.5 * t, origin: '0% 50%' };
+  }
+  return { scaleX: 1, x: 0, origin: '50% 50%' };
+}
 
 export interface FillSliderProps {
   label: string;
@@ -37,6 +66,8 @@ export function FillSlider({
   const [hovered, setHovered] = useState(false);
   const [draft, setDraft] = useState('');
 
+  const reducedMotion = useReducedMotion();
+  const trackSpringId = useId();
   const trackRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const onChangeRef = useRef(onChange);
@@ -48,6 +79,20 @@ export function FillSlider({
   onScrubStartRef.current = onScrubStart;
   onScrubEndRef.current = onScrubEnd;
   onScrubCancelRef.current = onScrubCancel;
+
+  useLayoutEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    motionDriver.register(
+      trackSpringId,
+      el,
+      { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+      { spring: SPRING_DETENT },
+    );
+    return () => {
+      motionDriver.unregister(trackSpringId);
+    };
+  }, [trackSpringId]);
 
   const places = precision ?? (step < 1 ? Math.max(1, Math.ceil(-Math.log10(step))) : 0);
   const span = Math.max(1e-6, max - min);
@@ -116,8 +161,18 @@ export function FillSlider({
 
       const mult = ev.shiftKey ? 0.1 : 1.0;
       const deltaValue = (dx / trackW) * span * mult;
+      const rawValue = startVal + deltaValue;
+      const rubber = computeSliderRubberBand(rawValue, min, max, reducedMotion);
+      if (trackRef.current) {
+        trackRef.current.style.transformOrigin = rubber.origin;
+      }
+      motionDriver.animateTo(
+        trackSpringId,
+        { scaleX: rubber.scaleX, x: rubber.x },
+        { spring: SPRING_DETENT, reducedMotion },
+      );
       const snapped = roundToStep(
-        clampValue(Math.round((startVal + deltaValue) / step) * step, min, max),
+        clampValue(Math.round(rawValue / step) * step, min, max),
         step,
         places,
       );
@@ -130,6 +185,11 @@ export function FillSlider({
         ev.stopPropagation();
         cancelled = true;
         setScrubbing(false);
+        motionDriver.animateTo(
+          trackSpringId,
+          { scaleX: 1, x: 0 },
+          { spring: SPRING_DETENT, reducedMotion },
+        );
         onChangeRef.current(startVal);
         onScrubCancelRef.current?.();
         cleanup();
@@ -141,6 +201,11 @@ export function FillSlider({
       if (cancelled) return;
       if (activeScrub) {
         setScrubbing(false);
+        motionDriver.animateTo(
+          trackSpringId,
+          { scaleX: 1, x: 0 },
+          { spring: SPRING_DETENT, reducedMotion },
+        );
         onScrubEndRef.current?.();
         return;
       }

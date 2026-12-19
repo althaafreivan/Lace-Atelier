@@ -48,18 +48,6 @@ export function SegmentedControl<T extends string>({
         fullWidth ? 'w-full' : ''
       }`}
     >
-      <SharedPillIndicator
-        activeKey={value}
-        containerRef={containerRef}
-        getActiveElement={() => btnRefs.current[activeIdx]}
-        spring={SPRING_SNAPPY}
-        style={{
-          backgroundColor: 'var(--bg-control-active)',
-          boxShadow: 'var(--specular-hairline)',
-          borderRadius: 'var(--radius-sm)',
-        }}
-      />
-
       {options.map((opt, idx) => {
         const active = opt.id === value;
         return (
@@ -85,6 +73,18 @@ export function SegmentedControl<T extends string>({
           </button>
         );
       })}
+
+      <SharedPillIndicator
+        activeKey={value}
+        containerRef={containerRef}
+        getActiveElement={() => btnRefs.current[activeIdx]}
+        spring={SPRING_SNAPPY}
+        style={{
+          backgroundColor: 'var(--bg-control-active)',
+          boxShadow: 'var(--specular-hairline)',
+          borderRadius: 'var(--radius-sm)',
+        }}
+      />
     </div>
   );
 }

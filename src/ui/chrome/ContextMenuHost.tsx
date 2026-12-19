@@ -53,7 +53,12 @@ import {
   type ContextMenuItem,
 } from './contextMenuBuilder';
 import { getBotanicalBridge, getViewport3DBridge } from './studioActionBridge';
-import { SPRING_SNAPPY, SpringPresence, useGlassSurface } from '../motion';
+import {
+  SPRING_SNAPPY,
+  SlidingRowHighlight,
+  SpringPresence,
+  useGlassSurface,
+} from '../motion';
 
 const SUBMENU_HOVER_INTENT_MS = 160;
 const MENU_WIDTH = 228;
@@ -178,6 +183,10 @@ export const ContextMenuHost = memo(function ContextMenuHost({
   );
 
   const rootMenuRef = useRef<HTMLDivElement | null>(null);
+  const mainListRef = useRef<HTMLDivElement | null>(null);
+  const subListRef = useRef<HTMLDivElement | null>(null);
+  const mainRowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
+  const subRowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null);
@@ -521,102 +530,136 @@ export const ContextMenuHost = memo(function ContextMenuHost({
     list: ContextMenuItem[],
     highlightedIdx: number,
     isSubmenu: boolean,
-  ) =>
-    list.map((item, idx) => {
-      if (item.kind === 'separator') {
-        return (
-          <div
-            key={item.id}
-            style={{ backgroundColor: 'var(--menu-divider)', height: '1px' }}
-            className="mx-2 my-1"
-          />
-        );
-      }
+  ) => {
+    const listRef = isSubmenu ? subListRef : mainListRef;
+    const rowRefs = isSubmenu ? subRowRefs : mainRowRefs;
+    const activeRowKey =
+      highlightedIdx >= 0 && list[highlightedIdx]?.kind !== 'separator'
+        ? highlightedIdx
+        : null;
 
-      const highlighted = idx === highlightedIdx;
-      const isOpenSub = !isSubmenu && item.kind === 'submenu' && openSubmenuId === item.id;
-      const disabled = Boolean(item.disabled);
-      const textColor = disabled
-        ? 'var(--text-muted)'
-        : item.kind === 'action' && item.danger
-          ? '#F87171'
-          : 'var(--text-primary)';
+    return (
+      <div
+        ref={listRef}
+        onPointerLeave={() => {
+          if (isSubmenu) {
+            setSubActiveIndex(-1);
+          } else if (!openSubmenuId) {
+            setActiveIndex(-1);
+          }
+        }}
+        className="relative flex flex-col"
+      >
+        {list.map((item, idx) => {
+          if (item.kind === 'separator') {
+            return (
+              <div
+                key={item.id}
+                style={{ backgroundColor: 'var(--menu-divider)', height: '1px' }}
+                className="relative z-10 mx-2 my-1"
+              />
+            );
+          }
 
-      return (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          disabled={disabled}
-          aria-haspopup={item.kind === 'submenu' ? 'menu' : undefined}
-          aria-expanded={item.kind === 'submenu' ? isOpenSub : undefined}
-          data-testid={`ctx-item-${item.id}`}
-          onPointerEnter={(e) => {
-            if (isSubmenu) {
-              setSubActiveIndex(idx);
-              return;
-            }
-            setActiveIndex(idx);
-            clearHoverTimer();
-            if (item.kind === 'submenu' && !disabled) {
-              const rect = e.currentTarget.getBoundingClientRect();
-              hoverTimerRef.current = setTimeout(() => {
-                setSubmenuAnchor({ left: rect.left, top: rect.top, width: rect.width });
-                setOpenSubmenuId(item.id);
-                setSubActiveIndex(-1);
-              }, SUBMENU_HOVER_INTENT_MS);
-            } else {
-              hoverTimerRef.current = setTimeout(() => {
-                setOpenSubmenuId(null);
-              }, SUBMENU_HOVER_INTENT_MS);
-            }
-          }}
-          onClick={(e) => {
-            e.stopPropagation();
-            if (disabled) return;
-            if (item.kind === 'submenu') {
-              clearHoverTimer();
-              const rect = e.currentTarget.getBoundingClientRect();
-              setSubmenuAnchor({ left: rect.left, top: rect.top, width: rect.width });
-              setOpenSubmenuId(item.id);
-              setSubActiveIndex(-1);
-              return;
-            }
-            closeContextMenu();
-            item.action();
-          }}
-          style={{
-            height: '26px',
-            borderRadius: '7px',
-            backgroundColor:
-              highlighted || isOpenSub ? 'rgba(255, 255, 255, 0.10)' : 'transparent',
-            color: textColor,
-          }}
-          className="ui-control flex w-full items-center justify-between gap-3 px-2.5 text-left text-[12px] font-normal disabled:cursor-default"
-        >
-          <span className="flex min-w-0 items-center gap-2">
-            {item.kind === 'action' && item.checked !== undefined ? (
-              <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                {item.checked ? <Check size={13} strokeWidth={2.2} style={{ color: 'var(--accent)' }} /> : null}
-              </span>
-            ) : (
-              <MenuIcon name={item.icon} />
-            )}
-            <span className="truncate">{item.label}</span>
-          </span>
-          {item.kind === 'submenu' ? (
-            <ChevronRight size={13} strokeWidth={1.6} className="shrink-0 opacity-60" />
-          ) : item.shortcut ? (
-            <span
-              style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
-              className="tabular-nums shrink-0 text-[10px] opacity-80"
+          const isOpenSub = !isSubmenu && item.kind === 'submenu' && openSubmenuId === item.id;
+          const disabled = Boolean(item.disabled);
+          const textColor = disabled
+            ? 'var(--text-muted)'
+            : item.kind === 'action' && item.danger
+              ? '#F87171'
+              : 'var(--text-primary)';
+
+          return (
+            <button
+              key={item.id}
+              ref={(el) => {
+                if (el) rowRefs.current.set(idx, el);
+                else rowRefs.current.delete(idx);
+              }}
+              type="button"
+              role="menuitem"
+              disabled={disabled}
+              aria-haspopup={item.kind === 'submenu' ? 'menu' : undefined}
+              aria-expanded={item.kind === 'submenu' ? isOpenSub : undefined}
+              data-testid={`ctx-item-${item.id}`}
+              onPointerEnter={(e) => {
+                if (isSubmenu) {
+                  setSubActiveIndex(idx);
+                  return;
+                }
+                setActiveIndex(idx);
+                clearHoverTimer();
+                if (item.kind === 'submenu' && !disabled) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  hoverTimerRef.current = setTimeout(() => {
+                    setSubmenuAnchor({ left: rect.left, top: rect.top, width: rect.width });
+                    setOpenSubmenuId(item.id);
+                    setSubActiveIndex(-1);
+                  }, SUBMENU_HOVER_INTENT_MS);
+                } else {
+                  hoverTimerRef.current = setTimeout(() => {
+                    setOpenSubmenuId(null);
+                  }, SUBMENU_HOVER_INTENT_MS);
+                }
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (disabled) return;
+                if (item.kind === 'submenu') {
+                  clearHoverTimer();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setSubmenuAnchor({ left: rect.left, top: rect.top, width: rect.width });
+                  setOpenSubmenuId(item.id);
+                  setSubActiveIndex(-1);
+                  return;
+                }
+                closeContextMenu();
+                item.action();
+              }}
+              style={{
+                height: '26px',
+                borderRadius: '7px',
+                backgroundColor: isOpenSub ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
+                color: textColor,
+              }}
+              className="ui-control relative z-10 flex w-full items-center justify-between gap-3 px-2.5 text-left text-[12px] font-normal disabled:cursor-default"
             >
-              {item.shortcut}
-            </span>
-          ) : null}
-        </button>
-      );
-    });
+              <span className="flex min-w-0 items-center gap-2">
+                {item.kind === 'action' && item.checked !== undefined ? (
+                  <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+                    {item.checked ? <Check size={13} strokeWidth={2.2} style={{ color: 'var(--accent)' }} /> : null}
+                  </span>
+                ) : (
+                  <MenuIcon name={item.icon} />
+                )}
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.kind === 'submenu' ? (
+                <ChevronRight size={13} strokeWidth={1.6} className="shrink-0 opacity-60" />
+              ) : item.shortcut ? (
+                <span
+                  style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
+                  className="tabular-nums shrink-0 text-[10px] opacity-80"
+                >
+                  {item.shortcut}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+        <SlidingRowHighlight
+          activeKey={activeRowKey}
+          containerRef={listRef}
+          getActiveRow={() =>
+            activeRowKey !== null ? (rowRefs.current.get(activeRowKey) ?? null) : null
+          }
+          borderRadius="7px"
+          backgroundColor="rgba(255, 255, 255, 0.09)"
+          dataTestId={isSubmenu ? 'ctx-sub-sliding-highlight' : 'ctx-sliding-highlight'}
+        />
+      </div>
+    );
+  };
 
   return (
     <div
@@ -628,7 +671,8 @@ export const ContextMenuHost = memo(function ContextMenuHost({
       <SpringPresence
         present={isMenuOpen}
         spring={SPRING_SNAPPY}
-        from={{ x: 0, y: -4, scale: 0.95, opacity: 0 }}
+        originPoint={displaySnapshot ? { x: displaySnapshot.x, y: displaySnapshot.y } : null}
+        from={{ x: 0, y: 4, scale: 0.86, opacity: 0 }}
         dataTestId="context-menu-host"
         role="menu"
         style={{
@@ -648,7 +692,17 @@ export const ContextMenuHost = memo(function ContextMenuHost({
       <SpringPresence
         present={isMenuOpen && Boolean(activeSubmenuItem && subPos)}
         spring={SPRING_SNAPPY}
-        from={{ x: -4, y: 0, scale: 0.96, opacity: 0 }}
+        originRect={
+          submenuAnchor
+            ? {
+                left: submenuAnchor.left,
+                top: submenuAnchor.top,
+                width: submenuAnchor.width,
+                height: 26,
+              }
+            : null
+        }
+        from={{ x: -4, y: 0, scale: 0.9, opacity: 0 }}
         dataTestId={activeSubmenuItem ? `context-submenu-${activeSubmenuItem.id}` : undefined}
         role="menu"
         style={{

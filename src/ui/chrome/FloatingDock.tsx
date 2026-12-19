@@ -1,4 +1,5 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   Brush,
   ChevronUp,
@@ -49,10 +50,15 @@ import {
   SPRING_FLUID,
   SPRING_SNAPPY,
   SharedPillIndicator,
+  SpecularSurface,
   SpringPresence,
+  computeFlipTransition,
   motionDriver,
   useGlassSurface,
+  useReducedMotion,
   type MotionValues,
+  type OriginRect,
+  type PillRect,
 } from '../motion';
 import { FillSlider, SegmentedControl } from '../primitives';
 import type { HeroStudioMode } from './TopCapsuleBar';
@@ -91,6 +97,27 @@ const SYMMETRY_OPTIONS: ReadonlyArray<{ mode: SymmetryMode; label: string }> = [
   { mode: 'wall-halfdrop', label: 'Half-Drop (Brick)' },
   { mode: 'none', label: 'None (Single)' },
 ];
+
+export function computeDockWavePose(
+  slotIndex: number,
+  hoveredIndex: number | null,
+  pressedIndex: number | null,
+  reducedMotion = false,
+): { scale: number; y: number } {
+  if (reducedMotion) {
+    return { scale: 1, y: 0 };
+  }
+  if (pressedIndex === slotIndex) {
+    return { scale: 0.94, y: 0 };
+  }
+  if (hoveredIndex === slotIndex) {
+    return { scale: 1.13, y: -2.5 };
+  }
+  if (hoveredIndex !== null && Math.abs(slotIndex - hoveredIndex) === 1) {
+    return { scale: 1.05, y: -1 };
+  }
+  return { scale: 1, y: 0 };
+}
 
 function composeCenteredTransform(v: MotionValues): string {
   return `translate3d(-50%, ${v.y.toFixed(2)}px, 0) scale3d(${v.scaleX.toFixed(4)}, ${v.scaleY.toFixed(4)}, 1)`;
@@ -241,6 +268,9 @@ export const FloatingDock = memo(function FloatingDock({
   });
 
   const [openPopup, setOpenPopup] = useState<DockPopupId>(null);
+  const [popupOriginRect, setPopupOriginRect] = useState<OriginRect | null>(null);
+  const [hoveredSlotIdx, setHoveredSlotIdx] = useState<number | null>(null);
+  const [pressedSlotIdx, setPressedSlotIdx] = useState<number | null>(null);
   const [lastSelectTool, setLastSelectTool] = useState<'select' | 'node-edit' | 'hand-pan'>(
     'select',
   );
@@ -249,30 +279,241 @@ export const FloatingDock = memo(function FloatingDock({
     'rect' | 'ellipse' | 'line' | 'petal' | 'stamp'
   >('rect');
 
+  const reducedMotion = useReducedMotion();
+  const baseId = useId();
+  const dockPillBgId = `${baseId}-pill-bg`;
+  const hoverPillId = `${baseId}-hover-pill`;
+  const layersIconId = `${baseId}-layers-icon`;
+  const diceSpinId = `${baseId}-dice-spin`;
+
+  const [dockEl, setDockEl] = useState<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
+  const setDockContainerRef = (node: HTMLDivElement | null) => {
+    dockRef.current = node;
+    setDockEl(node);
+  };
+  const dockPillBgRef = useRef<HTMLDivElement | null>(null);
+  const hoverPillRef = useRef<HTMLDivElement | null>(null);
   const slotContainerRef = useRef<HTMLDivElement | null>(null);
   const slotRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const diceIconRef = useRef<HTMLSpanElement | null>(null);
-  const diceSpinId = useId();
+  const layersIconRef = useRef<HTMLSpanElement | null>(null);
   const diceRotationRef = useRef(0);
+  const lastDockWidthRef = useRef(0);
+  const lastHoverRectRef = useRef<PillRect | null>(null);
+  const hoverWasVisibleRef = useRef(false);
+  const hasMountedModeRef = useRef(false);
+  const staggerGenRef = useRef(0);
+  const staggerTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
 
   const visible = heroMode !== '3d';
   const useDockGlass = useGlassSurface('floating-dock', visible);
 
+  const slotTrackId = (idx: number) => `${baseId}-slot-${idx}`;
+
   useEffect(() => {
     setOpenPopup(null);
+    setHoveredSlotIdx(null);
+    setPressedSlotIdx(null);
   }, [heroMode]);
 
   useLayoutEffect(() => {
+    if (!dockEl) return;
+    const bgEl = dockPillBgRef.current;
+    if (bgEl) {
+      motionDriver.register(
+        dockPillBgId,
+        bgEl,
+        { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+        {
+          spring: SPRING_FLUID,
+          composeTransform: (v) => `scale3d(${v.scaleX.toFixed(5)}, 1, 1)`,
+        },
+      );
+    }
+    const hoverEl = hoverPillRef.current;
+    if (hoverEl) {
+      motionDriver.register(
+        hoverPillId,
+        hoverEl,
+        { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0, opacity: 0 },
+        { spring: SPRING_SNAPPY },
+      );
+    }
+    return () => {
+      motionDriver.unregister(dockPillBgId);
+      motionDriver.unregister(hoverPillId);
+    };
+  }, [dockPillBgId, hoverPillId, dockEl]);
+
+  useEffect(() => {
+    if (!dockEl || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      const w = dockEl.offsetWidth;
+      if (w > 0 && motionDriver.getActiveCount() === 0) {
+        lastDockWidthRef.current = w;
+      }
+    });
+    ro.observe(dockEl);
+    return () => ro.disconnect();
+  }, [dockEl]);
+
+  useLayoutEffect(() => {
     const el = diceIconRef.current;
-    if (!el) return;
+    if (!el || !dockEl) return;
     motionDriver.register(diceSpinId, el, { rotate: diceRotationRef.current }, {
       spring: SPRING_DETENT,
     });
     return () => {
       motionDriver.unregister(diceSpinId);
     };
-  }, [diceSpinId, heroMode]);
+  }, [diceSpinId, heroMode, dockEl]);
+
+  useLayoutEffect(() => {
+    const el = layersIconRef.current;
+    if (!el || !dockEl) return;
+    motionDriver.register(
+      layersIconId,
+      el,
+      { y: 0, scaleX: 1, scaleY: 1, rotate: 0 },
+      { spring: SPRING_DETENT },
+    );
+    return () => {
+      motionDriver.unregister(layersIconId);
+    };
+  }, [layersIconId, heroMode, dockEl]);
+
+  // Register 6 dock slots, GPU scaleX width-morph background, and 18ms staggered icon entry
+  useLayoutEffect(() => {
+    if (!dockEl || !visible) return;
+    for (const t of staggerTimersRef.current) clearTimeout(t);
+    staggerTimersRef.current = [];
+    const gen = ++staggerGenRef.current;
+
+    for (let i = 0; i < 6; i++) {
+      const btn = slotRefs.current[i];
+      if (btn) {
+        motionDriver.register(
+          slotTrackId(i),
+          btn,
+          { x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0, opacity: 1 },
+          { spring: SPRING_SNAPPY },
+        );
+      }
+    }
+
+    const prevW = lastDockWidthRef.current;
+    const nextW = dockEl.offsetWidth;
+
+    if (hasMountedModeRef.current && !reducedMotion) {
+      if (prevW > 0 && nextW > 0 && Math.abs(prevW - nextW) > 0.5) {
+        motionDriver.animateTo(
+          dockPillBgId,
+          { scaleX: 1 },
+          {
+            spring: SPRING_FLUID,
+            from: { scaleX: prevW / nextW },
+            reducedMotion,
+          },
+        );
+      }
+
+      for (let i = 0; i < 6; i++) {
+        motionDriver.snapTo(slotTrackId(i), {
+          y: 6,
+          scaleX: 0.78,
+          scaleY: 0.78,
+          opacity: 0,
+        });
+        const timer = setTimeout(() => {
+          if (gen !== staggerGenRef.current) return;
+          motionDriver.animateTo(
+            slotTrackId(i),
+            { y: 0, scaleX: 1, scaleY: 1, opacity: 1 },
+            { spring: SPRING_SNAPPY, reducedMotion },
+          );
+        }, i * 18);
+        staggerTimersRef.current.push(timer);
+      }
+    } else {
+      motionDriver.snapTo(dockPillBgId, { scaleX: 1 });
+      for (let i = 0; i < 6; i++) {
+        motionDriver.snapTo(slotTrackId(i), { y: 0, scaleX: 1, scaleY: 1, opacity: 1 });
+      }
+    }
+
+    if (nextW > 0) {
+      lastDockWidthRef.current = nextW;
+    }
+    hasMountedModeRef.current = true;
+
+    return () => {
+      for (const t of staggerTimersRef.current) clearTimeout(t);
+      staggerTimersRef.current = [];
+      for (let i = 0; i < 6; i++) {
+        motionDriver.unregister(slotTrackId(i));
+      }
+    };
+  }, [heroMode, visible, dockEl, dockPillBgId, reducedMotion]);
+
+  // Restrained macOS magnification wave + detent press + sliding hover pill
+  useLayoutEffect(() => {
+    if (!dockEl || !visible) return;
+    const spring = pressedSlotIdx !== null ? SPRING_DETENT : SPRING_SNAPPY;
+    for (let i = 0; i < 6; i++) {
+      const pose = computeDockWavePose(i, hoveredSlotIdx, pressedSlotIdx, reducedMotion);
+      motionDriver.animateTo(
+        slotTrackId(i),
+        { y: pose.y, scaleX: pose.scale, scaleY: pose.scale },
+        { spring, reducedMotion },
+      );
+    }
+
+    const hoverEl = hoverPillRef.current;
+    const hoveredBtn = hoveredSlotIdx !== null ? slotRefs.current[hoveredSlotIdx] : null;
+    if (!hoverEl || !hoveredBtn || hoveredSlotIdx === null) {
+      hoverWasVisibleRef.current = false;
+      motionDriver.animateTo(hoverPillId, { opacity: 0 }, { spring: SPRING_SNAPPY, reducedMotion });
+      return;
+    }
+
+    const next: PillRect = {
+      x: hoveredBtn.offsetLeft,
+      y: hoveredBtn.offsetTop,
+      width: hoveredBtn.offsetWidth,
+      height: hoveredBtn.offsetHeight,
+    };
+    hoverEl.style.width = `${next.width}px`;
+    hoverEl.style.height = `${next.height}px`;
+
+    if (!hoverWasVisibleRef.current || !lastHoverRectRef.current || reducedMotion) {
+      motionDriver.snapTo(hoverPillId, {
+        x: next.x,
+        y: next.y,
+        scaleX: 1,
+        scaleY: 1,
+      });
+      motionDriver.animateTo(hoverPillId, { opacity: 1 }, { spring: SPRING_SNAPPY, reducedMotion });
+    } else {
+      const flip = computeFlipTransition(lastHoverRectRef.current, next);
+      motionDriver.animateTo(
+        hoverPillId,
+        { x: flip.targetX, y: flip.targetY, scaleX: 1, scaleY: 1, opacity: 1 },
+        {
+          spring: SPRING_SNAPPY,
+          from: {
+            x: flip.startX,
+            y: flip.startY,
+            scaleX: flip.startScaleX,
+            scaleY: flip.startScaleY,
+          },
+          reducedMotion,
+        },
+      );
+    }
+    lastHoverRectRef.current = next;
+    hoverWasVisibleRef.current = true;
+  }, [hoveredSlotIdx, pressedSlotIdx, heroMode, hoverPillId, reducedMotion, visible, dockEl]);
 
   useEffect(() => {
     if (!openPopup) return;
@@ -371,18 +612,24 @@ export const FloatingDock = memo(function FloatingDock({
     zIndex: 'var(--z-popover)',
   };
 
+  const togglePopupFromEvent = (id: Exclude<DockPopupId, null>, e: ReactMouseEvent<HTMLElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    setPopupOriginRect({ left: r.left, top: r.top, width: r.width, height: r.height });
+    setOpenPopup((cur) => (cur === id ? null : id));
+  };
+
   const renderSlotBtn = (
     idx: number,
     active: boolean,
     label: string,
     icon: React.ReactNode,
-    onClick: () => void,
+    onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void,
     options?: {
       testId?: string;
       hasChevron?: boolean;
       accent?: boolean;
       badge?: string | number;
-      onContextMenu?: (e: React.MouseEvent) => void;
+      onContextMenu?: (e: ReactMouseEvent<HTMLButtonElement>) => void;
     },
   ) => (
     <button
@@ -394,6 +641,10 @@ export const FloatingDock = memo(function FloatingDock({
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
+      onPointerEnter={() => setHoveredSlotIdx(idx)}
+      onPointerDown={() => setPressedSlotIdx(idx)}
+      onPointerUp={() => setPressedSlotIdx(null)}
+      onPointerCancel={() => setPressedSlotIdx(null)}
       onContextMenu={options?.onContextMenu}
       style={{
         height: '36px',
@@ -405,7 +656,7 @@ export const FloatingDock = memo(function FloatingDock({
             ? 'var(--text-primary)'
             : 'var(--text-secondary)',
       }}
-      className={`ui-control ui-btn-press relative z-10 flex items-center gap-1.5 whitespace-nowrap px-3 text-[12px] font-medium ${
+      className={`ui-control relative z-10 flex items-center gap-1.5 whitespace-nowrap px-3 text-[12px] font-medium ${
         options?.accent
           ? 'hover:bg-[var(--accent-hover)]'
           : 'hover:text-[var(--text-primary)]'
@@ -477,17 +728,40 @@ export const FloatingDock = memo(function FloatingDock({
         zIndex: 'var(--z-panels)',
         borderRadius: '22px',
         padding: '5px',
-        backgroundColor: useDockGlass ? undefined : 'var(--surface-solid-2)',
-        boxShadow: useDockGlass ? undefined : 'var(--shadow-float-lg), var(--specular-hairline)',
       }}
-      className={`${useDockGlass ? 'glass-surface ' : ''}select-none`}
+      className="select-none"
     >
-      <div ref={dockRef} className="relative flex items-center">
+      {/* GPU scaleX width-morphing glass capsule background (zero CSS width animation) */}
+      <div
+        ref={dockPillBgRef}
+        aria-hidden="true"
+        data-testid="floating-dock-pill-bg"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          borderRadius: '22px',
+          transformOrigin: 'center center',
+          backgroundColor: useDockGlass ? undefined : 'var(--surface-solid-2)',
+          boxShadow: useDockGlass ? undefined : 'var(--shadow-float-lg), var(--specular-hairline)',
+          pointerEvents: 'none',
+          zIndex: 0,
+        }}
+        className={useDockGlass ? 'glass-surface' : undefined}
+      >
+        <SpecularSurface
+          hostRef={dockRef}
+          borderRadius="22px"
+          dataTestId="dock-specular-gleam"
+        />
+      </div>
+
+      <div ref={setDockContainerRef} className="relative z-10 flex items-center">
         {/* Contextual Popups anchored above dock */}
         <SpringPresence
           present={openPopup === 'select'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-select"
           style={{ ...popupStyle, width: '216px' }}
@@ -547,7 +821,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'draw'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-draw"
           style={{ ...popupStyle, width: '212px' }}
@@ -584,7 +859,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'shapes'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-shapes"
           style={{ ...popupStyle, width: '216px' }}
@@ -647,7 +923,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'compose'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-compose"
           style={{ ...popupStyle, width: '220px' }}
@@ -748,7 +1025,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'view'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-view"
           style={{ ...popupStyle, width: '256px' }}
@@ -935,7 +1213,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'dna-locks'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           dataTestId="dock-popup-dna-locks"
           style={{ ...popupStyle, width: '210px' }}
@@ -989,7 +1268,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'bot-upload'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           style={{ ...popupStyle, width: '220px' }}
           className="flex flex-col p-1.5 text-[12px]"
@@ -1036,7 +1316,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'bot-brush'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           style={{ ...popupStyle, width: '232px' }}
           className="flex flex-col gap-2 p-2.5 text-[11.5px]"
@@ -1105,7 +1386,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'bot-export'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           style={{ ...popupStyle, width: '204px' }}
           className="flex flex-col p-1.5 text-[12px]"
@@ -1139,7 +1421,8 @@ export const FloatingDock = memo(function FloatingDock({
         <SpringPresence
           present={openPopup === 'bot-insert'}
           spring={SPRING_SNAPPY}
-          from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+          originRect={popupOriginRect}
+          from={{ x: 0, y: 6, scale: 0.86, opacity: 0 }}
           composeTransform={composeCenteredTransform}
           style={{ ...popupStyle, width: '210px' }}
           className="flex flex-col p-1.5 text-[12px]"
@@ -1173,22 +1456,14 @@ export const FloatingDock = memo(function FloatingDock({
         </SpringPresence>
 
         {/* Main 6-Slot Morphing Dock Track */}
-        <div ref={slotContainerRef} className="relative flex items-center gap-0.5">
-          <SharedPillIndicator
-            activeKey={activeSlotKey}
-            containerRef={slotContainerRef}
-            getActiveElement={() =>
-              activeSlotIdx >= 0 ? slotRefs.current[activeSlotIdx] : null
-            }
-            spring={SPRING_FLUID}
-            style={{
-              backgroundColor: 'var(--bg-control-active)',
-              boxShadow: 'var(--specular-hairline)',
-              borderRadius: '16px',
-              opacity: activeSlotIdx >= 0 && heroMode === 'canvas' ? 1 : 0,
-            }}
-          />
-
+        <div
+          ref={slotContainerRef}
+          onPointerLeave={() => {
+            setHoveredSlotIdx(null);
+            setPressedSlotIdx(null);
+          }}
+          className="relative flex items-center gap-0.5"
+        >
           {heroMode === 'canvas' && (
             <>
               {renderSlotBtn(
@@ -1196,9 +1471,9 @@ export const FloatingDock = memo(function FloatingDock({
                 isSelectGroup,
                 lastSelectTool === 'hand-pan' ? 'Pan' : 'Select',
                 <SelectIcon size={15} strokeWidth={1.6} />,
-                () => {
+                (e) => {
                   if (isSelectGroup) {
-                    setOpenPopup((cur) => (cur === 'select' ? null : 'select'));
+                    togglePopupFromEvent('select', e);
                   } else if (lastSelectTool === 'hand-pan') {
                     setHandPanActive(true);
                   } else {
@@ -1210,7 +1485,7 @@ export const FloatingDock = memo(function FloatingDock({
                   hasChevron: true,
                   onContextMenu: (e) => {
                     e.preventDefault();
-                    setOpenPopup((cur) => (cur === 'select' ? null : 'select'));
+                    togglePopupFromEvent('select', e);
                   },
                 },
               )}
@@ -1220,9 +1495,9 @@ export const FloatingDock = memo(function FloatingDock({
                 isDrawGroup,
                 'Draw',
                 <DrawIcon size={15} strokeWidth={1.6} />,
-                () => {
+                (e) => {
                   if (isDrawGroup) {
-                    setOpenPopup((cur) => (cur === 'draw' ? null : 'draw'));
+                    togglePopupFromEvent('draw', e);
                   } else {
                     activateTool(lastDrawTool);
                   }
@@ -1232,7 +1507,7 @@ export const FloatingDock = memo(function FloatingDock({
                   hasChevron: true,
                   onContextMenu: (e) => {
                     e.preventDefault();
-                    setOpenPopup((cur) => (cur === 'draw' ? null : 'draw'));
+                    togglePopupFromEvent('draw', e);
                   },
                 },
               )}
@@ -1242,9 +1517,9 @@ export const FloatingDock = memo(function FloatingDock({
                 isShapeGroup,
                 'Shapes',
                 <ShapeIcon size={15} strokeWidth={1.6} />,
-                () => {
+                (e) => {
                   if (isShapeGroup) {
-                    setOpenPopup((cur) => (cur === 'shapes' ? null : 'shapes'));
+                    togglePopupFromEvent('shapes', e);
                   } else {
                     activateTool(lastShapeTool);
                   }
@@ -1254,7 +1529,7 @@ export const FloatingDock = memo(function FloatingDock({
                   hasChevron: true,
                   onContextMenu: (e) => {
                     e.preventDefault();
-                    setOpenPopup((cur) => (cur === 'shapes' ? null : 'shapes'));
+                    togglePopupFromEvent('shapes', e);
                   },
                 },
               )}
@@ -1264,7 +1539,7 @@ export const FloatingDock = memo(function FloatingDock({
                 isComposeGroup,
                 'Compose',
                 <Combine size={15} strokeWidth={1.6} />,
-                () => setOpenPopup((cur) => (cur === 'compose' ? null : 'compose')),
+                (e) => togglePopupFromEvent('compose', e),
                 { testId: 'dock-slot-compose', hasChevron: true },
               )}
 
@@ -1273,7 +1548,7 @@ export const FloatingDock = memo(function FloatingDock({
                 openPopup === 'view' || seamOffset50,
                 'View',
                 <Eye size={15} strokeWidth={1.6} />,
-                () => setOpenPopup((cur) => (cur === 'view' ? null : 'view')),
+                (e) => togglePopupFromEvent('view', e),
                 { testId: 'dock-slot-view', hasChevron: true },
               )}
 
@@ -1281,8 +1556,21 @@ export const FloatingDock = memo(function FloatingDock({
                 5,
                 layerDrawerOpen,
                 'Layers',
-                <Layers size={15} strokeWidth={1.6} />,
+                <span ref={layersIconRef} className="inline-flex items-center justify-center">
+                  <Layers size={15} strokeWidth={1.6} />
+                </span>,
                 () => {
+                  if (!reducedMotion) {
+                    motionDriver.animateTo(
+                      layersIconId,
+                      { y: 0, scaleX: 1, scaleY: 1 },
+                      {
+                        from: { y: -3.5, scaleX: 1.08, scaleY: 0.92 },
+                        spring: SPRING_DETENT,
+                        reducedMotion,
+                      },
+                    );
+                  }
                   setLayerDrawerOpen(!layerDrawerOpen);
                   setOpenPopup(null);
                 },
@@ -1325,7 +1613,7 @@ export const FloatingDock = memo(function FloatingDock({
                 ) : (
                   <Unlock size={15} strokeWidth={1.6} />
                 ),
-                () => setOpenPopup((cur) => (cur === 'dna-locks' ? null : 'dna-locks')),
+                (e) => togglePopupFromEvent('dna-locks', e),
                 {
                   testId: 'dock-lace-locks',
                   hasChevron: true,
@@ -1370,7 +1658,7 @@ export const FloatingDock = memo(function FloatingDock({
                 openPopup === 'bot-upload',
                 'Samples',
                 <Upload size={15} strokeWidth={1.6} />,
-                () => setOpenPopup((cur) => (cur === 'bot-upload' ? null : 'bot-upload')),
+                (e) => togglePopupFromEvent('bot-upload', e),
                 { testId: 'dock-bot-upload', hasChevron: true },
               )}
 
@@ -1405,7 +1693,7 @@ export const FloatingDock = memo(function FloatingDock({
                 ) : (
                   <Paintbrush size={15} strokeWidth={1.6} />
                 ),
-                () => setOpenPopup((cur) => (cur === 'bot-brush' ? null : 'bot-brush')),
+                (e) => togglePopupFromEvent('bot-brush', e),
                 { testId: 'dock-bot-brush', hasChevron: true },
               )}
 
@@ -1414,7 +1702,7 @@ export const FloatingDock = memo(function FloatingDock({
                 openPopup === 'bot-export',
                 'Export B&W',
                 <Download size={15} strokeWidth={1.6} />,
-                () => setOpenPopup((cur) => (cur === 'bot-export' ? null : 'bot-export')),
+                (e) => togglePopupFromEvent('bot-export', e),
                 { testId: 'dock-bot-export', hasChevron: true },
               )}
 
@@ -1423,11 +1711,53 @@ export const FloatingDock = memo(function FloatingDock({
                 false,
                 'Insert',
                 <Sparkles size={15} strokeWidth={1.7} />,
-                () => setOpenPopup((cur) => (cur === 'bot-insert' ? null : 'bot-insert')),
+                (e) => togglePopupFromEvent('bot-insert', e),
                 { testId: 'dock-bot-insert', accent: true, hasChevron: true },
               )}
             </>
           )}
+
+          {/* Internal clipped layer for sliding hover pill & elastic active pill (rendered last so sibling refs attach first in React 19) */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              inset: 0,
+              borderRadius: '18px',
+              overflow: 'hidden',
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          >
+            <div
+              ref={hoverPillRef}
+              data-testid="dock-hover-pill"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                opacity: 0,
+                transformOrigin: '0 0',
+                backgroundColor: 'rgba(255, 255, 255, 0.065)',
+                borderRadius: '16px',
+                pointerEvents: 'none',
+              }}
+            />
+            <SharedPillIndicator
+              activeKey={activeSlotKey}
+              containerRef={slotContainerRef}
+              getActiveElement={() =>
+                activeSlotIdx >= 0 ? slotRefs.current[activeSlotIdx] : null
+              }
+              spring={SPRING_FLUID}
+              style={{
+                backgroundColor: 'var(--bg-control-active)',
+                boxShadow: 'var(--specular-hairline)',
+                borderRadius: '16px',
+                opacity: activeSlotIdx >= 0 && heroMode === 'canvas' ? 1 : 0,
+              }}
+            />
+          </div>
         </div>
       </div>
     </SpringPresence>

@@ -35,6 +35,7 @@ import { getBBoxForNodes } from '../engine/geometry/spatialIndex';
 import { isEmptyBBox } from '../engine/geometry/transform';
 import { getArchetypePreset } from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
+import { SpringContentSlide } from './motion';
 import { NodeInspector } from './NodeInspector';
 import { PBRSkirtInspector } from './PBRSkirtInspector';
 import {
@@ -1363,6 +1364,23 @@ export const ContextInspector = memo(function ContextInspector() {
     );
   };
 
+  const selectionKind =
+    selectedIds.length === 0
+      ? 'empty'
+      : selectedIds.length > 1
+        ? 'multi'
+        : (() => {
+            const p = doc.nodes[selectedIds[0]];
+            if (!p) return 'empty';
+            if (activeTool === 'node-edit' && selectedAnchorIds.length > 0 && p.type === 'path') {
+              return 'anchor';
+            }
+            if (p.type === 'botanical-motif') return 'botanical-motif';
+            if (p.type === 'procedural-laceshui') return 'procedural-laceshui';
+            return resolveNodeSemantics(p).layerRole;
+          })();
+  const contextSlideKey = `${workspaceMode}-${splitTab}-${selectionKind}`;
+
   const contextTitle =
     selectedIds.length === 0
       ? 'Inspector'
@@ -1407,7 +1425,9 @@ export const ContextInspector = memo(function ContextInspector() {
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {showLookDevInSplit ? <PBRSkirtInspector /> : render2DContext()}
+        <SpringContentSlide contentKey={contextSlideKey} offsetY={6}>
+          {showLookDevInSplit ? <PBRSkirtInspector /> : render2DContext()}
+        </SpringContentSlide>
       </div>
     </div>
   );
