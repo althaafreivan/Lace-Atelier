@@ -235,17 +235,22 @@ export const ContextInspector = memo(function ContextInspector() {
 
   if (workspaceMode === '3d-lookdev') {
     return (
-      <aside
-        style={{
-          width: '260px',
-          backgroundColor: 'var(--bg-panel)',
-          boxShadow: 'inset 1px 0 0 var(--menu-divider)',
-          zIndex: 'var(--z-panels)',
-        }}
-        className="flex h-full shrink-0 flex-col overflow-y-auto"
-      >
-        <PBRSkirtInspector />
-      </aside>
+      <div className="flex h-full flex-col overflow-hidden">
+        <div
+          style={{
+            height: '42px',
+            boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
+          }}
+          className="flex shrink-0 items-center justify-between px-3.5"
+        >
+          <span style={{ color: 'var(--text-primary)' }} className="text-[13.5px] font-semibold">
+            3D & PBR
+          </span>
+        </div>
+        <div className="flex-1 overflow-y-auto">
+          <PBRSkirtInspector />
+        </div>
+      </div>
     );
   }
 
@@ -815,6 +820,8 @@ export const ContextInspector = memo(function ContextInspector() {
     const boxW = isEmptyBBox(bbox) ? 0 : bbox.maxX - bbox.minX;
     const boxH = isEmptyBBox(bbox) ? 0 : bbox.maxY - bbox.minY;
     const degRot = (primary.transform.rotation * 180) / Math.PI;
+    const primarySem = resolveNodeSemantics(primary);
+    const isHoleRole = primarySem.layerRole === 'hole';
 
     return (
       <div className="flex flex-col">
@@ -886,6 +893,54 @@ export const ContextInspector = memo(function ContextInspector() {
           />
         </CollapsibleSection>
 
+        {isHoleRole ? (
+          primary.style.strokeEnabled ? (
+            <CollapsibleSection title="Eyelet Border" defaultOpen>
+              <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
+                <ScrubInput
+                  label="Width"
+                  value={primary.style.strokeWidth}
+                  min={0.5}
+                  max={64}
+                  step={0.5}
+                  precision={1}
+                  unit="px"
+                  defaultValue={2}
+                  onScrubStart={() => beginHistoryScrub('Eyelet Ring Width')}
+                  onChange={(strokeWidth) => updateSelectedStyle({ strokeWidth })}
+                  onScrubEnd={commitHistoryScrub}
+                  onScrubCancel={cancelHistoryScrub}
+                />
+                <input
+                  type="color"
+                  aria-label="Eyelet Border Color"
+                  value={primary.style.strokeColor}
+                  onChange={(e) => updateSelectedStyle({ strokeColor: e.target.value })}
+                  style={{
+                    width: '26px',
+                    height: '20px',
+                    boxShadow: 'var(--specular-hairline)',
+                    borderRadius: 'var(--radius-sm)',
+                  }}
+                  className="cursor-pointer bg-transparent p-0"
+                />
+              </div>
+              <div className="grid grid-cols-[44px_1fr] items-center gap-1.5">
+                <span style={{ color: 'var(--text-secondary)' }} className="text-[11px]">
+                  Align
+                </span>
+                <SegmentedControl
+                  ariaLabel="Eyelet Stroke Alignment"
+                  options={STROKE_ALIGNS}
+                  value={primary.style.strokeAlign ?? 'center'}
+                  onChange={(strokeAlign) => updateSelectedStyle({ strokeAlign })}
+                  size="sm"
+                  fullWidth
+                />
+              </div>
+            </CollapsibleSection>
+          ) : null
+        ) : (
         <CollapsibleSection title="Appearance & Outline" defaultOpen>
           {/* 4 Flat Quick Style Presets */}
           <div className="grid grid-cols-4 gap-1" role="group" aria-label="Quick Style Presets">
@@ -1039,79 +1094,83 @@ export const ContextInspector = memo(function ContextInspector() {
             />
           </div>
 
-          <div className="grid grid-cols-[44px_1fr] items-center gap-1.5">
-            <span style={{ color: 'var(--text-secondary)' }} className="text-[11px]">
-              Align
-            </span>
-            <SegmentedControl
-              ariaLabel="Stroke Alignment"
-              options={STROKE_ALIGNS}
-              value={primary.style.strokeAlign ?? 'center'}
-              onChange={(strokeAlign) => updateSelectedStyle({ strokeAlign })}
-              size="sm"
-              fullWidth
-            />
-          </div>
+          {primary.style.strokeEnabled && (
+            <>
+              <div className="grid grid-cols-[44px_1fr] items-center gap-1.5">
+                <span style={{ color: 'var(--text-secondary)' }} className="text-[11px]">
+                  Align
+                </span>
+                <SegmentedControl
+                  ariaLabel="Stroke Alignment"
+                  options={STROKE_ALIGNS}
+                  value={primary.style.strokeAlign ?? 'center'}
+                  onChange={(strokeAlign) => updateSelectedStyle({ strokeAlign })}
+                  size="sm"
+                  fullWidth
+                />
+              </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            {renderFlatToggle(
-              primary.style.doubleOutline ?? false,
-              'Double Outline',
-              () =>
-                updateSelectedStyle({
-                  doubleOutline: !(primary.style.doubleOutline ?? false),
-                  strokeEnabled: true,
-                }),
-            )}
-            <button
-              type="button"
-              data-testid="expand-outline-btn"
-              disabled={!primary.style.strokeEnabled || primary.style.strokeWidth <= 0}
-              onClick={expandSelectedOutlineToPath}
-              style={{
-                height: 'var(--control-h)',
-                backgroundColor: 'var(--bg-control)',
-                boxShadow: 'var(--specular-hairline-subtle)',
-                borderRadius: 'var(--radius-sm)',
-                color: 'var(--text-primary)',
-              }}
-              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
-            >
-              Expand Outline
-            </button>
-          </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {renderFlatToggle(
+                  primary.style.doubleOutline ?? false,
+                  'Double Outline',
+                  () =>
+                    updateSelectedStyle({
+                      doubleOutline: !(primary.style.doubleOutline ?? false),
+                      strokeEnabled: true,
+                    }),
+                )}
+                <button
+                  type="button"
+                  data-testid="expand-outline-btn"
+                  disabled={primary.style.strokeWidth <= 0}
+                  onClick={expandSelectedOutlineToPath}
+                  style={{
+                    height: 'var(--control-h)',
+                    backgroundColor: 'var(--bg-control)',
+                    boxShadow: 'var(--specular-hairline-subtle)',
+                    borderRadius: 'var(--radius-sm)',
+                    color: 'var(--text-primary)',
+                  }}
+                  className="ui-control ui-btn-press px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+                >
+                  Expand Outline
+                </button>
+              </div>
 
-          {primary.style.doubleOutline && (
-            <div className="grid grid-cols-2 gap-1.5">
-              <ScrubInput
-                label="Gap"
-                value={primary.style.doubleOutlineGap ?? 6}
-                min={1}
-                max={40}
-                step={0.5}
-                precision={1}
-                unit="px"
-                defaultValue={6}
-                onScrubStart={() => beginHistoryScrub('Double Outline Gap')}
-                onChange={(doubleOutlineGap) => updateSelectedStyle({ doubleOutlineGap })}
-                onScrubEnd={commitHistoryScrub}
-                onScrubCancel={cancelHistoryScrub}
-              />
-              <ScrubInput
-                label="W2"
-                value={primary.style.doubleOutlineWidth ?? 2.5}
-                min={0.5}
-                max={24}
-                step={0.5}
-                precision={1}
-                unit="px"
-                defaultValue={2.5}
-                onScrubStart={() => beginHistoryScrub('Double Outline Width')}
-                onChange={(doubleOutlineWidth) => updateSelectedStyle({ doubleOutlineWidth })}
-                onScrubEnd={commitHistoryScrub}
-                onScrubCancel={cancelHistoryScrub}
-              />
-            </div>
+              {primary.style.doubleOutline && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <ScrubInput
+                    label="Gap"
+                    value={primary.style.doubleOutlineGap ?? 6}
+                    min={1}
+                    max={40}
+                    step={0.5}
+                    precision={1}
+                    unit="px"
+                    defaultValue={6}
+                    onScrubStart={() => beginHistoryScrub('Double Outline Gap')}
+                    onChange={(doubleOutlineGap) => updateSelectedStyle({ doubleOutlineGap })}
+                    onScrubEnd={commitHistoryScrub}
+                    onScrubCancel={cancelHistoryScrub}
+                  />
+                  <ScrubInput
+                    label="W2"
+                    value={primary.style.doubleOutlineWidth ?? 2.5}
+                    min={0.5}
+                    max={24}
+                    step={0.5}
+                    precision={1}
+                    unit="px"
+                    defaultValue={2.5}
+                    onScrubStart={() => beginHistoryScrub('Double Outline Width')}
+                    onChange={(doubleOutlineWidth) => updateSelectedStyle({ doubleOutlineWidth })}
+                    onScrubEnd={commitHistoryScrub}
+                    onScrubCancel={cancelHistoryScrub}
+                  />
+                </div>
+              )}
+            </>
           )}
 
           <FillSlider
@@ -1158,6 +1217,7 @@ export const ContextInspector = memo(function ContextInspector() {
             />
           )}
         </CollapsibleSection>
+        )}
 
         <CollapsibleSection title="Actions" defaultOpen>
           <SegmentedControl
@@ -1303,18 +1363,38 @@ export const ContextInspector = memo(function ContextInspector() {
     );
   };
 
+  const contextTitle =
+    selectedIds.length === 0
+      ? 'Inspector'
+      : selectedIds.length > 1
+        ? `Selection (${selectedIds.length})`
+        : (() => {
+            const p = doc.nodes[selectedIds[0]];
+            if (!p) return 'Inspector';
+            if (p.type === 'botanical-motif') return 'Botanical Motif';
+            if (p.type === 'procedural-laceshui') return 'Live Lace';
+            const role = resolveNodeSemantics(p).layerRole;
+            if (role === 'hole') return 'Hole';
+            if (role === 'fond') return 'Fond';
+            return 'Motif';
+          })();
+
   return (
-    <aside
-      style={{
-        width: '260px',
-        backgroundColor: 'var(--bg-panel)',
-        boxShadow: 'inset 1px 0 0 var(--menu-divider)',
-        zIndex: 'var(--z-panels)',
-      }}
-      className="flex h-full shrink-0 flex-col overflow-y-auto"
-    >
+    <div className="flex h-full flex-col overflow-hidden">
+      <div
+        style={{
+          height: '42px',
+          boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
+        }}
+        className="flex shrink-0 items-center justify-between px-3.5"
+      >
+        <span style={{ color: 'var(--text-primary)' }} className="text-[13.5px] font-semibold">
+          {showLookDevInSplit ? '3D & PBR' : contextTitle}
+        </span>
+      </div>
+
       {workspaceMode === 'split' && (
-        <div className="p-2.5">
+        <div className="shrink-0 px-3 pt-2.5 pb-1">
           <SegmentedControl
             ariaLabel="Inspector Mode"
             options={SPLIT_TABS}
@@ -1326,7 +1406,9 @@ export const ContextInspector = memo(function ContextInspector() {
         </div>
       )}
 
-      {showLookDevInSplit ? <PBRSkirtInspector /> : render2DContext()}
-    </aside>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {showLookDevInSplit ? <PBRSkirtInspector /> : render2DContext()}
+      </div>
+    </div>
   );
 });

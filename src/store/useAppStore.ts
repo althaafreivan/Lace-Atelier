@@ -79,6 +79,8 @@ import type { GeneratedSubLayer, LaceShuiArchetypeId, LaceShuiParams } from '../
 import { nextDeterministicSeed } from '../engine/procedural/shared/prng';
 import type { SynthesizedLaceScene } from '../engine/botanical/imageToLace';
 import {
+  V7_PATTERN2D_PRESETS,
+  V7_TRIM1D_PRESETS,
   createDefaultLaceShuiParams,
   getArchetypePreset,
   getPresetDomainMeta,
@@ -150,6 +152,12 @@ interface AppStoreState extends DocumentStoreSnapshot {
   inlineRenameNodeId: NodeId | null;
   internalClipboardJson: string | null;
 
+  // V8 Phase 4 Canvas-First UI ephemeral state (outside Undo stack)
+  showRulers: boolean;
+  handPanActive: boolean;
+  laceStudioMode: 'curated' | 'freeform';
+  laceDnaLocks: Record<'structure' | 'motif' | 'rhythm' | 'ground' | 'edge', boolean>;
+
   openContextMenu: (menu: ContextMenuState) => void;
   closeContextMenu: () => void;
   showToast: (text: string, kind?: 'info' | 'success' | 'warning') => void;
@@ -157,6 +165,10 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setShortcutSheetOpen: (open: boolean) => void;
   setActiveGroupEditId: (id: NodeId | null) => void;
   setInlineRenameNodeId: (id: NodeId | null) => void;
+  setShowRulers: (show: boolean) => void;
+  setHandPanActive: (active: boolean) => void;
+  setLaceStudioMode: (mode: 'curated' | 'freeform') => void;
+  toggleLaceDnaLock: (gene: 'structure' | 'motif' | 'rhythm' | 'ground' | 'edge') => void;
 
   // V8 Phase 2 Scoped interaction & clipboard actions
   selectAllVisibleUnlocked: () => NodeId[];
@@ -373,6 +385,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   ...documentStore.getSnapshot(),
   viewport: {
     ...defaultVp,
+    layerDrawerOpen: false,
     studioTheme: 'bright',
     skirtParams: {
       ...defaultVp.skirtParams,
@@ -396,6 +409,17 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   inlineRenameNodeId: null,
   internalClipboardJson: null,
 
+  showRulers: false,
+  handPanActive: false,
+  laceStudioMode: 'curated',
+  laceDnaLocks: {
+    structure: false,
+    motif: false,
+    rhythm: false,
+    ground: false,
+    edge: false,
+  },
+
   openContextMenu: (contextMenu) => set({ contextMenu }),
   closeContextMenu: () => {
     if (get().contextMenu === null) return;
@@ -412,6 +436,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setShortcutSheetOpen: (shortcutSheetOpen) => set({ shortcutSheetOpen }),
   setActiveGroupEditId: (activeGroupEditId) => set({ activeGroupEditId }),
   setInlineRenameNodeId: (inlineRenameNodeId) => set({ inlineRenameNodeId }),
+  setShowRulers: (showRulers) => set({ showRulers }),
+  setHandPanActive: (handPanActive) => set({ handPanActive }),
+  setLaceStudioMode: (laceStudioMode) => set({ laceStudioMode }),
+  toggleLaceDnaLock: (gene) =>
+    set((state) => ({
+      laceDnaLocks: {
+        ...state.laceDnaLocks,
+        [gene]: !state.laceDnaLocks[gene],
+      },
+    })),
 
   selectAllVisibleUnlocked: () => {
     const doc = documentStore.getDocument();
@@ -926,6 +960,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setWorkspaceMode: (mode) => {
     set((state) => ({
+      laceShuiOpen: mode === '3d-lookdev' ? false : state.laceShuiOpen,
+      botanicalOpen: mode === '3d-lookdev' ? false : state.botanicalOpen,
       viewport: {
         ...state.viewport,
         workspaceMode: mode,
@@ -982,6 +1018,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       laceShuiOpen: open,
       botanicalOpen: open ? false : state.botanicalOpen,
+      viewport: open
+        ? {
+            ...state.viewport,
+            workspaceMode:
+              state.viewport.workspaceMode === '3d-lookdev'
+                ? '2d-design'
+                : state.viewport.workspaceMode,
+            inspectorOpen: true,
+          }
+        : state.viewport,
       laceShuiParams:
         open && existingLs && existingLs.type === 'procedural-laceshui'
           ? { ...existingLs.params }
@@ -993,6 +1039,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     set((state) => ({
       botanicalOpen: open,
       laceShuiOpen: open ? false : state.laceShuiOpen,
+      viewport: open
+        ? {
+            ...state.viewport,
+            workspaceMode:
+              state.viewport.workspaceMode === '3d-lookdev'
+                ? '2d-design'
+                : state.viewport.workspaceMode,
+            inspectorOpen: true,
+          }
+        : state.viewport,
     }));
   },
 
@@ -1285,8 +1341,47 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   rollLaceShuiSeed: () => {
-    const nextSeed = nextDeterministicSeed(get().laceShuiParams.seed);
-    const next: LaceShuiParams = { ...get().laceShuiParams, seed: nextSeed };
+    const curParams = get().laceShuiParams;
+    const mode = get().laceStudioMode;
+    const locks = get().laceDnaLocks;
+    const nextSeed = nextDeterministicSeed(curParams.seed);
+    let next: LaceShuiParams = { ...curParams, seed: nextSeed };
+
+    if (mode === 'freeform') {
+      const sStruct = nextDeterministicSeed(nextSeed ^ 0x1357);
+      const sRhythm = nextDeterministicSeed(nextSeed ^ 0x2468);
+      const sMotif = nextDeterministicSeed(nextSeed ^ 0x369b);
+      const sGround = nextDeterministicSeed(nextSeed ^ 0x48ac);
+      const sEdge = nextDeterministicSeed(nextSeed ^ 0x5adf);
+      const curMeta = getPresetDomainMeta(curParams.archetype);
+
+      if (!locks.structure) {
+        const pool =
+          curMeta.domain === 'pattern-2d' ? V7_PATTERN2D_PRESETS : V7_TRIM1D_PRESETS;
+        if (pool.length > 0) {
+          next.archetype = pool[sStruct % pool.length].id;
+        }
+      }
+      if (!locks.rhythm) {
+        next.archCount =
+          curMeta.domain === 'pattern-2d'
+            ? 1 + (sRhythm % 4)
+            : 2 + (sRhythm % 6);
+      }
+      if (!locks.motif) {
+        next.floralDensity = Math.round((0.35 + ((sMotif % 65) / 100)) * 100) / 100;
+        next.organicImperfection = Math.round((0.2 + ((sMotif % 70) / 100)) * 100) / 100;
+      }
+      if (!locks.ground) {
+        next.fondMeshScale = 14 + (sGround % 31);
+        next.knockoutGapPx = Math.round(((sGround % 7) * 0.5) * 10) / 10;
+      }
+      if (!locks.edge) {
+        next.openworkHoles = (sEdge & 1) === 0;
+        next.flowAlignedHatch = (sEdge & 2) === 0;
+      }
+    }
+
     const meta = getPresetDomainMeta(next.archetype);
     set({ laceShuiParams: next });
 
@@ -1475,6 +1570,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setActiveTool: (tool) => {
     set((state) => ({
+      handPanActive: false,
       viewport: {
         ...state.viewport,
         activeTool: tool,

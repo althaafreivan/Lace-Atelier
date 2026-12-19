@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { Columns2, Maximize2, Minimize2, Move } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
+import { resolvePatternDomain } from '../engine/document/schema';
 import { focusScopeManager } from '../engine/input/focusScope';
 import { ShortcutManager } from '../engine/input/shortcutManager';
 import {
@@ -19,28 +20,159 @@ import { downloadProjectFile } from '../export/projectIO';
 import { exportCleanClippedSvg } from '../export/svgExporter';
 import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
+import { useBotanicalStore } from '../store/useBotanicalStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
+import { BotanicalHeroViewport } from './BotanicalHeroViewport';
 import { BotanicalStudioDrawer } from './BotanicalStudioDrawer';
 import { CanvasRulers } from './CanvasRulers';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ContextInspector } from './ContextInspector';
 import { ExportModal } from './ExportModal';
-import { HistoryDebugBar } from './HistoryDebugBar';
 import { LaceShuiDrawer } from './LaceShuiDrawer';
 import { LayerPanel } from './LayerPanel';
-import { StatusBar } from './StatusBar';
-import { ToolbarLeft } from './ToolbarLeft';
 import { Viewport2DHost, type Viewport2DHostHandle } from './Viewport2DHost';
 import { ContextMenuHost } from './chrome/ContextMenuHost';
+import { FloatingDock } from './chrome/FloatingDock';
 import { FloatingToast } from './chrome/FloatingToast';
 import { ShortcutCheatSheet } from './chrome/ShortcutCheatSheet';
+import { TopCapsuleBar, type HeroStudioMode } from './chrome/TopCapsuleBar';
 import { getBotanicalBridge, getViewport3DBridge } from './chrome/studioActionBridge';
-import { useGlassSurface, vibrancyController } from './motion';
+import { SPRING_SHEET, SpringPresence, useGlassSurface, vibrancyController } from './motion';
+
+function BottomLeftCursorCoords() {
+  const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
+  if (!cursorTilePos) return null;
+  return (
+    <span
+      style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
+      className="tabular-nums hidden text-[10.5px] sm:inline"
+    >
+      {Math.round(cursorTilePos.x)}, {Math.round(cursorTilePos.y)}
+    </span>
+  );
+}
+
+function BottomLeftTelemetryPill({
+  heroMode,
+  onFitTile,
+}: {
+  heroMode: HeroStudioMode;
+  onFitTile: () => void;
+}) {
+  const { zoomPct, patternDomainRaw, symmetryMode, setPatternDomain } = useAppStore(
+    useShallow((s) => ({
+      zoomPct: Math.round(s.viewport.camera2D.zoom * 100),
+      patternDomainRaw: s.doc.patternDomain,
+      symmetryMode: s.doc.symmetry.mode,
+      setPatternDomain: s.setPatternDomain,
+    })),
+  );
+  const { botW, botH, botZoomPct, botMs, isProcessing, resetHeroView } = useBotanicalStore(
+    useShallow((s) => ({
+      botW: s.sourceImage.width,
+      botH: s.sourceImage.height,
+      botZoomPct: Math.round(s.heroZoom * 100),
+      botMs: s.workerResult ? Math.round(s.workerResult.elapsedMs) : null,
+      isProcessing: s.isProcessing,
+      resetHeroView: s.resetHeroView,
+    })),
+  );
+
+  if (heroMode === '3d') return null;
+
+  const domain = resolvePatternDomain({
+    patternDomain: patternDomainRaw,
+    symmetry: {
+      mode: symmetryMode,
+      showAxes: true,
+      previewTilesX: 1,
+      previewTilesY: 1,
+      ghostOpacity: 0.65,
+    },
+  });
+
+  return (
+    <div
+      style={{
+        position: 'fixed',
+        bottom: '12px',
+        left: '12px',
+        height: '32px',
+        borderRadius: '16px',
+        backgroundColor: 'var(--surface-solid-2)',
+        boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
+        color: 'var(--text-secondary)',
+        zIndex: 'var(--z-floating)',
+      }}
+      className="pointer-events-auto flex items-center gap-2 px-2.5 text-[11px] select-none"
+    >
+      {heroMode === 'botanical' ? (
+        <>
+          <span
+            style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}
+            className="tabular-nums text-[10.5px]"
+          >
+            {botW}×{botH}
+          </span>
+          {botMs !== null && (
+            <span
+              style={{
+                color: isProcessing ? 'var(--text-secondary)' : 'var(--semantic-success)',
+                fontFamily: 'var(--font-mono)',
+              }}
+              className="tabular-nums text-[10.5px]"
+            >
+              {isProcessing ? '…' : `${botMs}ms`}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={resetHeroView}
+            title="Reset zoom & pan (Double-click canvas)"
+            style={{ color: 'var(--text-primary)', borderRadius: '8px' }}
+            className="ui-control tabular-nums px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-control)]"
+          >
+            {botZoomPct}%
+          </button>
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              setPatternDomain(domain === 'pattern-2d' ? 'trim-1d' : 'pattern-2d')
+            }
+            title="Switch Pattern Domain (1D Trim / 2D Pattern)"
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              color: 'var(--text-primary)',
+              borderRadius: '999px',
+            }}
+            className="ui-control px-2 py-0.5 text-[10px] font-semibold hover:bg-[var(--bg-control-hover)]"
+          >
+            {domain === 'pattern-2d' ? '2D' : '1D'}
+          </button>
+          <button
+            type="button"
+            onClick={onFitTile}
+            title="Fit Master Tile (Ctrl+0)"
+            style={{ color: 'var(--text-primary)', borderRadius: '8px' }}
+            className="ui-control tabular-nums px-1.5 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-control)]"
+          >
+            {zoomPct}%
+          </button>
+          <BottomLeftCursorCoords />
+        </>
+      )}
+    </div>
+  );
+}
 
 export function AppShell() {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const viewportHostRef = useRef<Viewport2DHostHandle | null>(null);
   const pbrRef = useRef<PBRPipeline | null>(null);
+  const workspaceRef = useRef<HTMLElement | null>(null);
 
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
   const [pbrPipeline, setPbrPipeline] = useState<PBRPipeline | null>(null);
@@ -54,7 +186,6 @@ export function AppShell() {
   const [splitPct, setSplitPct] = useState(60);
   const [pipMinimized, setPipMinimized] = useState(false);
   const [pipOffset, setPipOffset] = useState({ x: 0, y: 0 });
-  const workspaceRef = useRef<HTMLElement | null>(null);
 
   const {
     workspaceMode,
@@ -62,6 +193,7 @@ export function AppShell() {
     inspectorOpen,
     laceShuiOpen,
     botanicalOpen,
+    showRulers,
     displayMode,
     shortcutSheetOpen,
     setSkirtDisplayMode,
@@ -73,12 +205,59 @@ export function AppShell() {
       inspectorOpen: s.viewport.inspectorOpen,
       laceShuiOpen: s.laceShuiOpen,
       botanicalOpen: s.botanicalOpen,
+      showRulers: s.showRulers,
       displayMode: s.viewport.skirtParams.displayMode ?? 'ruffle-petticoat',
       shortcutSheetOpen: s.shortcutSheetOpen,
       setSkirtDisplayMode: s.setSkirtDisplayMode,
       hydrateRecoveredDocument: s.hydrateRecoveredDocument,
     })),
   );
+
+  const heroMode: HeroStudioMode =
+    workspaceMode === '3d-lookdev'
+      ? '3d'
+      : botanicalOpen
+        ? 'botanical'
+        : laceShuiOpen
+          ? 'lace'
+          : 'canvas';
+
+  const handleSelectHeroMode = useCallback((mode: HeroStudioMode) => {
+    const st = useAppStore.getState();
+    if (mode === '3d') {
+      st.setWorkspaceMode('3d-lookdev');
+      st.setInspectorOpen(true);
+    } else if (mode === 'botanical') {
+      if (st.viewport.workspaceMode === '3d-lookdev') {
+        st.setWorkspaceMode('2d-design');
+      }
+      st.setBotanicalOpen(true);
+      st.setInspectorOpen(true);
+    } else if (mode === 'lace') {
+      if (st.viewport.workspaceMode === '3d-lookdev') {
+        st.setWorkspaceMode('2d-design');
+      }
+      st.setLaceShuiOpen(true);
+      st.setInspectorOpen(true);
+    } else {
+      st.setLaceShuiOpen(false);
+      st.setBotanicalOpen(false);
+      if (st.viewport.workspaceMode === '3d-lookdev') {
+        st.setWorkspaceMode('2d-design');
+      }
+    }
+  }, []);
+
+  // Keep FocusScope aligned with active Hero Mode
+  useEffect(() => {
+    if (heroMode === '3d') {
+      focusScopeManager.setBaseScope('viewport-3d');
+    } else if (heroMode === 'lace' || heroMode === 'botanical') {
+      focusScopeManager.setBaseScope('studio-preview');
+    } else {
+      focusScopeManager.setBaseScope('canvas-2d');
+    }
+  }, [heroMode]);
 
   useEffect(() => {
     persistenceManager.start();
@@ -131,6 +310,14 @@ export function AppShell() {
   const handleRedo = useCallback(() => {
     if (viewportHostRef.current?.handleToolRedo()) return;
     useAppStore.getState().redo();
+  }, []);
+
+  const handleFitTile = useCallback(() => {
+    viewportHostRef.current?.fitMasterTile();
+  }, []);
+
+  const handleZoom100 = useCallback(() => {
+    viewportHostRef.current?.setZoom100();
   }, []);
 
   // Sync modal focus scope whenever Export / Palette / Shortcut Sheet opens
@@ -196,9 +383,9 @@ export function AppShell() {
       },
       togglePanelsTab: () => {
         const st = useAppStore.getState();
-        const bothOpen = st.viewport.layerDrawerOpen && st.viewport.inspectorOpen;
-        st.setLayerDrawerOpen(!bothOpen);
-        st.setInspectorOpen(!bothOpen);
+        const next = !st.viewport.inspectorOpen;
+        st.setInspectorOpen(next);
+        if (!next) st.setLayerDrawerOpen(false);
       },
       isContextMenuOpen: () => useAppStore.getState().contextMenu !== null,
       closeContextMenu: () => useAppStore.getState().closeContextMenu(),
@@ -227,7 +414,9 @@ export function AppShell() {
 
       selectAll: () => {
         const ids = useAppStore.getState().selectAllVisibleUnlocked();
-        useAppStore.getState().showToast(`Selected ${ids.length} item${ids.length === 1 ? '' : 's'}`, 'info');
+        useAppStore
+          .getState()
+          .showToast(`Selected ${ids.length} item${ids.length === 1 ? '' : 's'}`, 'info');
       },
       copySelection: () => {
         if (useAppStore.getState().copySelectionToInternalClipboard()) {
@@ -367,20 +556,36 @@ export function AppShell() {
       {
         id: 'mode-2d',
         category: 'Workspace',
-        label: 'Switch to 2D Design Mode',
-        run: () => useAppStore.getState().setWorkspaceMode('2d-design'),
+        label: 'Switch to Canvas Mode',
+        run: () => handleSelectHeroMode('canvas'),
+      },
+      {
+        id: 'mode-lace',
+        category: 'Workspace',
+        label: 'Switch to Lace Studio',
+        run: () => handleSelectHeroMode('lace'),
+      },
+      {
+        id: 'mode-botanical',
+        category: 'Workspace',
+        label: 'Switch to Botanical Studio',
+        run: () => handleSelectHeroMode('botanical'),
       },
       {
         id: 'mode-split',
         category: 'Workspace',
         label: 'Switch to Split Mode (60% / 40%)',
-        run: () => useAppStore.getState().setWorkspaceMode('split'),
+        run: () => {
+          useAppStore.getState().setLaceShuiOpen(false);
+          useAppStore.getState().setBotanicalOpen(false);
+          useAppStore.getState().setWorkspaceMode('split');
+        },
       },
       {
         id: 'mode-3d',
         category: 'Workspace',
         label: 'Switch to 3D LookDev Mode',
-        run: () => useAppStore.getState().setWorkspaceMode('3d-lookdev'),
+        run: () => handleSelectHeroMode('3d'),
       },
       {
         id: 'domain-1d',
@@ -471,7 +676,7 @@ export function AppShell() {
         run: handleRedo,
       },
     ],
-    [handleUndo, handleRedo],
+    [handleSelectHeroMode, handleUndo, handleRedo],
   );
 
   const startSplitResize = () => {
@@ -510,9 +715,18 @@ export function AppShell() {
     window.addEventListener('pointerup', onUp);
   };
 
-  const is2DVisible = workspaceMode !== '3d-lookdev';
-  const isPiP = workspaceMode === '2d-design';
-  const pipGlass = useGlassSurface('pip-minimized', isPiP && pipMinimized);
+  const is2DVisible = heroMode === 'canvas' || heroMode === 'lace';
+  const isSplit = heroMode === 'canvas' && workspaceMode === 'split';
+  const isPiP = (heroMode === 'canvas' && workspaceMode === '2d-design') || heroMode === 'lace';
+  const showLayersSheet = heroMode === 'canvas' && layerDrawerOpen;
+  const showInspectorSheet = inspectorOpen;
+
+  // Strictly max 4 concurrent glass surfaces:
+  // 1) 'top-mode-capsule'  2) 'floating-dock'  3) 'floating-inspector'  4) 'floating-layers' (or 'context-menu')
+  const useLayerGlass = useGlassSurface('floating-layers', showLayersSheet);
+  const useInspectorGlass = useGlassSurface('floating-inspector', showInspectorSheet);
+
+  const pipBaseRight = showInspectorSheet ? 296 : 12;
   const pipShortLabel =
     displayMode === 'ruffle-petticoat'
       ? 'Tier'
@@ -538,192 +752,263 @@ export function AppShell() {
         }
         e.preventDefault();
       }}
-      style={{ backgroundColor: 'var(--bg-well)', color: 'var(--text-primary)' }}
-      className="flex h-screen w-screen flex-col"
+      style={{ backgroundColor: 'var(--surface-canvas-void)', color: 'var(--text-primary)' }}
+      className="relative h-screen w-screen overflow-hidden"
     >
-      <HistoryDebugBar
+      {/* FULL-BLEED UNIFIED HERO VIEWPORT */}
+      <main
+        ref={workspaceRef}
+        style={{ backgroundColor: 'var(--surface-canvas-void)' }}
+        className="relative flex h-full w-full overflow-hidden"
+      >
+        {/* 2D Canvas / Lace Studio Live Tiled Preview */}
+        <div
+          data-testid="canvas-2d-pane"
+          style={isSplit ? { width: `${splitPct}%` } : undefined}
+          className={
+            !is2DVisible
+              ? 'hidden'
+              : isSplit
+                ? 'relative flex h-full min-w-[280px] flex-col overflow-hidden'
+                : 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden'
+          }
+        >
+          {showRulers && heroMode === 'canvas' ? (
+            <CanvasRulers>
+              <Viewport2DHost ref={viewportHostRef} focusScope="canvas-2d" />
+            </CanvasRulers>
+          ) : (
+            <Viewport2DHost
+              ref={viewportHostRef}
+              focusScope={heroMode === 'lace' ? 'studio-preview' : 'canvas-2d'}
+            />
+          )}
+        </div>
+
+        {/* Full-Resolution Botanical Studio Split-Wipe Hero Viewport */}
+        {heroMode === 'botanical' && (
+          <div className="relative h-full w-full overflow-hidden">
+            <BotanicalHeroViewport />
+          </div>
+        )}
+
+        {/* Split Resizable Divider */}
+        {isSplit && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            onPointerDown={startSplitResize}
+            title="Drag to resize 2D / 3D split"
+            style={{ backgroundColor: 'var(--border-default)' }}
+            className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
+          />
+        )}
+
+        {/* Persistent Single Three.js 3D Viewport Wrapper (Full Hero in 3D, Pane in Split, Mini PiP in Canvas/Lace) */}
+        <div
+          style={
+            heroMode === 'botanical'
+              ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none', position: 'absolute' }
+              : isPiP
+                ? pipMinimized
+                  ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none', position: 'absolute' }
+                  : {
+                      right: `${pipBaseRight - pipOffset.x}px`,
+                      bottom: `${12 - pipOffset.y}px`,
+                      width: '206px',
+                      height: '224px',
+                      zIndex: 'var(--z-floating)',
+                      backgroundColor: 'var(--surface-solid-1)',
+                      boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
+                      borderRadius: '18px',
+                    }
+                : isSplit
+                  ? { width: `${100 - splitPct}%` }
+                  : undefined
+          }
+          className={
+            isPiP
+              ? 'fixed flex flex-col overflow-hidden'
+              : isSplit
+                ? 'relative flex h-full min-w-[260px] flex-col overflow-hidden'
+                : 'relative flex h-full w-full flex-col overflow-hidden'
+          }
+        >
+          {isPiP && !pipMinimized && (
+            <div
+              onPointerDown={startPipDrag}
+              style={{
+                height: '28px',
+                backgroundColor: 'var(--surface-solid-1)',
+                boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
+                color: 'var(--text-secondary)',
+              }}
+              className="flex shrink-0 cursor-grab items-center justify-between px-2.5 text-[10.5px] select-none active:cursor-grabbing"
+            >
+              <span style={{ color: 'var(--text-primary)' }} className="flex items-center gap-1 font-medium">
+                <Move size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
+                <span>3D PiP</span>
+              </span>
+              <div
+                className="flex items-center gap-1"
+                onPointerDown={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSkirtDisplayMode(
+                      displayMode === 'ruffle-petticoat'
+                        ? 'single-strip'
+                        : displayMode === 'single-strip'
+                          ? 'hem-trim'
+                          : displayMode === 'hem-trim'
+                            ? 'full-skirt'
+                            : displayMode === 'full-skirt'
+                              ? 'draped-fabric'
+                              : 'ruffle-petticoat',
+                    )
+                  }
+                  title="Cycle 3D Model Preset"
+                  style={{
+                    backgroundColor:
+                      displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                    color: displayMode !== 'hem-trim' ? 'var(--accent)' : 'var(--text-secondary)',
+                    borderRadius: '6px',
+                  }}
+                  className="ui-control px-1.5 py-0.5 text-[9.5px] font-medium hover:text-[var(--text-primary)]"
+                >
+                  {pipShortLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectHeroMode('3d')}
+                  title="Expand to Full 3D Viewport"
+                  style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
+                  className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+                >
+                  <Columns2 size={11} strokeWidth={1.5} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPipMinimized(true)}
+                  title="Minimize 3D PiP"
+                  style={{ borderRadius: '6px', color: 'var(--text-secondary)' }}
+                  className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+                >
+                  <Minimize2 size={11} strokeWidth={1.5} />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="relative min-h-0 flex-1">
+            <SkirtViewport
+              pipeline={pbrPipeline}
+              canvases={pbrCanvases}
+              pbrVersion={pbrVersion}
+              resetSignal={reset3DSignal}
+              compact={isPiP}
+              onFpsUpdate={handleFpsUpdate}
+            />
+          </div>
+        </div>
+
+        {isPiP && pipMinimized && (
+          <button
+            type="button"
+            onClick={() => setPipMinimized(false)}
+            style={{
+              right: `${pipBaseRight}px`,
+              bottom: '12px',
+              zIndex: 'var(--z-floating)',
+              backgroundColor: 'var(--surface-solid-2)',
+              boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
+              borderRadius: '999px',
+              color: 'var(--text-primary)',
+            }}
+            className="ui-control ui-btn-press fixed flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+          >
+            <Maximize2 size={12} strokeWidth={1.6} />
+            <span>3D Preview</span>
+          </button>
+        )}
+      </main>
+
+      {/* DETACHED FLOATING CHROME LAYER (12px breathing margins, rounded 18–22px, zero hard borders) */}
+      <TopCapsuleBar
+        heroMode={heroMode}
+        fps={fps}
+        floatFboActive={floatFboActive}
+        onSelectMode={handleSelectHeroMode}
         onOpenExport={() => setExportOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
         onUndo={handleUndo}
         onRedo={handleRedo}
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {is2DVisible && <ToolbarLeft />}
-        {is2DVisible && botanicalOpen && <BotanicalStudioDrawer />}
-        {is2DVisible && !botanicalOpen && laceShuiOpen && <LaceShuiDrawer />}
-        {is2DVisible && !botanicalOpen && !laceShuiOpen && layerDrawerOpen && <LayerPanel />}
+      {/* Left Detached Floating Layer Sheet */}
+      <SpringPresence
+        present={showLayersSheet}
+        spring={SPRING_SHEET}
+        from={{ x: -20, y: 0, scale: 0.98, opacity: 0 }}
+        style={{
+          position: 'fixed',
+          top: '64px',
+          left: '12px',
+          bottom: '56px',
+          width: '240px',
+          borderRadius: '18px',
+          zIndex: 'var(--z-panels)',
+          backgroundColor: useLayerGlass ? undefined : 'var(--surface-solid-1)',
+          boxShadow: useLayerGlass
+            ? undefined
+            : 'var(--shadow-float-lg), var(--specular-hairline)',
+        }}
+        className={`${useLayerGlass ? 'glass-surface ' : ''}overflow-hidden`}
+      >
+        <LayerPanel />
+      </SpringPresence>
 
-        {/* Main Center Workspace: keeps BOTH 2D Canvas and 3D WebGL SkirtViewport mounted! */}
-        <main
-          ref={workspaceRef}
-          style={{ backgroundColor: 'var(--bg-well)' }}
-          className="relative flex min-w-0 flex-1 overflow-hidden"
-        >
-          {/* 2D Canvas Pane */}
-          <div
-            data-testid="canvas-2d-pane"
-            style={
-              workspaceMode === 'split' ? { width: `${splitPct}%` } : undefined
-            }
-            className={
-              workspaceMode === '3d-lookdev'
-                ? 'hidden'
-                : workspaceMode === 'split'
-                  ? 'relative flex h-full min-w-[280px] flex-col overflow-hidden'
-                  : 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden'
-            }
-          >
-            <CanvasRulers>
-              <Viewport2DHost ref={viewportHostRef} />
-            </CanvasRulers>
-          </div>
+      {/* Right Detached Floating Context / Studio Inspector Sheet (~272px) */}
+      <SpringPresence
+        present={showInspectorSheet}
+        spring={SPRING_SHEET}
+        from={{ x: 20, y: 0, scale: 0.98, opacity: 0 }}
+        style={{
+          position: 'fixed',
+          top: '64px',
+          right: '12px',
+          bottom: '12px',
+          width: '272px',
+          borderRadius: '18px',
+          zIndex: 'var(--z-panels)',
+          backgroundColor: useInspectorGlass ? undefined : 'var(--surface-solid-1)',
+          boxShadow: useInspectorGlass
+            ? undefined
+            : 'var(--shadow-float-lg), var(--specular-hairline)',
+        }}
+        className={`${useInspectorGlass ? 'glass-surface ' : ''}overflow-hidden`}
+      >
+        {heroMode === 'lace' ? (
+          <LaceShuiDrawer />
+        ) : heroMode === 'botanical' ? (
+          <BotanicalStudioDrawer />
+        ) : (
+          <ContextInspector />
+        )}
+      </SpringPresence>
 
-          {/* Split Resizable Divider (Strict transition: none) */}
-          {workspaceMode === 'split' && (
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              onPointerDown={startSplitResize}
-              title="Drag to resize 2D / 3D split"
-              style={{ backgroundColor: 'var(--border-default)' }}
-              className="w-1 shrink-0 cursor-col-resize hover:bg-[var(--accent)]"
-            />
-          )}
+      {/* Bottom-Center Morphing Floating Tool Dock (6 Slots) */}
+      <FloatingDock
+        heroMode={heroMode}
+        onFitTile={handleFitTile}
+        onZoom100={handleZoom100}
+      />
 
-          {/* Persistent Single Three.js 3D Viewport Wrapper (PiP in 2D Design, Pane in Split/3D LookDev) */}
-          <div
-            style={
-              isPiP
-                ? pipMinimized
-                  ? { width: 0, height: 0, overflow: 'hidden', opacity: 0, pointerEvents: 'none' }
-                  : {
-                      right: `${12 - pipOffset.x}px`,
-                      bottom: `${12 - pipOffset.y}px`,
-                      width: '210px',
-                      height: '240px',
-                      zIndex: 'var(--z-floating)',
-                      backgroundColor: 'var(--surface-solid-1)',
-                      boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
-                      borderRadius: 'var(--radius-lg)',
-                    }
-                : workspaceMode === 'split'
-                  ? { width: `${100 - splitPct}%` }
-                  : undefined
-            }
-            className={
-              isPiP
-                ? 'absolute flex flex-col overflow-hidden'
-                : workspaceMode === 'split'
-                  ? 'relative flex h-full min-w-[260px] flex-col overflow-hidden'
-                  : 'relative flex h-full w-full flex-col overflow-hidden'
-            }
-          >
-            {isPiP && !pipMinimized && (
-              <div
-                onPointerDown={startPipDrag}
-                style={{
-                  height: '24px',
-                  backgroundColor: 'var(--surface-solid-1)',
-                  boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
-                  color: 'var(--text-secondary)',
-                }}
-                className="flex shrink-0 cursor-grab items-center justify-between px-2 text-[10px] select-none active:cursor-grabbing"
-              >
-                <span style={{ color: 'var(--text-primary)' }} className="flex items-center gap-1 font-medium">
-                  <Move size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-                  <span>3D Preview</span>
-                </span>
-                <div
-                  className="flex items-center gap-1"
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSkirtDisplayMode(
-                        displayMode === 'ruffle-petticoat'
-                          ? 'single-strip'
-                          : displayMode === 'single-strip'
-                            ? 'hem-trim'
-                            : displayMode === 'hem-trim'
-                              ? 'full-skirt'
-                              : displayMode === 'full-skirt'
-                                ? 'draped-fabric'
-                                : 'ruffle-petticoat',
-                      )
-                    }
-                    title="Cycle 3D Model Preset (Petticoat / Strip / Hem / Full / Drape)"
-                    style={{
-                      backgroundColor:
-                        displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                      color: displayMode !== 'hem-trim' ? 'var(--accent)' : 'var(--text-secondary)',
-                      borderRadius: '3px',
-                    }}
-                    className="ui-control px-1.5 py-0.2 text-[9px] font-medium hover:text-[var(--text-primary)]"
-                  >
-                    {pipShortLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => useAppStore.getState().setWorkspaceMode('split')}
-                    title="Expand to Split View"
-                    style={{ borderRadius: '3px', color: 'var(--text-secondary)' }}
-                    className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
-                  >
-                    <Columns2 size={11} strokeWidth={1.5} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPipMinimized(true)}
-                    title="Minimize 3D PiP"
-                    style={{ borderRadius: '3px', color: 'var(--text-secondary)' }}
-                    className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
-                  >
-                    <Minimize2 size={11} strokeWidth={1.5} />
-                  </button>
-                </div>
-              </div>
-            )}
+      {/* Quiet Bottom-Left Telemetry Pill */}
+      <BottomLeftTelemetryPill heroMode={heroMode} onFitTile={handleFitTile} />
 
-            <div className="relative min-h-0 flex-1">
-              <SkirtViewport
-                pipeline={pbrPipeline}
-                canvases={pbrCanvases}
-                pbrVersion={pbrVersion}
-                resetSignal={reset3DSignal}
-                compact={isPiP}
-                onFpsUpdate={handleFpsUpdate}
-              />
-            </div>
-          </div>
-
-          {isPiP && pipMinimized && (
-            <button
-              type="button"
-              onClick={() => setPipMinimized(false)}
-              style={{
-                right: '12px',
-                bottom: '12px',
-                zIndex: 'var(--z-floating)',
-                backgroundColor: pipGlass ? undefined : 'var(--surface-solid-2)',
-                boxShadow: pipGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
-                borderRadius: 'var(--radius-md)',
-                color: 'var(--text-primary)',
-              }}
-              className={`${pipGlass ? 'glass-surface ' : ''}ui-control ui-btn-press absolute flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]`}
-            >
-              <Maximize2 size={12} strokeWidth={1.5} />
-              <span>3D Preview</span>
-            </button>
-          )}
-        </main>
-
-        {inspectorOpen && <ContextInspector />}
-      </div>
-
-      <StatusBar fps={fps} floatFboActive={floatFboActive} />
-
+      {/* Overlays & Modals */}
       <ExportModal
         open={exportOpen}
         pipeline={pbrRef.current}
@@ -735,8 +1020,8 @@ export function AppShell() {
         onClose={() => setPaletteOpen(false)}
       />
       <ContextMenuHost
-        onFitTile={() => viewportHostRef.current?.fitMasterTile()}
-        onZoom100={() => viewportHostRef.current?.setZoom100()}
+        onFitTile={handleFitTile}
+        onZoom100={handleZoom100}
         onOpenExport={() => setExportOpen(true)}
         onReset3DCamera={() => setReset3DSignal((n) => n + 1)}
       />

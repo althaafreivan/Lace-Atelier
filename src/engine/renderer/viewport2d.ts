@@ -118,6 +118,7 @@ export interface Viewport2DCallbacks {
   onCursorMove?: (tilePos: Vec2 | null) => void;
   onDropSvg?: (svgText: string, fileName: string) => void;
   onDraftStateChange?: (isDrafting: boolean) => void;
+  isHandPanActive?: () => boolean;
   onOpenContextMenu?: (payload: {
     x: number;
     y: number;
@@ -301,13 +302,17 @@ export class Viewport2D {
     this.updateCursorStyle();
   }
 
+  public syncHandPan(): void {
+    this.updateCursorStyle();
+  }
+
   private updateCursorStyle(): void {
     if (this.panning) {
       this.patternCanvas.style.cursor = 'grabbing';
       return;
     }
     const active = this.callbacks.getActiveTool();
-    if (this.modifiers.space) {
+    if (this.modifiers.space || (this.callbacks.isHandPanActive?.() ?? false)) {
       this.patternCanvas.style.cursor = 'grab';
       return;
     }
@@ -700,7 +705,9 @@ export class Viewport2D {
       return;
     }
 
-    const shouldPan = e.button === 1 || (e.button === 0 && this.modifiers.space);
+    const shouldPan =
+      e.button === 1 ||
+      (e.button === 0 && (this.modifiers.space || (this.callbacks.isHandPanActive?.() ?? false)));
     if (shouldPan) {
       this.panning = true;
       this.panPointerId = e.pointerId;

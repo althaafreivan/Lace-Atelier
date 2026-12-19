@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/useAppStore';
-import { SPRING_SNAPPY, SpringPresence, useGlassSurface, type MotionValues } from './motion';
+import { SPRING_SNAPPY, SpringPresence, type MotionValues } from './motion';
 
 function composeBottomBarTransform(v: MotionValues): string {
   return `translate3d(-50%, ${v.y.toFixed(2)}px, 0) scale3d(${v.scaleX.toFixed(4)}, ${v.scaleY.toFixed(4)}, 1)`;
@@ -42,7 +42,6 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
   );
 
   const visible = workspaceMode !== '3d-lookdev' && selectedIds.length > 0;
-  const useBarGlass = useGlassSurface('floating-context-bar', visible);
 
   return (
     <SpringPresence
@@ -51,15 +50,15 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
       from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
       composeTransform={composeBottomBarTransform}
       style={{
-        bottom: '12px',
+        bottom: '76px',
         left: '50%',
         zIndex: 'var(--z-floating)',
-        backgroundColor: useBarGlass ? undefined : 'var(--surface-solid-2)',
-        boxShadow: useBarGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
-        borderRadius: '10px',
+        backgroundColor: 'var(--surface-solid-3)',
+        boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
+        borderRadius: '14px',
         pointerEvents: visible ? 'auto' : 'none',
       }}
-      className={`${useBarGlass ? 'glass-surface ' : ''}absolute flex items-center gap-1 px-1.5 py-1 text-[11px]`}
+      className="absolute flex items-center gap-1 px-2 py-1 text-[11px]"
     >
       <button
         type="button"

@@ -82,15 +82,21 @@ Baseline V7: `BACKLOG_V7.md` (29 test files / 126 tests passing)
 ## FASE 4: Canvas-First Fluid UI Redesign & Unified Hero Viewport
 
 ### 4.1 Tata Letak Spatial Baru
-- [ ] Tata ulang `AppShell.tsx` menjadi detached floating sheets (margin `12 px`, rounded `18–22 px`, zero hard borders, `>= 88–92%` area kanvas bersih saat idle).
-- [ ] Top capsule bars: File/Undo/Redo popover (`HistoryDebugBar` ringkas), Center Mode Switcher (`Canvas | Lace | Botanical | 3D`), Export & Toggle right.
+- [x] Tata ulang `AppShell.tsx` menjadi detached floating sheets (margin `12 px`, rounded `18–22 px`, zero hard borders, `>= 88–92%` area kanvas bersih saat idle, default `layerDrawerOpen: false` di live store).
+- [x] Top capsule bars (`src/ui/chrome/TopCapsuleBar.tsx`): Left `[Logo · File · Undo/Redo ▾]` dengan History & Diagnostics popover ringkas (menggantikan `HistoryDebugBar.tsx`), Center `[Canvas | Lace | Botanical | 3D]` dengan `SharedPillIndicator`, Right `[Command] [Export] [Inspector Toggle]`.
+- [x] Bottom-left telemetry pill ringkas (`1D/2D`, `Zoom %`, cursor `X, Y` / Botanical `W×H`, `ms`, `Zoom %`) menggantikan `StatusBar.tsx`.
 
 ### 4.2 Floating Bottom Tool Dock (`src/ui/chrome/FloatingDock.tsx`)
-- [ ] Gantikan `ToolbarLeft.tsx` dengan `FloatingDock.tsx` (6 slot kontekstual per mode: `Canvas`, `Lace Studio`, `Botanical Studio`).
+- [x] Gantikan `ToolbarLeft.tsx` dengan `FloatingDock.tsx` (6 slot kontekstual + popup spring per mode: `Canvas`, `Lace Studio`, `Botanical Studio`; terintegrasi `Hand Pan` dan `DNA Lock` chips + spring die spin).
 
 ### 4.3 Unified Hero Viewport Sharing & DKV Cleanup
-- [ ] Hapus thumbnail preview sempit di `LaceShuiDrawer.tsx` & `BotanicalStudioDrawer.tsx`; tampilkan live tiled preview & Botanical Split-Wipe (`clip-path`) resolusi penuh di Hero Viewport.
-- [ ] Terapkan tipografi `tabular-nums`, hierarki skala, dan progressive disclosure di `ContextInspector.tsx`.
+- [x] Hapus thumbnail preview sempit di `BotanicalStudioDrawer.tsx` dan `LaceShuiDrawer.tsx`; buat `src/store/useBotanicalStore.ts` + `src/ui/BotanicalHeroViewport.tsx` (GPU `clip-path` interactive Before/After Split-Wipe, zoom `25%–400%`, pan, dan Touch-Up Brush resolusi penuh).
+- [x] `Lace Studio` langsung menggunakan Hero Viewport penuh untuk live tiled preview + optional draggable mini 3D PiP.
+- [x] Terapkan tipografi `tabular-nums`, hierarki skala (`11px` uppercase section label, `13.5px` sheet title), dan progressive disclosure ketat di `ContextInspector.tsx` (menyembunyikan kontrol Fill/Hatch/Elevation saat role `Hole`, menyembunyikan opsi Stroke saat disabled).
+- [x] Hapus file legacy yang digantikan: `ToolbarLeft.tsx`, `HistoryDebugBar.tsx`, `StatusBar.tsx`, `CanvasMiniBar.tsx`.
+- [x] Perluas `src/engine/__tests__/uiHygieneV8.test.ts` (6 tests) untuk memverifikasi arsitektur Fase 4.
+- [x] Lulus `npx tsc --noEmit` (`exit code 0`), `npm run build` (`exit code 0`, 2.34s), dan `npx vitest run --maxWorkers=1` (**33/33 test files, 154/154 tests passed**; 2 timing test `v7PresetsAndBudget.test.ts` lulus 4/4 saat tidak berebut CPU dengan `vite build`).
+- [x] Commit: `feat(v8-phase4): redesign canvas-first fluid ui, floating dock, and shared hero viewport`.
 
 ---
 

@@ -49,7 +49,7 @@ export const FloatingToast = memo(function FloatingToast() {
       role="status"
       ariaLive="polite"
       style={{
-        top: '44px',
+        top: '62px',
         left: '50%',
         zIndex: 'var(--z-toast)',
         backgroundColor: 'var(--surface-solid-3)',

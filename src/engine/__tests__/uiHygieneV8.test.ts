@@ -142,4 +142,27 @@ describe('V8 UI Hygiene & GPU-Only Motion Guardrails', () => {
 
     expect(hits).toEqual([]);
   });
+
+  it('enforces Phase 4 Canvas-First & Unified Hero Viewport architecture', () => {
+    const floatingDock = readFileSync(join(UI_ROOT, 'chrome', 'FloatingDock.tsx'), 'utf8');
+    const topCapsule = readFileSync(join(UI_ROOT, 'chrome', 'TopCapsuleBar.tsx'), 'utf8');
+    const botanicalHero = readFileSync(join(UI_ROOT, 'BotanicalHeroViewport.tsx'), 'utf8');
+    const botanicalDrawer = readFileSync(join(UI_ROOT, 'BotanicalStudioDrawer.tsx'), 'utf8');
+    const appShell = readFileSync(join(UI_ROOT, 'AppShell.tsx'), 'utf8');
+
+    expect(floatingDock).toContain('dock-slot-select');
+    expect(floatingDock).toContain('dock-lace-roll');
+    expect(floatingDock).toContain('dock-bot-split');
+    expect(topCapsule).toContain('SharedPillIndicator');
+    expect(topCapsule).toContain('btn-history-popover');
+    expect(botanicalHero).toContain('clipPath');
+    expect(botanicalHero).toContain('--botanical-split');
+    expect(botanicalDrawer).not.toMatch(/<canvas\b/);
+    expect(appShell).not.toContain('ToolbarLeft');
+    expect(appShell).not.toContain('HistoryDebugBar');
+    expect(appShell).not.toContain('StatusBar');
+    expect(appShell).toContain('FloatingDock');
+    expect(appShell).toContain('TopCapsuleBar');
+    expect(appShell).toContain('BotanicalHeroViewport');
+  });
 });

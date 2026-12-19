@@ -17,6 +17,7 @@ import {
   Stamp,
   Unlock,
   Waves,
+  X,
 } from 'lucide-react';
 import {
   resolveNodeSemantics,
@@ -101,6 +102,7 @@ export const LayerPanel = memo(function LayerPanel() {
     addBlankPathLayer,
     groupSelectedNodes,
     flattenSelectedBoolean,
+    setLayerDrawerOpen,
   } = useAppStore(
     useShallow((s) => ({
       rootIds: s.doc.rootIds,
@@ -118,6 +120,7 @@ export const LayerPanel = memo(function LayerPanel() {
       addBlankPathLayer: s.addBlankPathLayer,
       groupSelectedNodes: s.groupSelectedNodes,
       flattenSelectedBoolean: s.flattenSelectedBoolean,
+      setLayerDrawerOpen: s.setLayerDrawerOpen,
     })),
   );
 
@@ -347,40 +350,48 @@ export const LayerPanel = memo(function LayerPanel() {
   };
 
   return (
-    <aside
+    <div
       data-focus-scope="layers"
-      style={{
-        width: '216px',
-        backgroundColor: 'var(--surface-solid-1)',
-        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
-        zIndex: 'var(--z-panels)',
-      }}
-      className="flex h-full shrink-0 flex-col"
+      data-testid="floating-layer-panel"
+      className="flex h-full flex-col overflow-hidden"
     >
       <div
         style={{
-          height: '32px',
+          height: '42px',
           boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         }}
-        className="flex shrink-0 items-center justify-between px-2.5"
+        className="flex shrink-0 items-center justify-between px-3.5"
       >
-        <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
-          Layers
-        </span>
+        <div className="flex items-center gap-2">
+          <span style={{ color: 'var(--text-primary)' }} className="text-[13.5px] font-semibold">
+            Layers
+          </span>
+          <span
+            style={{
+              backgroundColor: 'var(--bg-control)',
+              color: 'var(--text-secondary)',
+              fontFamily: 'var(--font-mono)',
+              borderRadius: '999px',
+            }}
+            className="tabular-nums px-1.5 py-0 text-[10px] leading-[16px]"
+          >
+            {rootIds.length}
+          </span>
+        </div>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={addBlankPathLayer}
             title="Add Path Layer"
             style={{
-              height: '20px',
+              height: '22px',
               backgroundColor: 'var(--bg-control)',
-              borderRadius: 'var(--radius-sm)',
+              borderRadius: '7px',
               color: 'var(--text-primary)',
             }}
             className="ui-control flex items-center gap-0.5 px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)]"
           >
-            <Plus size={11} strokeWidth={1.5} />
+            <Plus size={11} strokeWidth={1.6} />
             <span>Path</span>
           </button>
           <button
@@ -389,15 +400,14 @@ export const LayerPanel = memo(function LayerPanel() {
             onClick={groupSelectedNodes}
             title="Group Selected"
             style={{
-              height: '20px',
+              height: '22px',
               backgroundColor: 'var(--bg-control)',
-              borderRadius: 'var(--radius-sm)',
+              borderRadius: '7px',
               color: 'var(--text-primary)',
             }}
-            className="ui-control flex items-center gap-0.5 px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
+            className="ui-control flex items-center px-1.5 text-[10px] font-medium hover:bg-[var(--bg-control-hover)] disabled:opacity-35"
           >
-            <FolderPlus size={11} strokeWidth={1.5} />
-            <span>Group</span>
+            <FolderPlus size={12} strokeWidth={1.6} />
           </button>
           {selectedIds.length >= 2 && (
             <button
@@ -405,23 +415,37 @@ export const LayerPanel = memo(function LayerPanel() {
               onClick={flattenSelectedBoolean}
               title="Flatten / Bake Knockout (Clipper2)"
               style={{
-                height: '20px',
+                height: '22px',
                 backgroundColor: 'var(--bg-control)',
-                borderRadius: 'var(--radius-sm)',
+                borderRadius: '7px',
                 color: 'var(--semantic-hem)',
               }}
-              className="ui-control flex items-center px-1 hover:bg-[var(--bg-control-hover)]"
+              className="ui-control flex items-center px-1.5 hover:bg-[var(--bg-control-hover)]"
             >
-              <Combine size={11} strokeWidth={1.5} />
+              <Combine size={12} strokeWidth={1.6} />
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => setLayerDrawerOpen(false)}
+            aria-label="Close Layers"
+            style={{
+              width: '22px',
+              height: '22px',
+              borderRadius: '999px',
+              color: 'var(--text-secondary)',
+            }}
+            className="ui-control ml-0.5 flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+          >
+            <X size={13} strokeWidth={1.6} />
+          </button>
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col overflow-y-auto py-1">
+      <div className="flex flex-1 flex-col overflow-y-auto py-1.5">
         {reversedRootIndices.length === 0 ? (
           <div style={{ color: 'var(--text-muted)' }} className="px-3 py-6 text-center text-[11px]">
-            Empty document. Draw on canvas or open Lace-Shui.
+            Empty document. Draw on canvas or open Lace Studio.
           </div>
         ) : (
           reversedRootIndices.map(({ id, rootIdx }) => {
@@ -430,6 +454,6 @@ export const LayerPanel = memo(function LayerPanel() {
           })
         )}
       </div>
-    </aside>
+    </div>
   );
 });

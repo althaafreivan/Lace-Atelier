@@ -1,8 +1,11 @@
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef } from 'react';
 import { Viewport2D, type Viewport2DPerfStats } from '../engine/renderer/viewport2d';
 import { documentStore, useAppStore } from '../store/useAppStore';
-import { CanvasMiniBar } from './CanvasMiniBar';
 import { FloatingContextBar } from './FloatingContextBar';
+
+export interface Viewport2DHostProps {
+  focusScope?: 'canvas-2d' | 'studio-preview';
+}
 
 export interface Viewport2DHostHandle {
   fitMasterTile: () => void;
@@ -26,18 +29,13 @@ export interface Viewport2DHostHandle {
  * and UI toggles never trigger React re-renders of the Pattern Canvas subtree.
  */
 export const Viewport2DHost = memo(
-  forwardRef<Viewport2DHostHandle>(function Viewport2DHost(_props, ref) {
+  forwardRef<Viewport2DHostHandle, Viewport2DHostProps>(function Viewport2DHost(
+    { focusScope = 'canvas-2d' },
+    ref,
+  ) {
     const patternCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const viewportRef = useRef<Viewport2D | null>(null);
-
-    const handleSetZoom100 = useCallback(() => {
-      viewportRef.current?.setZoom100();
-    }, []);
-
-    const handleFitView = useCallback(() => {
-      viewportRef.current?.fitMasterTile();
-    }, []);
 
     useImperativeHandle(
       ref,
@@ -83,7 +81,18 @@ export const Viewport2DHost = memo(
         onDropSvg: (svgText, fileName) =>
           useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
         onDraftStateChange: (isDrafting) => useAppStore.getState().setToolDrafting(isDrafting),
-        onOpenContextMenu: (payload) => useAppStore.getState().openContextMenu(payload),
+        isHandPanActive: () => useAppStore.getState().handPanActive,
+        onOpenContextMenu: (payload) => {
+          if (useAppStore.getState().laceShuiOpen) {
+            useAppStore.getState().openContextMenu({
+              x: payload.x,
+              y: payload.y,
+              target: { kind: 'lace-studio' },
+            });
+            return;
+          }
+          useAppStore.getState().openContextMenu(payload);
+        },
       });
       viewportRef.current = vp;
 
@@ -110,6 +119,10 @@ export const Viewport2DHost = memo(
       const unsubApp = useAppStore.subscribe((state, prev) => {
         if (state.viewport.activeTool !== prev.viewport.activeTool) {
           vp.syncActiveTool(state.viewport.activeTool);
+        }
+
+        if (state.handPanActive !== prev.handPanActive) {
+          vp.syncHandPan();
         }
 
         if (state.viewport.seamOffset50 !== prev.viewport.seamOffset50) {
@@ -157,7 +170,7 @@ export const Viewport2DHost = memo(
 
     return (
       <div
-        data-focus-scope="canvas-2d"
+        data-focus-scope={focusScope}
         data-canvas-container="true"
         style={{ backgroundColor: 'var(--bg-well)' }}
         className="relative h-full w-full overflow-hidden"
@@ -210,7 +223,6 @@ export const Viewport2DHost = memo(
             zIndex: 'var(--z-floating)',
           }}
         >
-          <CanvasMiniBar onZoom100={handleSetZoom100} onFitView={handleFitView} />
           <FloatingContextBar />
         </div>
       </div>

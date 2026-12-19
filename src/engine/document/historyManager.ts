@@ -16,6 +16,12 @@ export interface HistoryEntry {
   selectionAfter: NodeId[];
 }
 
+export interface HistorySummaryItem {
+  label: string;
+  timestamp: number;
+  patchCount: number;
+}
+
 interface ActiveTransaction {
   label: string;
   coalesceKey?: string;
@@ -179,6 +185,22 @@ export class HistoryManager {
 
   public getRedoLabel(): string | null {
     return this.redoStack.length > 0 ? this.redoStack[this.redoStack.length - 1].label : null;
+  }
+
+  public getUndoEntries(): ReadonlyArray<HistorySummaryItem> {
+    return this.undoStack.map((entry) => ({
+      label: entry.label,
+      timestamp: entry.timestamp,
+      patchCount: entry.patches.length,
+    }));
+  }
+
+  public getRedoEntries(): ReadonlyArray<HistorySummaryItem> {
+    return this.redoStack.map((entry) => ({
+      label: entry.label,
+      timestamp: entry.timestamp,
+      patchCount: entry.patches.length,
+    }));
   }
 
   public undo(currentDoc: DocumentState): HistoryApplyResult | null {

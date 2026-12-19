@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Dices, Layers, Sparkles, Wand2, X } from 'lucide-react';
+import { Dices, Layers, Lock, Sparkles, Unlock, Wand2, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   resolvePatternDomain,
   type PatternDomain,
@@ -20,34 +21,82 @@ const STUDIO_DOMAINS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
   { id: 'pattern-2d', label: '2D Pattern (4)' },
 ];
 
+const LACE_MODE_OPTIONS: ReadonlyArray<{ id: 'curated' | 'freeform'; label: string }> = [
+  { id: 'curated', label: 'Curated' },
+  { id: 'freeform', label: 'Freeform' },
+];
+
 type InsertMode = 'replace' | 'add-layer';
 
 const INSERT_MODE_OPTIONS: ReadonlyArray<{ id: InsertMode; label: string }> = [
-  { id: 'replace', label: 'Replace Canvas' },
-  { id: 'add-layer', label: 'Add as Layer' },
+  { id: 'replace', label: 'Replace' },
+  { id: 'add-layer', label: 'Add Layer' },
 ];
 
+const DNA_CHIPS: ReadonlyArray<{
+  id: 'structure' | 'motif' | 'rhythm' | 'ground' | 'edge';
+  label: string;
+}> = [
+  { id: 'structure', label: 'Struct' },
+  { id: 'motif', label: 'Motif' },
+  { id: 'rhythm', label: 'Rhythm' },
+  { id: 'ground', label: 'Net' },
+  { id: 'edge', label: 'Edge' },
+];
+
+/**
+ * Lace Studio Inspector body (rendered inside the detached Right Floating Sheet).
+ * The full-size live seamless tiled preview runs directly inside the Hero Viewport.
+ */
 export function LaceShuiDrawer() {
-  const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
-  const params = useAppStore((s) => s.laceShuiParams);
-  const tileWidth = useAppStore((s) => s.doc.tileWidth);
-  const tileHeight = useAppStore((s) => s.doc.tileHeight);
-  const patternDomainRaw = useAppStore((s) => s.doc.patternDomain);
-  const symmetry = useAppStore((s) => s.doc.symmetry);
+  const {
+    laceShuiOpen,
+    params,
+    tileWidth,
+    tileHeight,
+    patternDomainRaw,
+    symmetry,
+    laceStudioMode,
+    laceDnaLocks,
+    beginHistoryScrub,
+    commitHistoryScrub,
+    cancelHistoryScrub,
+    setLaceShuiOpen,
+    setPatternDomain,
+    setLaceStudioMode,
+    toggleLaceDnaLock,
+    selectLaceShuiArchetype,
+    updateLaceShuiParams,
+    rollLaceShuiSeed,
+    commitLiveLaceShui,
+    bakeLaceShuiToLayers,
+  } = useAppStore(
+    useShallow((s) => ({
+      laceShuiOpen: s.laceShuiOpen,
+      params: s.laceShuiParams,
+      tileWidth: s.doc.tileWidth,
+      tileHeight: s.doc.tileHeight,
+      patternDomainRaw: s.doc.patternDomain,
+      symmetry: s.doc.symmetry,
+      laceStudioMode: s.laceStudioMode,
+      laceDnaLocks: s.laceDnaLocks,
+      beginHistoryScrub: s.beginHistoryScrub,
+      commitHistoryScrub: s.commitHistoryScrub,
+      cancelHistoryScrub: s.cancelHistoryScrub,
+      setLaceShuiOpen: s.setLaceShuiOpen,
+      setPatternDomain: s.setPatternDomain,
+      setLaceStudioMode: s.setLaceStudioMode,
+      toggleLaceDnaLock: s.toggleLaceDnaLock,
+      selectLaceShuiArchetype: s.selectLaceShuiArchetype,
+      updateLaceShuiParams: s.updateLaceShuiParams,
+      rollLaceShuiSeed: s.rollLaceShuiSeed,
+      commitLiveLaceShui: s.commitLiveLaceShui,
+      bakeLaceShuiToLayers: s.bakeLaceShuiToLayers,
+    })),
+  );
+
   const patternDomain = resolvePatternDomain({ patternDomain: patternDomainRaw, symmetry });
-
   const [insertMode, setInsertMode] = useState<InsertMode>('replace');
-
-  const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
-  const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
-  const cancelHistoryScrub = useAppStore((s) => s.cancelHistoryScrub);
-  const setLaceShuiOpen = useAppStore((s) => s.setLaceShuiOpen);
-  const setPatternDomain = useAppStore((s) => s.setPatternDomain);
-  const selectLaceShuiArchetype = useAppStore((s) => s.selectLaceShuiArchetype);
-  const updateLaceShuiParams = useAppStore((s) => s.updateLaceShuiParams);
-  const rollLaceShuiSeed = useAppStore((s) => s.rollLaceShuiSeed);
-  const commitLiveLaceShui = useAppStore((s) => s.commitLiveLaceShui);
-  const bakeLaceShuiToLayers = useAppStore((s) => s.bakeLaceShuiToLayers);
 
   const stats = useMemo(() => {
     const res = generateLaceShuiLayers(params, tileWidth, tileHeight);
@@ -66,7 +115,7 @@ export function LaceShuiDrawer() {
   const openworkHoles = params.openworkHoles ?? true;
 
   return (
-    <aside
+    <div
       aria-label="Lace-Shui Procedural Studio"
       data-testid="lace-shui-dock"
       data-focus-scope="studio-preview"
@@ -78,26 +127,20 @@ export function LaceShuiDrawer() {
           target: { kind: 'lace-studio' },
         });
       }}
-      style={{
-        width: '264px',
-        backgroundColor: 'var(--bg-panel)',
-        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
-        zIndex: 'var(--z-panels)',
-      }}
-      className="flex h-full shrink-0 flex-col overflow-hidden"
+      className="flex h-full flex-col overflow-hidden select-none"
     >
-      {/* Header */}
+      {/* Floating Sheet Header */}
       <div
         style={{
-          height: '32px',
+          height: '42px',
           boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         }}
-        className="flex shrink-0 items-center justify-between px-3"
+        className="flex shrink-0 items-center justify-between px-3.5"
       >
         <div className="flex items-center gap-1.5">
-          <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
-          <h2 style={{ color: 'var(--text-primary)' }} className="text-[11px] font-medium">
-            Artisan Lace Studio
+          <Sparkles size={14} strokeWidth={1.7} style={{ color: 'var(--accent)' }} />
+          <h2 style={{ color: 'var(--text-primary)' }} className="text-[13.5px] font-semibold">
+            Lace Studio
           </h2>
         </div>
         <div className="flex items-center gap-2">
@@ -106,9 +149,9 @@ export function LaceShuiDrawer() {
               backgroundColor: 'var(--bg-control)',
               color: 'var(--semantic-success)',
               fontFamily: 'var(--font-mono)',
-              borderRadius: '3px',
+              borderRadius: '999px',
             }}
-            className="tabular-nums px-1.5 py-0.2 text-[10px]"
+            className="tabular-nums px-2 py-0.5 text-[10px]"
           >
             {stats.generationMs.toFixed(1)}ms
           </span>
@@ -116,16 +159,30 @@ export function LaceShuiDrawer() {
             type="button"
             onClick={() => setLaceShuiOpen(false)}
             aria-label="Close Lace-Shui Studio"
-            style={{ color: 'var(--text-secondary)', borderRadius: 'var(--radius-sm)' }}
-            className="ui-control p-0.5 hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
+            style={{
+              width: '24px',
+              height: '24px',
+              color: 'var(--text-secondary)',
+              borderRadius: '999px',
+            }}
+            className="ui-control flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
           >
-            <X size={14} strokeWidth={1.5} />
+            <X size={14} strokeWidth={1.6} />
           </button>
         </div>
       </div>
 
-      {/* Body */}
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2.5 text-[11px]">
+      {/* Scrollable Body */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 text-[12px]">
+        <SegmentedControl
+          ariaLabel="Generator Mode"
+          options={LACE_MODE_OPTIONS}
+          value={laceStudioMode}
+          onChange={setLaceStudioMode}
+          size="sm"
+          fullWidth
+        />
+
         <div data-testid="domain-switcher-studio">
           <SegmentedControl
             ariaLabel="Studio Pattern Domain"
@@ -136,6 +193,45 @@ export function LaceShuiDrawer() {
             fullWidth
           />
         </div>
+
+        {/* Freeform DNA Lock Chips */}
+        {laceStudioMode === 'freeform' && (
+          <div className="flex flex-col gap-1.5">
+            <span
+              style={{ color: 'var(--text-muted)' }}
+              className="text-[11px] font-medium uppercase tracking-[0.04em]"
+            >
+              DNA Locks
+            </span>
+            <div className="flex flex-wrap gap-1">
+              {DNA_CHIPS.map((chip) => {
+                const locked = laceDnaLocks[chip.id];
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => toggleLaceDnaLock(chip.id)}
+                    style={{
+                      height: '24px',
+                      backgroundColor: locked ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                      boxShadow: locked ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
+                      borderRadius: '999px',
+                      color: locked ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                    className="ui-control flex items-center gap-1 px-2 text-[10.5px] font-medium"
+                  >
+                    {locked ? (
+                      <Lock size={10} strokeWidth={1.8} style={{ color: 'var(--accent)' }} />
+                    ) : (
+                      <Unlock size={10} strokeWidth={1.5} style={{ color: 'var(--text-muted)' }} />
+                    )}
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div data-testid="studio-insert-mode">
           <SegmentedControl
@@ -148,9 +244,13 @@ export function LaceShuiDrawer() {
           />
         </div>
 
-        <div className="flex flex-col gap-1">
-          <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
-            {patternDomain === 'pattern-2d' ? '2D All-Over Presets' : '1D Artisan Trim Presets'}
+        {/* Presets */}
+        <div className="flex flex-col gap-1.5">
+          <span
+            style={{ color: 'var(--text-muted)' }}
+            className="text-[11px] font-medium uppercase tracking-[0.04em]"
+          >
+            {patternDomain === 'pattern-2d' ? '2D All-Over' : '1D Artisan Trim'}
           </span>
           <div className="flex flex-col gap-1">
             {activePresets.map((preset) => {
@@ -163,15 +263,13 @@ export function LaceShuiDrawer() {
                   onClick={() => selectLaceShuiArchetype(preset.id, insertMode)}
                   style={{
                     backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                    boxShadow: active
-                      ? 'inset 0 0 0 1px var(--accent-border)'
-                      : 'none',
-                    borderRadius: 'var(--radius-sm)',
+                    boxShadow: active ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
+                    borderRadius: '10px',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
-                  className="ui-control ui-btn-press flex flex-col px-2 py-1 text-left hover:bg-[var(--bg-control-hover)]"
+                  className="ui-control ui-btn-press flex flex-col px-2.5 py-1.5 text-left hover:bg-[var(--bg-control-hover)]"
                 >
-                  <span style={{ color: 'var(--text-primary)' }} className="font-medium leading-tight">
+                  <span style={{ color: 'var(--text-primary)' }} className="text-[11.5px] font-medium leading-tight">
                     {preset.name}
                   </span>
                   <span style={{ color: 'var(--text-secondary)' }} className="mt-0.5 text-[10px] leading-tight">
@@ -185,7 +283,7 @@ export function LaceShuiDrawer() {
 
         {patternDomain === 'trim-1d' && (
           <div className="flex items-center justify-between gap-2">
-            <span style={{ color: 'var(--text-muted)' }} className="text-[10px]">
+            <span style={{ color: 'var(--text-muted)' }} className="text-[10.5px]">
               Legacy V4
             </span>
             <select
@@ -201,15 +299,15 @@ export function LaceShuiDrawer() {
                 }
               }}
               style={{
-                height: '22px',
+                height: '24px',
                 backgroundColor: 'var(--bg-control)',
                 boxShadow: 'var(--specular-hairline-subtle)',
-                borderRadius: 'var(--radius-sm)',
+                borderRadius: '8px',
                 color: 'var(--text-primary)',
               }}
-              className="flex-1 px-1.5 text-[10px] outline-none focus:border-[var(--accent)]"
+              className="flex-1 px-2 text-[10.5px] outline-none"
             >
-              <option value="">Select legacy preset…</option>
+              <option value="">Select legacy…</option>
               {LACE_SHUI_ARCHETYPES.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -219,11 +317,11 @@ export function LaceShuiDrawer() {
           </div>
         )}
 
+        {/* Parameters */}
         <div
           style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}
-          className="flex flex-col gap-1.5 pt-2"
+          className="flex flex-col gap-2 pt-2.5"
         >
-          {/* 1. Seed + Roll Seed */}
           <div className="grid grid-cols-[1fr_auto] items-center gap-1.5">
             <ScrubInput
               label="Seed"
@@ -247,14 +345,13 @@ export function LaceShuiDrawer() {
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
-              className="ui-control ui-btn-press flex items-center gap-1 px-2 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+              className="ui-control ui-btn-press flex items-center gap-1 px-2.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
             >
-              <Dices size={13} strokeWidth={1.5} />
-              <span>Roll Seed</span>
+              <Dices size={13} strokeWidth={1.6} />
+              <span>Roll</span>
             </button>
           </div>
 
-          {/* 2. Repeat / Scale */}
           <FillSlider
             label={patternDomain === 'pattern-2d' ? 'Repeat / Scale' : 'Repeat Count'}
             value={params.archCount}
@@ -268,7 +365,6 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 3. Motif Density */}
           <FillSlider
             label="Motif Density"
             value={params.floralDensity}
@@ -283,9 +379,8 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 4. Organic Imperfection (%) */}
           <FillSlider
-            label="Organic Imperfection (%)"
+            label="Imperfection"
             value={organicImperfectionPct}
             min={0}
             max={100}
@@ -298,9 +393,8 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 5. Fond Mesh Scale */}
           <FillSlider
-            label="Fond Mesh Scale"
+            label="Mesh Scale"
             value={fondMeshScale}
             min={14}
             max={48}
@@ -313,7 +407,6 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 6. Knockout Gap */}
           <FillSlider
             label="Knockout Gap"
             value={knockoutGapPx}
@@ -329,7 +422,6 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 7. Thread Weight */}
           <FillSlider
             label="Thread Weight"
             value={params.threadWeight}
@@ -345,7 +437,6 @@ export function LaceShuiDrawer() {
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 8. Feature Toggles */}
           <div className="grid grid-cols-2 gap-1.5 pt-1">
             <button
               type="button"
@@ -353,17 +444,17 @@ export function LaceShuiDrawer() {
               aria-pressed={flowAlignedHatch}
               onClick={() => updateLaceShuiParams({ flowAlignedHatch: !flowAlignedHatch })}
               style={{
-                height: '24px',
+                height: '26px',
                 backgroundColor: flowAlignedHatch ? 'var(--accent-subtle)' : 'var(--bg-control)',
                 boxShadow: flowAlignedHatch
                   ? 'inset 0 0 0 1px var(--accent-border)'
                   : 'var(--specular-hairline-subtle)',
-                borderRadius: 'var(--radius-sm)',
+                borderRadius: '8px',
                 color: flowAlignedHatch ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
-              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium"
+              className="ui-control ui-btn-press px-1.5 text-[10.5px] font-medium"
             >
-              Flow-Aligned Hatch
+              Flow Hatch
             </button>
             <button
               type="button"
@@ -371,17 +462,17 @@ export function LaceShuiDrawer() {
               aria-pressed={openworkHoles}
               onClick={() => updateLaceShuiParams({ openworkHoles: !openworkHoles })}
               style={{
-                height: '24px',
+                height: '26px',
                 backgroundColor: openworkHoles ? 'var(--accent-subtle)' : 'var(--bg-control)',
                 boxShadow: openworkHoles
                   ? 'inset 0 0 0 1px var(--accent-border)'
                   : 'var(--specular-hairline-subtle)',
-                borderRadius: 'var(--radius-sm)',
+                borderRadius: '8px',
                 color: openworkHoles ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
-              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium"
+              className="ui-control ui-btn-press px-1.5 text-[10.5px] font-medium"
             >
-              Openwork Holes
+              Openwork
             </button>
           </div>
         </div>
@@ -389,11 +480,11 @@ export function LaceShuiDrawer() {
         <div
           style={{
             backgroundColor: 'var(--bg-control)',
-            borderRadius: 'var(--radius-sm)',
+            borderRadius: '8px',
             color: 'var(--text-secondary)',
             fontFamily: 'var(--font-mono)',
           }}
-          className="tabular-nums px-2 py-1 text-[10px]"
+          className="tabular-nums px-2.5 py-1.5 text-[10px]"
         >
           {stats.scrollCount} scrolls · {stats.botanicalCount} botanical ·{' '}
           {stats.bridgeCount} brides · {stats.eyeletCount} eyelets
@@ -402,43 +493,40 @@ export function LaceShuiDrawer() {
 
       {/* Footer */}
       <div
-        style={{
-          boxShadow: 'inset 0 1px 0 var(--menu-divider)',
-          backgroundColor: 'var(--bg-panel)',
-        }}
-        className="flex shrink-0 flex-col gap-1.5 p-2.5"
+        style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}
+        className="flex shrink-0 flex-col gap-1.5 p-3"
       >
         <button
           type="button"
           data-testid="btn-bake-laceshui"
           onClick={bakeLaceShuiToLayers}
           style={{
-            height: '28px',
+            height: '30px',
             backgroundColor: 'var(--accent)',
-            borderRadius: 'var(--radius-sm)',
+            borderRadius: '10px',
             color: '#FFFFFF',
           }}
-          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-semibold hover:bg-[var(--accent-hover)]"
+          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[12px] font-semibold hover:bg-[var(--accent-hover)]"
         >
-          <Layers size={13} strokeWidth={1.5} />
+          <Layers size={13} strokeWidth={1.7} />
           <span>Bake to Editable Layers</span>
         </button>
         <button
           type="button"
           onClick={commitLiveLaceShui}
           style={{
-            height: 'var(--control-h)',
+            height: '28px',
             backgroundColor: 'var(--bg-control)',
-            boxShadow: 'var(--specular-hairline)',
-            borderRadius: 'var(--radius-sm)',
+            boxShadow: 'var(--specular-hairline-subtle)',
+            borderRadius: '10px',
             color: 'var(--text-primary)',
           }}
-          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+          className="ui-control ui-btn-press flex items-center justify-center gap-1.5 text-[11.5px] font-medium hover:bg-[var(--bg-control-hover)]"
         >
-          <Wand2 size={13} strokeWidth={1.5} style={{ color: 'var(--semantic-seam)' }} />
+          <Wand2 size={13} strokeWidth={1.6} style={{ color: 'var(--semantic-seam)' }} />
           <span>Keep Live Procedural</span>
         </button>
       </div>
-    </aside>
+    </div>
   );
 }

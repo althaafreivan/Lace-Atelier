@@ -31,13 +31,13 @@ export function CollapsibleSection({
 
   return (
     <section style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}>
-      <div className="flex h-[30px] items-center justify-between px-3">
+      <div className="flex h-[32px] items-center justify-between px-3.5">
         <button
           type="button"
           onClick={toggle}
           aria-expanded={isOpen}
           style={{ color: 'var(--text-secondary)' }}
-          className="ui-control flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-[11px] font-medium hover:text-[var(--text-primary)]"
+          className="ui-control flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-[11px] font-medium uppercase tracking-[0.04em] hover:text-[var(--text-primary)]"
         >
           <ChevronRight
             size={12}
@@ -53,7 +53,7 @@ export function CollapsibleSection({
       </div>
 
       <div hidden={!isOpen} className="overflow-hidden">
-        <div className="flex flex-col gap-2 px-3 pb-3">{children}</div>
+        <div className="flex flex-col gap-2 px-3.5 pb-3">{children}</div>
       </div>
     </section>
   );
