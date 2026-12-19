@@ -1,3 +1,5 @@
+import { memo } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import type { ActiveTool } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
 
@@ -69,14 +71,29 @@ interface StatusBarProps {
   floatFboActive: boolean;
 }
 
-export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
-  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
-  const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const isToolDrafting = useAppStore((s) => s.ephemeral.isToolDrafting ?? false);
+function CursorCoordsReadout() {
   const cursorTilePos = useAppStore((s) => s.ephemeral.cursorTilePos);
-  const tileWidth = useAppStore((s) => s.doc.tileWidth);
-  const tileHeight = useAppStore((s) => s.doc.tileHeight);
-  const nodeCount = useAppStore((s) => Object.keys(s.doc.nodes).length);
+  if (!cursorTilePos) return null;
+  return (
+    <span style={{ fontFamily: 'var(--font-mono)' }} className="text-[11px]">
+      X: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.x.toFixed(1)}</span>{' '}
+      Y: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.y.toFixed(1)}</span>
+    </span>
+  );
+}
+
+export const StatusBar = memo(function StatusBar({ fps, floatFboActive }: StatusBarProps) {
+  const { workspaceMode, activeTool, isToolDrafting, tileWidth, tileHeight, nodeCount } =
+    useAppStore(
+      useShallow((s) => ({
+        workspaceMode: s.viewport.workspaceMode,
+        activeTool: s.viewport.activeTool,
+        isToolDrafting: s.ephemeral.isToolDrafting ?? false,
+        tileWidth: s.doc.tileWidth,
+        tileHeight: s.doc.tileHeight,
+        nodeCount: Object.keys(s.doc.nodes).length,
+      })),
+    );
 
   const hints: ShortcutHint[] =
     workspaceMode === '3d-lookdev'
@@ -141,12 +158,7 @@ export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
       </div>
 
       <div className="tabular-nums ml-4 flex shrink-0 items-center gap-3">
-        {cursorTilePos && (
-          <span style={{ fontFamily: 'var(--font-mono)' }} className="text-[11px]">
-            X: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.x.toFixed(1)}</span>{' '}
-            Y: <span style={{ color: 'var(--text-primary)' }}>{cursorTilePos.y.toFixed(1)}</span>
-          </span>
-        )}
+        <CursorCoordsReadout />
         <span>
           {tileWidth}×{tileHeight}
         </span>
@@ -157,4 +169,4 @@ export function StatusBar({ fps, floatFboActive }: StatusBarProps) {
       </div>
     </footer>
   );
-}
+});

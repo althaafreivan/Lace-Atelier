@@ -1,0 +1,107 @@
+# BACKLOG V8 — Fluid Canvas-First UI, GPU Spring Motion, Anti-Lag Rendering, Contextual Interaction & Freeform Seed Generative Engine
+
+Acuan spesifikasi: [`SPEC_V8_FLUID_UI_PERF_AND_GENERATIVE_SEED.md`](SPEC_V8_FLUID_UI_PERF_AND_GENERATIVE_SEED.md)  
+Baseline V7: `BACKLOG_V7.md` (29 test files / 126 tests passing)
+
+---
+
+## FASE 1: Anti-Lag Rendering Engine & Dual-Canvas Separation
+
+### 1.1 Arsitektur 3-Layer Terisolasi (Compositor Separation)
+- [x] Pisahkan stack viewport menjadi 3 lapisan independen dengan `contain: layout paint style` dan `translateZ(0)`:
+  - **Layer 0 — Pattern Canvas Layer** (`<canvas data-layer="pattern">`, `isolation: isolate`): hanya merender pola utama (`SemanticCompositor`: `Fond` → `Motif` → `Hole`, tiling, `seamOffset50`, atau Botanical preview bitmap).
+  - **Layer 1 — Interactive Overlay Canvas Layer** (`<canvas data-layer="overlay">`, `pointer-events: none`): seleksi, Bezier handles, guides, ghost grid, marquee, hover, `Offset 50%` crosshair, phantom cursors, dan telemetri.
+  - **Layer 2 — Fluid UI Chrome Layer** (`<div data-layer="ui-chrome">`, `pointer-events: none` di container; `auto` di tiap pill/sheet).
+
+### 1.2 Canonical Tile Bitmap Cache, LRU Symbol Cache, & Zoom Settle (`src/engine/renderer/tileCache.ts`)
+- [x] Buat `src/engine/renderer/tileCache.ts`:
+  - `TileBitmapCache` dengan hash/revision key (`docRevision`, `tileWidth`, `tileHeight`, `patternDomain`, `symmetryMode`, `seamOffset50`, `zoomBucket`, `previewQuality`) dan batas `maxEdge <= 2048 px`.
+  - Fast-path pan & zoom via GPU `drawImage` blit berulang (tanpa memanggil ulang `SemanticCompositor`).
+  - `ZoomSettleScheduler` dengan debounce `140 ms` untuk crisp settle re-rasterization saat zoom bucket berubah.
+  - Interactive Drag Proxy Mode (`previewQuality: 'interactive-proxy'`, 1× scale selama drag transaksi aktif dan kembali tajam saat `pointerup`).
+  - `sanitizeCameraForBlit` & `computeSafeBlitMatrix` (zero `NaN` guarantee).
+- [x] Integrasikan `SymbolBitmapLRUCache` (`<= 64 entries / 48 MB`, scale buckets `0.5× / 1× / 2×`) ke `SemanticCompositor`.
+
+### 1.3 Zero Layout Thrashing, Selector Isolation, & Non-Blocking Botanical Pipeline
+- [x] Ganti `getBoundingClientRect()` di hot-path pointer/wheel/rAF (`viewport2d.ts`, `CanvasRulers.tsx`, `BotanicalStudioDrawer.tsx`, `AppShell.tsx` split drag) dengan `ResizeObserver` ter-cache.
+- [x] Buat `src/ui/Viewport2DHost.tsx` (`React.memo` + `forwardRef`) dengan langganan imperatif `useAppStore.subscribe` sehingga hover/pan/UI toggle tidak memicu re-render Pattern Canvas maupun React tree.
+- [x] Audit & optimalkan selector `useAppStore` (`useShallow` / granular selectors) di `AppShell.tsx`, `CanvasMiniBar.tsx`, `FloatingContextBar.tsx`, `LayerPanel.tsx`, `ContextInspector.tsx`, dan `StatusBar.tsx`.
+- [x] Pastikan `botanicalWorker.ts` / `botanicalWorkerClient.ts` menerapkan *latest-wins* + `rAF` throttle (maksimal 1 job in-flight) + `createImageBitmap` preview blit dengan `.close()` anti-leak.
+- [x] Guard `setCursorTilePos` dan tambahkan `setHoveredNodeId` di `useAppStore.ts`.
+
+### 1.4 Verifikasi Fase 1
+- [x] Unit test `src/engine/__tests__/tileCacheAndPerf.test.ts` (6 tests passing).
+- [x] Ban-list hygiene scan `0` hits (`@ts-ignore`, `@ts-expect-error`, `as any`, `<input type="range"`, `type="number"`, `bg-slate-`, `Math.random(`, `console.log(`, empty `catch {}`).
+- [x] Lulus `npx tsc --noEmit` (`exit code 0`), `npm test` (30 test files / 132 tests passing; 4 test sensitif CPU `tileCacheAndPerf`, `v4ProFix`, `laceShui`, `v7PresetsAndBudget` lulus 25/25 dengan `--maxWorkers=1`), dan `npm run build` (`exit code 0`, 1.34s).
+- [x] Commit: `feat(v8-phase1): separate pattern and overlay canvas layers with tile and symbol bitmap caches`.
+
+---
+
+## FASE 2: Focus Scope Manager, Scoped Shortcuts, & Universal Context Menu
+
+### 2.1 Browser Interaction Lockdown & Focus Scope Machine
+- [ ] Terapkan CSS workspace lockdown di `src/ui/tokens.css` (`user-select: none`, `overscroll-behavior: none`, `overflow: hidden`, `touch-action: none` di kanvas, re-enable `user-select: text` khusus input/textarea/selectable).
+- [ ] Bangun `src/engine/input/focusScope.ts` (`'canvas-2d' | 'layers' | 'studio-preview' | 'viewport-3d' | 'text-input' | 'modal' | 'context-menu'`).
+- [ ] Bangun `src/engine/input/shortcutManager.ts` (capture-phase global router dengan `preventDefault()` dan bypass penuh saat `'text-input'`).
+- [ ] Intercept `wheel` dengan `{ passive: false }` saat `ctrlKey || metaKey` pada root workspace.
+
+### 2.2 Matriks Shortcut Wajib (Cross-Platform `Ctrl` / `Cmd`)
+- [ ] Implementasikan `Ctrl/Cmd+A`, `Shift+A`, `C/X/V`, `D`, `G`/`Shift+G`, `Delete`/`Backspace`, `Arrow`/`Shift+Arrow`, `]`/`[`, `Z`/`Shift+Z`/`Y`, `Space+Drag`, `0`/`1`, `O`/`H`/`G`, `R`, `Esc` bertingkat, dan `?` cheat-sheet.
+
+### 2.3 Universal Spring Context Menu System & Micro-Interactions
+- [ ] Bangun `src/ui/chrome/ContextMenuHost.tsx` dengan spring enter/exit, collision clamping, submenu hover intent `160 ms`, navigasi keyboard, dan ikon monoline 14px.
+- [ ] Context menu untuk: Canvas kosong, Node/Multi-selection, Layer row, Lace Studio viewport, Botanical Studio viewport, dan 3D viewport.
+- [ ] Tambah rubber-band bounds clamp, inline rename layer, dan Floating Toast Pill non-intrusif.
+- [ ] Unit test `src/engine/__tests__/focusScopeAndShortcuts.test.ts`.
+
+---
+
+## FASE 3: GPU-Only Spring Physics Motion System & Controlled Vibrancy Tokens
+
+### 3.1 Analytical Spring Engine (`src/ui/motion/spring.ts`)
+- [ ] Implementasikan damped harmonic oscillator analitis (underdamped, critically damped, overdamped, `dt <= 0.064s`, velocity-preserving retargeting).
+- [ ] Sediakan preset `SPRING_SNAPPY`, `SPRING_FLUID`, `SPRING_GENTLE`, `SPRING_DETENT`, dan `SPRING_SHEET`.
+
+### 3.2 Direct-DOM Motion Primitives (`src/ui/motion/`)
+- [ ] Bangun `motionDriver.ts` (single centralized `rAF` loop, auto-idle, direct `ref.style.transform`/`opacity`, dynamic `will-change`).
+- [ ] Bangun `SharedPillIndicator.tsx` (FLIP `translate3d` + `scale`).
+- [ ] Bangun `SpringPresence.tsx` (mount/unmount dengan exit `pointer-events: none` & `aria-hidden="true"`).
+- [ ] Tambahkan `useReducedMotion()` dan bersihkan konflik CSS `transition` vs JS spring.
+
+### 3.3 Borderless Elevation & Controlled Backdrop Blur (`src/ui/tokens.css`, `vibrancy.ts`)
+- [ ] Perbarui palet netral tinted-charcoal, soft shadow, inset specular hairline (Zero Hard Border Ban).
+- [ ] Terapkan budget `.glass-surface` maks 4 permukaan terluar bersamaan + auto-degrade guard `> 28 ms`.
+- [ ] Unit test `src/engine/__tests__/springMotion.test.ts`.
+
+---
+
+## FASE 4: Canvas-First Fluid UI Redesign & Unified Hero Viewport
+
+### 4.1 Tata Letak Spatial Baru
+- [ ] Tata ulang `AppShell.tsx` menjadi detached floating sheets (margin `12 px`, rounded `18–22 px`, zero hard borders, `>= 88–92%` area kanvas bersih saat idle).
+- [ ] Top capsule bars: File/Undo/Redo popover (`HistoryDebugBar` ringkas), Center Mode Switcher (`Canvas | Lace | Botanical | 3D`), Export & Toggle right.
+
+### 4.2 Floating Bottom Tool Dock (`src/ui/chrome/FloatingDock.tsx`)
+- [ ] Gantikan `ToolbarLeft.tsx` dengan `FloatingDock.tsx` (6 slot kontekstual per mode: `Canvas`, `Lace Studio`, `Botanical Studio`).
+
+### 4.3 Unified Hero Viewport Sharing & DKV Cleanup
+- [ ] Hapus thumbnail preview sempit di `LaceShuiDrawer.tsx` & `BotanicalStudioDrawer.tsx`; tampilkan live tiled preview & Botanical Split-Wipe (`clip-path`) resolusi penuh di Hero Viewport.
+- [ ] Terapkan tipografi `tabular-nums`, hierarki skala, dan progressive disclosure di `ContextInspector.tsx`.
+
+---
+
+## FASE 5: Freeform Seed-Driven Generative Lace Engine & Verification
+
+### 5.1 Modular Genome & Species Generator (`src/engine/procedural/freeform/`)
+- [ ] Buat `genome.ts` (7 independent gene streams via `prng.ts` `fork(salt)`, `Lock`/`Roll` per gen, shareable DNA code encode/decode).
+- [ ] Buat `motifGenome.ts` (parametric floral, leaf/foliage, geometric/medallion, ornamental scroll).
+
+### 5.2 Composition Grammars & Taste Scorer
+- [ ] Buat `freeformTrim1d.ts` (frieze symmetry, rhythm periodicity, heading rail, zone budget, C1 periodic edge + picots).
+- [ ] Buat `freeformPattern2d.ts` (`wall-p1/p2mm/p4m/halfdrop`, 5 makro struktur, `groundNetGen.ts`, Auto-Knockout, `symbolDefs` instancing `< 7,500` anchor).
+- [ ] Buat `tasteScorer.ts` (coverage, hierarchy variance, seam & margin check, connectivity, rejection sampling maks 6 percobaan).
+
+### 5.3 Integrasi UI, Tests, & Live Playwright Audit
+- [ ] Integrasikan tab `Freeform Seed | Curated Presets`, 7 DNA Genome Chips (`Lock`/`Roll`), dan `Bake to Editable Layers` di Lace Studio.
+- [ ] Unit tests `src/engine/__tests__/freeformGenerator.test.ts` & `src/engine/__tests__/uiHygieneV8.test.ts`.
+- [ ] Live Playwright Audit (`1440×900`, `1280×720`, `1024×768`): Ctrl+A scoping, Context Menu, Canvas-First Hero Viewport, Anti-Lag & Vibrancy.

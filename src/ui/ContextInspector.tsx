@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   AlignCenterHorizontal,
   AlignCenterVertical,
@@ -159,42 +160,78 @@ const STYLE_QUICK_PRESETS: ReadonlyArray<{
   },
 ];
 
-export function ContextInspector() {
-  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
-  const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
-  const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
-  const doc = useAppStore((s) => s.doc);
-  const showGrid = useAppStore((s) => s.viewport.showGrid);
-  const snapEnabled = useAppStore((s) => s.viewport.snapConfig.enabled);
-  const smartAxes = useAppStore((s) => s.viewport.snapConfig.snapToAxes);
+export const ContextInspector = memo(function ContextInspector() {
+  const {
+    workspaceMode,
+    activeTool,
+    selectedIds,
+    selectedAnchorIds,
+    doc,
+    showGrid,
+    snapEnabled,
+    smartAxes,
+    beginHistoryScrub,
+    commitHistoryScrub,
+    cancelHistoryScrub,
+    setTileSize,
+    setSymmetryMode,
+    updateSymmetry,
+    setShowGrid,
+    updateSnapConfig,
+    updateSelectedStyle,
+    updateSelectedTransform,
+    updateSelectedDimensions,
+    updateSelectedAnchorPos,
+    updateSelectedAnchorHandleMode,
+    healDeleteSelectedAnchors,
+    setNodeBooleanOp,
+    offsetSelectedPath,
+    expandSelectedOutlineToPath,
+    setSelectedTaperPreset,
+    setSelectedCornerRadius,
+    flattenSelectedBoolean,
+    flipSelectedNodes,
+    updateSelectedSemantics,
+    alignSelectedNodes,
+    distributeSelectedNodes,
+  } = useAppStore(
+    useShallow((s) => ({
+      workspaceMode: s.viewport.workspaceMode,
+      activeTool: s.viewport.activeTool,
+      selectedIds: s.ephemeral.selectedIds,
+      selectedAnchorIds: s.ephemeral.selectedAnchorIds,
+      doc: s.doc,
+      showGrid: s.viewport.showGrid,
+      snapEnabled: s.viewport.snapConfig.enabled,
+      smartAxes: s.viewport.snapConfig.snapToAxes,
+      beginHistoryScrub: s.beginHistoryScrub,
+      commitHistoryScrub: s.commitHistoryScrub,
+      cancelHistoryScrub: s.cancelHistoryScrub,
+      setTileSize: s.setTileSize,
+      setSymmetryMode: s.setSymmetryMode,
+      updateSymmetry: s.updateSymmetry,
+      setShowGrid: s.setShowGrid,
+      updateSnapConfig: s.updateSnapConfig,
+      updateSelectedStyle: s.updateSelectedStyle,
+      updateSelectedTransform: s.updateSelectedTransform,
+      updateSelectedDimensions: s.updateSelectedDimensions,
+      updateSelectedAnchorPos: s.updateSelectedAnchorPos,
+      updateSelectedAnchorHandleMode: s.updateSelectedAnchorHandleMode,
+      healDeleteSelectedAnchors: s.healDeleteSelectedAnchors,
+      setNodeBooleanOp: s.setNodeBooleanOp,
+      offsetSelectedPath: s.offsetSelectedPath,
+      expandSelectedOutlineToPath: s.expandSelectedOutlineToPath,
+      setSelectedTaperPreset: s.setSelectedTaperPreset,
+      setSelectedCornerRadius: s.setSelectedCornerRadius,
+      flattenSelectedBoolean: s.flattenSelectedBoolean,
+      flipSelectedNodes: s.flipSelectedNodes,
+      updateSelectedSemantics: s.updateSelectedSemantics,
+      alignSelectedNodes: s.alignSelectedNodes,
+      distributeSelectedNodes: s.distributeSelectedNodes,
+    })),
+  );
 
   const [splitTab, setSplitTab] = useState<'selection' | 'lookdev'>('selection');
-
-  const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
-  const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
-  const cancelHistoryScrub = useAppStore((s) => s.cancelHistoryScrub);
-  const setTileSize = useAppStore((s) => s.setTileSize);
-  const setSymmetryMode = useAppStore((s) => s.setSymmetryMode);
-  const updateSymmetry = useAppStore((s) => s.updateSymmetry);
-  const setShowGrid = useAppStore((s) => s.setShowGrid);
-  const updateSnapConfig = useAppStore((s) => s.updateSnapConfig);
-  const updateSelectedStyle = useAppStore((s) => s.updateSelectedStyle);
-  const updateSelectedTransform = useAppStore((s) => s.updateSelectedTransform);
-  const updateSelectedDimensions = useAppStore((s) => s.updateSelectedDimensions);
-  const updateSelectedAnchorPos = useAppStore((s) => s.updateSelectedAnchorPos);
-  const updateSelectedAnchorHandleMode = useAppStore((s) => s.updateSelectedAnchorHandleMode);
-  const healDeleteSelectedAnchors = useAppStore((s) => s.healDeleteSelectedAnchors);
-  const setNodeBooleanOp = useAppStore((s) => s.setNodeBooleanOp);
-  const offsetSelectedPath = useAppStore((s) => s.offsetSelectedPath);
-  const expandSelectedOutlineToPath = useAppStore((s) => s.expandSelectedOutlineToPath);
-  const setSelectedTaperPreset = useAppStore((s) => s.setSelectedTaperPreset);
-  const setSelectedCornerRadius = useAppStore((s) => s.setSelectedCornerRadius);
-  const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
-  const flipSelectedNodes = useAppStore((s) => s.flipSelectedNodes);
-  const updateSelectedSemantics = useAppStore((s) => s.updateSelectedSemantics);
-  const alignSelectedNodes = useAppStore((s) => s.alignSelectedNodes);
-  const distributeSelectedNodes = useAppStore((s) => s.distributeSelectedNodes);
 
   if (workspaceMode === '3d-lookdev') {
     return (
@@ -1292,4 +1329,4 @@ export function ContextInspector() {
       {showLookDevInSplit ? <PBRSkirtInspector /> : render2DContext()}
     </aside>
   );
-}
+});

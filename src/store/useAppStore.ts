@@ -169,6 +169,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   setSelectedIds: (ids: NodeId[]) => void;
   setSelectedAnchorIds: (ids: string[]) => void;
   setCursorTilePos: (pos: Vec2 | null) => void;
+  setHoveredNodeId: (id: NodeId | null) => void;
   setMarqueeRect: (rect: { x: number; y: number; width: number; height: number } | null) => void;
   setSnapGuides: (guides: SnapGuide[]) => void;
   setToolDrafting: (isDrafting: boolean) => void;
@@ -948,10 +949,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   setCursorTilePos: (pos) => {
+    const prev = get().ephemeral.cursorTilePos;
+    if (prev === null && pos === null) return;
     set((state) => ({
       ephemeral: {
         ...state.ephemeral,
         cursorTilePos: pos,
+      },
+    }));
+  },
+
+  setHoveredNodeId: (id) => {
+    if (get().ephemeral.hoveredNodeId === id) return;
+    set((state) => ({
+      ephemeral: {
+        ...state.ephemeral,
+        hoveredNodeId: id,
       },
     }));
   },

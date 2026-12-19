@@ -31,11 +31,18 @@ import {
   traceSubPath,
   type StyledDrawOptions,
 } from './styledPathRenderer';
+import {
+  quantizeSymbolScaleBucket,
+  SYMBOL_CACHE_MAX_BYTES,
+  SYMBOL_CACHE_MAX_ENTRIES,
+  SymbolBitmapLRUCache,
+  type SymbolCacheStats,
+} from './tileCache';
 import type { SubPathData } from '../geometry/bezierMath';
 
 export interface CompositorBuffer {
   canvas: CanvasImageSource;
-  ctx: CanvasRenderingContext2D;
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   width: number;
   height: number;
   resize: (width: number, height: number) => void;
@@ -132,13 +139,22 @@ export class SemanticCompositor {
   private motifColorBuf: CompositorBuffer | null = null;
   private fondMaskBuf: CompositorBuffer | null = null;
   private motifMaskBuf: CompositorBuffer | null = null;
-  private readonly symbolBitmapCache = new Map<
-    string,
-    { buf: CompositorBuffer; minX: number; minY: number; scale: number }
-  >();
+  private readonly symbolBitmapCache = new SymbolBitmapLRUCache<CompositorBuffer>(
+    SYMBOL_CACHE_MAX_ENTRIES,
+    SYMBOL_CACHE_MAX_BYTES,
+  );
+  private currentTileScale = 1;
 
   constructor(createBuffer: BufferFactory = defaultBrowserBufferFactory) {
     this.makeBuffer = createBuffer;
+  }
+
+  public getSymbolCacheStats(): SymbolCacheStats {
+    return this.symbolBitmapCache.getStats();
+  }
+
+  public clearSymbolCache(): void {
+    this.symbolBitmapCache.clear();
   }
 
   private ensureBuffers(width: number, height: number, includeMask: boolean): void {
@@ -364,7 +380,7 @@ export class SemanticCompositor {
   }
 
   private drawItemVisual(
-    ctx: CanvasRenderingContext2D,
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
     item: SemanticDrawItem,
     isMask: boolean,
     compositeOp: GlobalCompositeOperation,
@@ -406,43 +422,48 @@ export class SemanticCompositor {
         const canUseBitmapCache =
           Boolean(item.symbolCacheKey && item.symbolLocalBBox) &&
           compositeOp === 'source-over' &&
-          item.subPaths.length >= 16 &&
+          item.subPaths.length >= 4 &&
           maxScale > 0.05 &&
-          maxScale <= 2.5;
+          maxScale <= 4.0;
 
         if (canUseBitmapCache && item.symbolCacheKey && item.symbolLocalBBox) {
-          const fullKey = `${isMask ? 'm' : 'c'}|${item.symbolCacheKey}`;
+          const effectiveScale = maxScale * this.currentTileScale;
+          const scaleBucket = quantizeSymbolScaleBucket(effectiveScale);
+          const fullKey = `${isMask ? 'm' : 'c'}|${scaleBucket}|${item.symbolCacheKey}`;
           let entry = this.symbolBitmapCache.get(fullKey);
           const pad = 4;
           const minX = item.symbolLocalBBox.minX - pad;
           const minY = item.symbolLocalBBox.minY - pad;
           const worldW = Math.max(1, item.symbolLocalBBox.maxX - item.symbolLocalBBox.minX + pad * 2);
           const worldH = Math.max(1, item.symbolLocalBBox.maxY - item.symbolLocalBBox.minY + pad * 2);
-          const cacheScale = 1.5;
-          const bmpW = Math.ceil(worldW * cacheScale);
-          const bmpH = Math.ceil(worldH * cacheScale);
+          const bmpW = Math.max(1, Math.ceil(worldW * scaleBucket));
+          const bmpH = Math.max(1, Math.ceil(worldH * scaleBucket));
 
           if (!entry && bmpW <= 1024 && bmpH <= 1024) {
-            if (this.symbolBitmapCache.size >= 32) {
-              const oldest = this.symbolBitmapCache.keys().next().value;
-              if (oldest !== undefined) this.symbolBitmapCache.delete(oldest);
-            }
             const buf = this.makeBuffer(bmpW, bmpH);
             const bCtx = buf.ctx;
             bCtx.save();
             bCtx.setTransform(1, 0, 0, 1, 0, 0);
             bCtx.clearRect(0, 0, bmpW, bmpH);
-            bCtx.scale(cacheScale, cacheScale);
+            bCtx.scale(scaleBucket, scaleBucket);
             bCtx.translate(-minX, -minY);
-            drawStyledSubPaths(bCtx, item.subPaths, {
+            drawStyledSubPaths(bCtx as CanvasRenderingContext2D, item.subPaths, {
               ...item.styleOpts,
               fillColor,
               strokeColor,
               isMask,
             });
             bCtx.restore();
-            entry = { buf, minX, minY, scale: cacheScale };
-            this.symbolBitmapCache.set(fullKey, entry);
+            const candidate = {
+              buf,
+              minX,
+              minY,
+              scale: scaleBucket,
+              bytes: bmpW * bmpH * 4,
+            };
+            if (this.symbolBitmapCache.set(fullKey, candidate)) {
+              entry = candidate;
+            }
           }
 
           if (entry) {
@@ -458,7 +479,7 @@ export class SemanticCompositor {
           }
         }
 
-        drawStyledSubPaths(ctx, item.subPaths, {
+        drawStyledSubPaths(ctx as CanvasRenderingContext2D, item.subPaths, {
           ...item.styleOpts,
           fillColor,
           strokeColor,
@@ -470,7 +491,7 @@ export class SemanticCompositor {
   }
 
   private drawItemKnockoutSilhouette(
-    ctx: CanvasRenderingContext2D,
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
     item: SemanticDrawItem,
   ): void {
     const sw = item.styleOpts.strokeEnabled ? item.styleOpts.strokeWidth : 0;
@@ -558,7 +579,7 @@ export class SemanticCompositor {
   }
 
   private drawHolePunch(
-    ctx: CanvasRenderingContext2D,
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
     item: SemanticDrawItem,
   ): void {
     const sw = item.styleOpts.strokeEnabled ? item.styleOpts.strokeWidth : 0;
@@ -612,7 +633,7 @@ export class SemanticCompositor {
   }
 
   private drawHoleEyeletBorder(
-    ctx: CanvasRenderingContext2D,
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
     item: SemanticDrawItem,
     isMask: boolean,
   ): void {
@@ -625,7 +646,7 @@ export class SemanticCompositor {
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.transform(mat[0], mat[1], mat[2], mat[3], mat[4], mat[5]);
-      drawStyledSubPaths(ctx, closedPaths, {
+      drawStyledSubPaths(ctx as CanvasRenderingContext2D, closedPaths, {
         ...item.styleOpts,
         booleanOp: 'add',
         fillEnabled: false,
@@ -644,8 +665,8 @@ export class SemanticCompositor {
    */
   public renderTile(params: {
     doc: DocumentState;
-    targetColorCtx: CanvasRenderingContext2D;
-    targetMaskCtx?: CanvasRenderingContext2D | null;
+    targetColorCtx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+    targetMaskCtx?: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
     bufferWidth: number;
     bufferHeight: number;
     shiftOffsets?: Array<{ x: number; y: number }>;
@@ -682,6 +703,7 @@ export class SemanticCompositor {
 
     const scaleX = bufferWidth / Math.max(1, doc.tileWidth);
     const scaleY = bufferHeight / Math.max(1, doc.tileHeight);
+    this.currentTileScale = Math.max(scaleX, scaleY);
     fondC.save();
     fondC.scale(scaleX, scaleY);
     motifC.save();

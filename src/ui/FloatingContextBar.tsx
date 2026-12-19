@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   AlignCenterHorizontal,
   Combine,
@@ -7,23 +8,35 @@ import {
   MinusCircle,
   Trash2,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/useAppStore';
 
-export function FloatingContextBar() {
-  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
-  const nodes = useAppStore((s) => s.doc.nodes);
-
-  const toggleSelectedSubtract = useAppStore((s) => s.toggleSelectedSubtract);
-  const duplicateSelectedNodes = useAppStore((s) => s.duplicateSelectedNodes);
-  const flipSelectedNodes = useAppStore((s) => s.flipSelectedNodes);
-  const alignSelectedCenter = useAppStore((s) => s.alignSelectedCenter);
-  const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
-  const deleteSelectedNodes = useAppStore((s) => s.deleteSelectedNodes);
+export const FloatingContextBar = memo(function FloatingContextBar() {
+  const {
+    workspaceMode,
+    selectedIds,
+    isSubtract,
+    toggleSelectedSubtract,
+    duplicateSelectedNodes,
+    flipSelectedNodes,
+    alignSelectedCenter,
+    flattenSelectedBoolean,
+    deleteSelectedNodes,
+  } = useAppStore(
+    useShallow((s) => ({
+      workspaceMode: s.viewport.workspaceMode,
+      selectedIds: s.ephemeral.selectedIds,
+      isSubtract: s.ephemeral.selectedIds.some((id) => s.doc.nodes[id]?.booleanOp === 'subtract'),
+      toggleSelectedSubtract: s.toggleSelectedSubtract,
+      duplicateSelectedNodes: s.duplicateSelectedNodes,
+      flipSelectedNodes: s.flipSelectedNodes,
+      alignSelectedCenter: s.alignSelectedCenter,
+      flattenSelectedBoolean: s.flattenSelectedBoolean,
+      deleteSelectedNodes: s.deleteSelectedNodes,
+    })),
+  );
 
   if (workspaceMode === '3d-lookdev' || selectedIds.length === 0) return null;
-
-  const isSubtract = selectedIds.some((id) => nodes[id]?.booleanOp === 'subtract');
 
   return (
     <div
@@ -34,7 +47,7 @@ export function FloatingContextBar() {
         border: '1px solid var(--border-default)',
         borderRadius: 'var(--radius-md)',
       }}
-      className="ui-popover absolute left-1/2 flex -translate-x-1/2 items-center gap-1 px-1.5 py-1 text-[11px]"
+      className="ui-popover pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center gap-1 px-1.5 py-1 text-[11px]"
     >
       <button
         type="button"
@@ -121,4 +134,4 @@ export function FloatingContextBar() {
       </button>
     </div>
   );
-}
+});

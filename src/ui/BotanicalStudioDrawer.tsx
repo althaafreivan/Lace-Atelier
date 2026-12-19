@@ -164,8 +164,34 @@ export function BotanicalStudioDrawer() {
   const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewRectRef = useRef({ left: 0, top: 0, width: 0, height: 0 });
+  const activePreviewBitmapRef = useRef<ImageBitmap | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const paintingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const canvas = previewCanvasRef.current;
+    if (!canvas) return;
+    const measure = () => {
+      const r = canvas.getBoundingClientRect();
+      previewRectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(canvas);
+    return () => {
+      ro.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (activePreviewBitmapRef.current) {
+        activePreviewBitmapRef.current.close();
+        activePreviewBitmapRef.current = null;
+      }
+    };
+  }, []);
 
   const runExtraction = useCallback(
     async (
@@ -241,8 +267,36 @@ export function BotanicalStudioDrawer() {
 
     const rw = workerResult.width;
     const rh = workerResult.height;
+
+    // Fast-path: blit off-thread ImageBitmap directly when available
+    if (workerResult.previewBitmap) {
+      if (
+        activePreviewBitmapRef.current &&
+        activePreviewBitmapRef.current !== workerResult.previewBitmap
+      ) {
+        activePreviewBitmapRef.current.close();
+      }
+      activePreviewBitmapRef.current = workerResult.previewBitmap;
+      ctx.drawImage(workerResult.previewBitmap, 0, 0, w, h);
+      return;
+    }
+
     const colorBytes = new Uint8ClampedArray(workerResult.colorBuffer.slice(0));
     if (colorBytes.byteLength !== rw * rh * 4) return;
+    let cancelled = false;
+    if (typeof createImageBitmap === 'function') {
+      void createImageBitmap(new ImageData(colorBytes, rw, rh)).then((bmp) => {
+        if (cancelled) {
+          bmp.close();
+          return;
+        }
+        ctx.drawImage(bmp, 0, 0, w, h);
+        bmp.close();
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
     const tmp = document.createElement('canvas');
     tmp.width = rw;
     tmp.height = rh;
@@ -281,9 +335,7 @@ export function BotanicalStudioDrawer() {
 
   const paintAtPointer = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (brushMode === 'view') return;
-    const canvas = previewCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    const rect = previewRectRef.current;
     if (rect.width <= 0 || rect.height <= 0) return;
     const x = ((e.clientX - rect.left) / rect.width) * sourceImage.width;
     const y = ((e.clientY - rect.top) / rect.height) * sourceImage.height;
@@ -537,6 +589,8 @@ export function BotanicalStudioDrawer() {
               data-testid="botanical-preview-canvas"
               onPointerDown={(e) => {
                 if (brushMode === 'view') return;
+                const r = e.currentTarget.getBoundingClientRect();
+                previewRectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
                 paintingRef.current = true;
                 e.currentTarget.setPointerCapture(e.pointerId);
                 paintAtPointer(e);

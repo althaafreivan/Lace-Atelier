@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Columns2, Maximize2, Minimize2, Move } from 'lucide-react';
-import { Viewport2D } from '../engine/renderer/viewport2d';
+import { useShallow } from 'zustand/react/shallow';
 import {
   copySelectionToSystemClipboard,
   LACE_CLIPBOARD_MIME,
@@ -20,21 +20,19 @@ import { PBRPipeline, type PBRTransferCanvases } from '../gpu/pbrPipeline';
 import { documentStore, persistenceManager, useAppStore } from '../store/useAppStore';
 import { SkirtViewport } from '../viewport3d/SkirtViewport';
 import { BotanicalStudioDrawer } from './BotanicalStudioDrawer';
-import { CanvasMiniBar } from './CanvasMiniBar';
 import { CanvasRulers } from './CanvasRulers';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { ContextInspector } from './ContextInspector';
 import { ExportModal } from './ExportModal';
-import { FloatingContextBar } from './FloatingContextBar';
 import { HistoryDebugBar } from './HistoryDebugBar';
 import { LaceShuiDrawer } from './LaceShuiDrawer';
 import { LayerPanel } from './LayerPanel';
 import { StatusBar } from './StatusBar';
 import { ToolbarLeft } from './ToolbarLeft';
+import { Viewport2DHost, type Viewport2DHostHandle } from './Viewport2DHost';
 
 export function AppShell() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const viewportRef = useRef<Viewport2D | null>(null);
+  const viewportHostRef = useRef<Viewport2DHostHandle | null>(null);
   const pbrRef = useRef<PBRPipeline | null>(null);
 
   const [pbrCanvases, setPbrCanvases] = useState<PBRTransferCanvases | null>(null);
@@ -51,25 +49,27 @@ export function AppShell() {
   const [pipOffset, setPipOffset] = useState({ x: 0, y: 0 });
   const workspaceRef = useRef<HTMLElement | null>(null);
 
-  const workspaceMode = useAppStore((s) => s.viewport.workspaceMode);
-  const seamOffset50 = useAppStore((s) => s.viewport.seamOffset50);
-  const showHemLine = useAppStore((s) => s.viewport.showHemLine);
-  const skirtParams = useAppStore((s) => s.viewport.skirtParams);
-  const layerDrawerOpen = useAppStore((s) => s.viewport.layerDrawerOpen);
-  const inspectorOpen = useAppStore((s) => s.viewport.inspectorOpen);
-  const laceShuiOpen = useAppStore((s) => s.laceShuiOpen);
-  const botanicalOpen = useAppStore((s) => s.botanicalOpen);
-  const activeTool = useAppStore((s) => s.viewport.activeTool);
-  const tileWidth = useAppStore((s) => s.doc.tileWidth);
-  const tileHeight = useAppStore((s) => s.doc.tileHeight);
-  const fitRequestNonce = useAppStore((s) => s.fitRequestNonce);
-  const patternDomain = useAppStore((s) => s.doc.patternDomain);
-  const layoutMountedRef = useRef(false);
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
-  const selectedAnchorIds = useAppStore((s) => s.ephemeral.selectedAnchorIds);
-  const showGrid = useAppStore((s) => s.viewport.showGrid);
-  const snapEnabled = useAppStore((s) => s.viewport.snapConfig.enabled);
-  const hydrateRecoveredDocument = useAppStore((s) => s.hydrateRecoveredDocument);
+  const {
+    workspaceMode,
+    layerDrawerOpen,
+    inspectorOpen,
+    laceShuiOpen,
+    botanicalOpen,
+    displayMode,
+    setSkirtDisplayMode,
+    hydrateRecoveredDocument,
+  } = useAppStore(
+    useShallow((s) => ({
+      workspaceMode: s.viewport.workspaceMode,
+      layerDrawerOpen: s.viewport.layerDrawerOpen,
+      inspectorOpen: s.viewport.inspectorOpen,
+      laceShuiOpen: s.laceShuiOpen,
+      botanicalOpen: s.botanicalOpen,
+      displayMode: s.viewport.skirtParams.displayMode ?? 'ruffle-petticoat',
+      setSkirtDisplayMode: s.setSkirtDisplayMode,
+      hydrateRecoveredDocument: s.hydrateRecoveredDocument,
+    })),
+  );
 
   useEffect(() => {
     persistenceManager.start();
@@ -108,99 +108,17 @@ export function AppShell() {
     };
   }, []);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const vp = new Viewport2D(canvas, documentStore, {
-      getCamera: () => useAppStore.getState().viewport.camera2D,
-      setCamera: (cam) => useAppStore.getState().setCamera2D(cam),
-      getActiveTool: () => useAppStore.getState().viewport.activeTool,
-      setActiveTool: (tool) => useAppStore.getState().setActiveTool(tool),
-      getSnapConfig: () => useAppStore.getState().viewport.snapConfig,
-      getShowGrid: () => useAppStore.getState().viewport.showGrid,
-      getSeamOffset50: () => useAppStore.getState().viewport.seamOffset50,
-      getShowHemLine: () => useAppStore.getState().viewport.showHemLine,
-      getSkirtParams: () => useAppStore.getState().viewport.skirtParams,
-      getSelectedIds: () => useAppStore.getState().ephemeral.selectedIds,
-      setSelectedIds: (ids) => useAppStore.getState().setSelectedIds(ids),
-      getSelectedAnchorIds: () => useAppStore.getState().ephemeral.selectedAnchorIds,
-      setSelectedAnchorIds: (ids) => useAppStore.getState().setSelectedAnchorIds(ids),
-      getMarqueeRect: () => useAppStore.getState().ephemeral.marqueeRect,
-      setMarqueeRect: (rect) => useAppStore.getState().setMarqueeRect(rect),
-      getSnapGuides: () => useAppStore.getState().ephemeral.snapGuides,
-      setSnapGuides: (guides) => useAppStore.getState().setSnapGuides(guides),
-      onCursorMove: (pos) => useAppStore.getState().setCursorTilePos(pos),
-      onDropSvg: (svgText, fileName) =>
-        useAppStore.getState().importSvgText(svgText, fileName.replace(/\.svg$/i, '')),
-      onDraftStateChange: (isDrafting) => useAppStore.getState().setToolDrafting(isDrafting),
-    });
-    viewportRef.current = vp;
-    if (window.__LACE_ATELIER__) {
-      window.__LACE_ATELIER__.getPhantomCursors = () => vp.getPhantomCursors();
-    }
-
-    return () => {
-      vp.destroy();
-      viewportRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!layoutMountedRef.current) {
-      layoutMountedRef.current = true;
-      return;
-    }
-    if (workspaceMode === '3d-lookdev') return;
-    let raf2 = 0;
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        viewportRef.current?.fitMasterTile();
-      });
-    });
-    return () => {
-      cancelAnimationFrame(raf1);
-      if (raf2) cancelAnimationFrame(raf2);
-    };
-  }, [
-    laceShuiOpen,
-    layerDrawerOpen,
-    inspectorOpen,
-    workspaceMode,
-    tileWidth,
-    tileHeight,
-    fitRequestNonce,
-    patternDomain,
-  ]);
-
-  useEffect(() => {
-    viewportRef.current?.syncActiveTool(activeTool);
-  }, [activeTool]);
-
-  useEffect(() => {
-    viewportRef.current?.requestRender();
-  }, [
-    selectedIds,
-    selectedAnchorIds,
-    showGrid,
-    snapEnabled,
-    workspaceMode,
-    seamOffset50,
-    showHemLine,
-    skirtParams,
-  ]);
-
   const handleFpsUpdate = useCallback((nextFps: number) => {
     setFps(nextFps);
   }, []);
 
   const handleUndo = useCallback(() => {
-    if (viewportRef.current?.handleToolUndo()) return;
+    if (viewportHostRef.current?.handleToolUndo()) return;
     useAppStore.getState().undo();
   }, []);
 
   const handleRedo = useCallback(() => {
-    if (viewportRef.current?.handleToolRedo()) return;
+    if (viewportHostRef.current?.handleToolRedo()) return;
     useAppStore.getState().redo();
   }, []);
 
@@ -249,7 +167,7 @@ export function AppShell() {
       }
       if (mod && e.key === '0') {
         e.preventDefault();
-        viewportRef.current?.fitMasterTile();
+        viewportHostRef.current?.fitMasterTile();
         return;
       }
       if (mod && e.key.toLowerCase() === 'c') {
@@ -261,7 +179,7 @@ export function AppShell() {
         return;
       }
 
-      if (viewportRef.current?.handleToolKeyDown(e)) {
+      if (viewportHostRef.current?.handleToolKeyDown(e)) {
         e.preventDefault();
         return;
       }
@@ -269,7 +187,7 @@ export function AppShell() {
       if (!mod && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === 'f') {
-          viewportRef.current?.fitMasterTile();
+          viewportHostRef.current?.fitMasterTile();
           return;
         }
         if (k === 'v') useAppStore.getState().setActiveTool('select');
@@ -426,7 +344,7 @@ export function AppShell() {
         category: 'View',
         label: 'Fit Master Tile in 2D Viewport',
         shortcut: 'F / Ctrl+0',
-        run: () => viewportRef.current?.fitMasterTile(),
+        run: () => viewportHostRef.current?.fitMasterTile(),
       },
       {
         id: 'reset-3d-cam',
@@ -453,16 +371,17 @@ export function AppShell() {
   );
 
   const startSplitResize = () => {
+    const el = workspaceRef.current;
+    if (!el) return;
+    const cachedRect = el.getBoundingClientRect();
     const onMove = (e: PointerEvent) => {
-      const el = workspaceRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      const pct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+      const pct = ((e.clientX - cachedRect.left) / Math.max(1, cachedRect.width)) * 100;
       setSplitPct(Math.max(32, Math.min(70, pct)));
     };
     const onUp = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      viewportHostRef.current?.refreshBounds();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -489,8 +408,6 @@ export function AppShell() {
 
   const is2DVisible = workspaceMode !== '3d-lookdev';
   const isPiP = workspaceMode === '2d-design';
-  const displayMode = skirtParams.displayMode ?? 'ruffle-petticoat';
-  const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
   const pipShortLabel =
     displayMode === 'ruffle-petticoat'
       ? 'Tier'
@@ -541,17 +458,7 @@ export function AppShell() {
             }
           >
             <CanvasRulers>
-              <div
-                style={{ backgroundColor: 'var(--bg-well)' }}
-                className="relative h-full w-full overflow-hidden"
-              >
-                <canvas ref={canvasRef} className="block h-full w-full touch-none" />
-                <CanvasMiniBar
-                  onZoom100={() => viewportRef.current?.setZoom100()}
-                  onFitView={() => viewportRef.current?.fitMasterTile()}
-                />
-                <FloatingContextBar />
-              </div>
+              <Viewport2DHost ref={viewportHostRef} />
             </CanvasRulers>
           </div>
 

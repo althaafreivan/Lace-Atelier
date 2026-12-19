@@ -35,6 +35,14 @@ import { StampTool } from '../tools/stampTool';
 import { ToolManager, type ToolPointerEvent } from '../tools/toolFSM';
 import { WidthTool } from '../tools/widthTool';
 import { SemanticCompositor } from './semanticCompositor';
+import {
+  computeZoomBucket,
+  TileBitmapCache,
+  ZOOM_SETTLE_DEBOUNCE_MS,
+  ZoomSettleScheduler,
+  type SymbolCacheStats,
+  type TileCacheStats,
+} from './tileCache';
 
 export const HIT_RADIUS_SCREEN_PX = 9;
 export const MIN_ZOOM = 0.1;
@@ -112,26 +120,42 @@ export interface Viewport2DCallbacks {
   onDraftStateChange?: (isDrafting: boolean) => void;
 }
 
+export interface Viewport2DPerfStats {
+  tileCache: TileCacheStats;
+  symbolCache: SymbolCacheStats;
+  settledZoomBucket: number;
+  isInteractiveDragProxy: boolean;
+}
+
 export class Viewport2D {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
+  private readonly patternCanvas: HTMLCanvasElement;
+  private readonly patternCtx: CanvasRenderingContext2D;
+  private readonly overlayCanvas: HTMLCanvasElement;
+  private readonly overlayCtx: CanvasRenderingContext2D;
   private readonly store: DocumentStore;
   private readonly callbacks: Viewport2DCallbacks;
   private readonly spatialIndex = new SpatialIndex();
   private readonly toolManager: ToolManager;
 
-  private readonly tileBuffer: HTMLCanvasElement;
-  private readonly tileBufferCtx: CanvasRenderingContext2D;
+  private readonly tileCache = new TileBitmapCache();
+  private readonly zoomScheduler = new ZoomSettleScheduler(ZOOM_SETTLE_DEBOUNCE_MS);
   private readonly semanticCompositor = new SemanticCompositor();
 
   private resizeObserver: ResizeObserver | null = null;
   private rafId: number | null = null;
   private unsubscribeStore: (() => void) | null = null;
-  private dirty = true;
+  private patternDirty = true;
+  private overlayDirty = true;
   private hasFittedInitial = false;
+  private settledZoomBucket = 1;
+  private isInteractiveDragProxy = false;
+  private botanicalPreviewBitmap: ImageBitmap | null = null;
+
   private dpr = 1;
   private cssWidth = 800;
   private cssHeight = 600;
+  private cachedLeft = 0;
+  private cachedTop = 0;
 
   private modifiers: ModifierState = createEmptyModifiers();
   private panning = false;
@@ -143,23 +167,25 @@ export class Viewport2D {
   private telemetryScreenPos: Vec2 | null = null;
 
   constructor(
-    canvas: HTMLCanvasElement,
+    patternCanvas: HTMLCanvasElement,
+    overlayCanvas: HTMLCanvasElement,
     store: DocumentStore,
     callbacks: Viewport2DCallbacks,
   ) {
-    this.canvas = canvas;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Failed to acquire 2D canvas context');
+    this.patternCanvas = patternCanvas;
+    this.overlayCanvas = overlayCanvas;
+    const pCtx = patternCanvas.getContext('2d');
+    if (!pCtx) {
+      throw new Error('Failed to acquire 2D pattern canvas context');
     }
-    this.ctx = ctx;
+    const oCtx = overlayCanvas.getContext('2d');
+    if (!oCtx) {
+      throw new Error('Failed to acquire 2D overlay canvas context');
+    }
+    this.patternCtx = pCtx;
+    this.overlayCtx = oCtx;
     this.store = store;
     this.callbacks = callbacks;
-
-    this.tileBuffer = document.createElement('canvas');
-    const tbCtx = this.tileBuffer.getContext('2d');
-    if (!tbCtx) throw new Error('Failed to acquire offscreen tile 2D context');
-    this.tileBufferCtx = tbCtx;
 
     this.toolManager = new ToolManager(
       {
@@ -186,15 +212,15 @@ export class Viewport2D {
         notifyDraftStateChange: (isDrafting) => {
           this.callbacks.onDraftStateChange?.(isDrafting);
         },
-        requestRender: () => this.requestRender(),
+        requestRender: () => this.requestOverlayRender(),
         capturePointer: (pid) => {
-          if (!this.canvas.hasPointerCapture(pid)) {
-            this.canvas.setPointerCapture(pid);
+          if (!this.patternCanvas.hasPointerCapture(pid)) {
+            this.patternCanvas.setPointerCapture(pid);
           }
         },
         releasePointer: (pid) => {
-          if (this.canvas.hasPointerCapture(pid)) {
-            this.canvas.releasePointerCapture(pid);
+          if (this.patternCanvas.hasPointerCapture(pid)) {
+            this.patternCanvas.releasePointerCapture(pid);
           }
         },
       },
@@ -215,7 +241,7 @@ export class Viewport2D {
     );
 
     this.attachEvents();
-    this.updateCanvasSize();
+    this.updateCanvasMetrics();
     if (this.cssWidth > 10 && this.cssHeight > 10) {
       this.fitMasterTile();
       this.hasFittedInitial = true;
@@ -229,6 +255,24 @@ export class Viewport2D {
       }
     });
     this.startLoop();
+  }
+
+  public getPerfStats(): Viewport2DPerfStats {
+    return {
+      tileCache: this.tileCache.getStats(),
+      symbolCache: this.semanticCompositor.getSymbolCacheStats(),
+      settledZoomBucket: this.settledZoomBucket,
+      isInteractiveDragProxy: this.isInteractiveDragProxy,
+    };
+  }
+
+  public setBotanicalPreviewBitmap(bitmap: ImageBitmap | null): void {
+    this.botanicalPreviewBitmap = bitmap;
+    this.patternDirty = true;
+  }
+
+  public refreshBounds(): void {
+    this.updateCanvasMetrics();
   }
 
   public getPhantomCursors(): Vec2[] {
@@ -249,12 +293,12 @@ export class Viewport2D {
 
   private updateCursorStyle(): void {
     if (this.panning) {
-      this.canvas.style.cursor = 'grabbing';
+      this.patternCanvas.style.cursor = 'grabbing';
       return;
     }
     const active = this.callbacks.getActiveTool();
     if (this.modifiers.space) {
-      this.canvas.style.cursor = 'grab';
+      this.patternCanvas.style.cursor = 'grab';
       return;
     }
     if (
@@ -266,14 +310,23 @@ export class Viewport2D {
       active === 'curvature' ||
       active === 'brush'
     ) {
-      this.canvas.style.cursor = 'crosshair';
+      this.patternCanvas.style.cursor = 'crosshair';
       return;
     }
-    this.canvas.style.cursor = 'default';
+    this.patternCanvas.style.cursor = 'default';
+  }
+
+  public requestPatternRender(): void {
+    this.patternDirty = true;
+  }
+
+  public requestOverlayRender(): void {
+    this.overlayDirty = true;
   }
 
   public requestRender(): void {
-    this.dirty = true;
+    this.patternDirty = true;
+    this.overlayDirty = true;
   }
 
   public zoomByFactor(factor: number): void {
@@ -286,6 +339,10 @@ export class Viewport2D {
       panY: center.y - worldCenter.y * nextZoom,
       zoom: nextZoom,
     });
+    this.zoomScheduler.notifyZoom(nextZoom * this.dpr, (bucket) => {
+      this.settledZoomBucket = bucket;
+      this.patternDirty = true;
+    });
     this.requestRender();
   }
 
@@ -294,6 +351,9 @@ export class Viewport2D {
     const panX = (this.cssWidth - doc.tileWidth) * 0.5;
     const panY = (this.cssHeight - doc.tileHeight) * 0.5;
     this.callbacks.setCamera({ panX, panY, zoom: 1 });
+    const nextBucket = computeZoomBucket(this.dpr);
+    this.settledZoomBucket = nextBucket;
+    this.zoomScheduler.setSettledBucket(nextBucket);
     this.requestRender();
   }
 
@@ -308,6 +368,9 @@ export class Viewport2D {
     const panX = (this.cssWidth - doc.tileWidth * zoom) * 0.5;
     const panY = (this.cssHeight - doc.tileHeight * zoom) * 0.5;
     this.callbacks.setCamera({ panX, panY, zoom });
+    const nextBucket = computeZoomBucket(zoom * this.dpr);
+    this.settledZoomBucket = nextBucket;
+    this.zoomScheduler.setSettledBucket(nextBucket);
     this.requestRender();
   }
 
@@ -332,6 +395,7 @@ export class Viewport2D {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    this.zoomScheduler.cancel();
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
     this.resizeObserver?.disconnect();
@@ -339,11 +403,15 @@ export class Viewport2D {
     this.detachEvents();
   }
 
+  private onWindowResize = (): void => {
+    this.updateCanvasMetrics();
+  };
+
   private attachEvents(): void {
     this.resizeObserver = new ResizeObserver(() => {
       const prevW = this.cssWidth;
       const prevH = this.cssHeight;
-      this.updateCanvasSize();
+      this.updateCanvasMetrics();
       if (!this.hasFittedInitial && this.cssWidth > 10 && this.cssHeight > 10) {
         this.fitMasterTile();
         this.hasFittedInitial = true;
@@ -354,67 +422,75 @@ export class Viewport2D {
         }
       }
       if (this.cssWidth > 10 && this.cssHeight > 10) {
-        this.dirty = false;
-        this.render();
+        this.patternDirty = false;
+        this.overlayDirty = false;
+        this.renderPatternLayer();
+        this.renderOverlayLayer();
       } else {
         this.requestRender();
       }
     });
-    if (this.canvas.parentElement) {
-      this.resizeObserver.observe(this.canvas.parentElement);
-    } else {
-      this.resizeObserver.observe(this.canvas);
-    }
+    const hostEl = this.patternCanvas.parentElement?.parentElement ?? this.patternCanvas.parentElement ?? this.patternCanvas;
+    this.resizeObserver.observe(hostEl);
 
-    this.canvas.addEventListener('pointerdown', this.onPointerDown);
-    this.canvas.addEventListener('pointermove', this.onPointerMove);
-    this.canvas.addEventListener('pointerup', this.onPointerUp);
-    this.canvas.addEventListener('pointercancel', this.onPointerCancel);
-    this.canvas.addEventListener('pointerleave', this.onPointerLeave);
-    this.canvas.addEventListener('dblclick', this.onDoubleClick);
-    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
-    this.canvas.addEventListener('contextmenu', this.onContextMenu);
-    this.canvas.addEventListener('dragover', this.onDragOver);
-    this.canvas.addEventListener('drop', this.onDrop);
+    this.patternCanvas.addEventListener('pointerdown', this.onPointerDown);
+    this.patternCanvas.addEventListener('pointermove', this.onPointerMove);
+    this.patternCanvas.addEventListener('pointerup', this.onPointerUp);
+    this.patternCanvas.addEventListener('pointercancel', this.onPointerCancel);
+    this.patternCanvas.addEventListener('pointerleave', this.onPointerLeave);
+    this.patternCanvas.addEventListener('dblclick', this.onDoubleClick);
+    this.patternCanvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.patternCanvas.addEventListener('contextmenu', this.onContextMenu);
+    this.patternCanvas.addEventListener('dragover', this.onDragOver);
+    this.patternCanvas.addEventListener('drop', this.onDrop);
+    window.addEventListener('resize', this.onWindowResize);
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
   }
 
   private detachEvents(): void {
-    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
-    this.canvas.removeEventListener('pointermove', this.onPointerMove);
-    this.canvas.removeEventListener('pointerup', this.onPointerUp);
-    this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
-    this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
-    this.canvas.removeEventListener('dblclick', this.onDoubleClick);
-    this.canvas.removeEventListener('wheel', this.onWheel);
-    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
-    this.canvas.removeEventListener('dragover', this.onDragOver);
-    this.canvas.removeEventListener('drop', this.onDrop);
+    this.patternCanvas.removeEventListener('pointerdown', this.onPointerDown);
+    this.patternCanvas.removeEventListener('pointermove', this.onPointerMove);
+    this.patternCanvas.removeEventListener('pointerup', this.onPointerUp);
+    this.patternCanvas.removeEventListener('pointercancel', this.onPointerCancel);
+    this.patternCanvas.removeEventListener('pointerleave', this.onPointerLeave);
+    this.patternCanvas.removeEventListener('dblclick', this.onDoubleClick);
+    this.patternCanvas.removeEventListener('wheel', this.onWheel);
+    this.patternCanvas.removeEventListener('contextmenu', this.onContextMenu);
+    this.patternCanvas.removeEventListener('dragover', this.onDragOver);
+    this.patternCanvas.removeEventListener('drop', this.onDrop);
+    window.removeEventListener('resize', this.onWindowResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
   }
 
-  private updateCanvasSize(): void {
-    const rect = (this.canvas.parentElement ?? this.canvas).getBoundingClientRect();
+  private updateCanvasMetrics(): void {
+    const rect = (this.patternCanvas.parentElement ?? this.patternCanvas).getBoundingClientRect();
     this.dpr = window.devicePixelRatio || 1;
+    this.cachedLeft = rect.left;
+    this.cachedTop = rect.top;
     this.cssWidth = Math.max(1, Math.floor(rect.width));
     this.cssHeight = Math.max(1, Math.floor(rect.height));
     const pixelW = Math.max(1, Math.floor(this.cssWidth * this.dpr));
     const pixelH = Math.max(1, Math.floor(this.cssHeight * this.dpr));
-    if (this.canvas.width !== pixelW || this.canvas.height !== pixelH) {
-      this.canvas.width = pixelW;
-      this.canvas.height = pixelH;
+    if (this.patternCanvas.width !== pixelW || this.patternCanvas.height !== pixelH) {
+      this.patternCanvas.width = pixelW;
+      this.patternCanvas.height = pixelH;
+      this.patternDirty = true;
+    }
+    if (this.overlayCanvas.width !== pixelW || this.overlayCanvas.height !== pixelH) {
+      this.overlayCanvas.width = pixelW;
+      this.overlayCanvas.height = pixelH;
+      this.overlayDirty = true;
     }
   }
 
   private getCanvasLocalPos(e: PointerEvent | WheelEvent | MouseEvent): Vec2 {
-    const rect = this.canvas.getBoundingClientRect();
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
+      x: e.clientX - this.cachedLeft,
+      y: e.clientY - this.cachedTop,
     };
   }
 
@@ -547,7 +623,13 @@ export class Viewport2D {
     const nextPanX = local.x - worldBefore.x * nextZoom;
     const nextPanY = local.y - worldBefore.y * nextZoom;
     this.callbacks.setCamera({ panX: nextPanX, panY: nextPanY, zoom: nextZoom });
-    this.requestRender();
+    // Fast-path GPU blit immediately during zoom; re-rasterize crisp bucket 140ms after settle
+    this.patternDirty = true;
+    this.overlayDirty = true;
+    this.zoomScheduler.notifyZoom(nextZoom * this.dpr, (bucket) => {
+      this.settledZoomBucket = bucket;
+      this.patternDirty = true;
+    });
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -564,7 +646,7 @@ export class Viewport2D {
     if (shouldPan) {
       this.panning = true;
       this.panPointerId = e.pointerId;
-      this.canvas.setPointerCapture(e.pointerId);
+      this.patternCanvas.setPointerCapture(e.pointerId);
       this.updateCursorStyle();
       return;
     }
@@ -590,26 +672,31 @@ export class Viewport2D {
         panX: cam.panX + dx,
         panY: cam.panY + dy,
       });
-      this.requestRender();
+      // Cache key is pan-independent: fast GPU drawImage blit only
+      this.patternDirty = true;
+      this.overlayDirty = true;
       return;
     }
 
     this.toolManager.handlePointerMove(this.toToolEvent(e, e.pointerId));
-    // Re-render for live Phantom Mirror Cursors
-    this.requestRender();
+    if (this.store.getHistoryManager().isTransactionActive()) {
+      this.isInteractiveDragProxy = true;
+    }
+    // Hovering updates ONLY Layer 1 Overlay Canvas (never Layer 0 Pattern Canvas)
+    this.requestOverlayRender();
   };
 
   private onPointerLeave = (): void => {
     this.hoverWorldPos = null;
     this.callbacks.onCursorMove?.(null);
-    this.requestRender();
+    this.requestOverlayRender();
   };
 
   private onPointerUp = (e: PointerEvent): void => {
     this.syncModifiersFromEvent(e);
     if (this.panning && e.pointerId === this.panPointerId) {
-      if (this.canvas.hasPointerCapture(e.pointerId)) {
-        this.canvas.releasePointerCapture(e.pointerId);
+      if (this.patternCanvas.hasPointerCapture(e.pointerId)) {
+        this.patternCanvas.releasePointerCapture(e.pointerId);
       }
       this.panning = false;
       this.panPointerId = null;
@@ -618,6 +705,10 @@ export class Viewport2D {
     }
 
     this.toolManager.handlePointerUp(this.toToolEvent(e, e.pointerId));
+    if (this.isInteractiveDragProxy) {
+      this.isInteractiveDragProxy = false;
+      this.patternDirty = true;
+    }
   };
 
   private onPointerCancel = (e: PointerEvent): void => {
@@ -627,6 +718,10 @@ export class Viewport2D {
       return;
     }
     this.toolManager.handlePointerUp(this.toToolEvent(e, e.pointerId));
+    if (this.isInteractiveDragProxy) {
+      this.isInteractiveDragProxy = false;
+      this.patternDirty = true;
+    }
   };
 
   private onDoubleClick = (e: MouseEvent): void => {
@@ -635,9 +730,13 @@ export class Viewport2D {
 
   private startLoop(): void {
     const tick = () => {
-      if (this.dirty) {
-        this.dirty = false;
-        this.render();
+      if (this.patternDirty) {
+        this.patternDirty = false;
+        this.renderPatternLayer();
+      }
+      if (this.overlayDirty) {
+        this.overlayDirty = false;
+        this.renderOverlayLayer();
       }
       this.rafId = requestAnimationFrame(tick);
     };
@@ -668,37 +767,83 @@ export class Viewport2D {
     return out;
   }
 
-  private renderMasterTileToBuffer(doc: DocumentState, scale: number, shift: Vec2): void {
-    const bufW = Math.max(1, Math.round(doc.tileWidth * scale));
-    const bufH = Math.max(1, Math.round(doc.tileHeight * scale));
-    if (this.tileBuffer.width !== bufW || this.tileBuffer.height !== bufH) {
-      this.tileBuffer.width = bufW;
-      this.tileBuffer.height = bufH;
-    }
+  /**
+   * Layer 0 — Pattern Canvas Layer:
+   * Only re-rasterizes the canonical Master Tile when docRevision, domain, symmetry,
+   * seamOffset50, settled zoom bucket, or preview quality changes. Pan & zoom blit via drawImage.
+   */
+  private renderPatternLayer(): void {
+    const pixelW = this.patternCanvas.width;
+    const pixelH = this.patternCanvas.height;
+    if (pixelW <= 1 || pixelH <= 1) return;
 
-    this.semanticCompositor.renderTile({
-      doc,
-      targetColorCtx: this.tileBufferCtx,
-      bufferWidth: bufW,
-      bufferHeight: bufH,
-      shiftOffsets: this.buildSeamShiftOffsets(doc, shift),
-    });
-  }
-
-  private render(): void {
     const doc = this.store.getDocument();
     const cam = this.callbacks.getCamera();
-    const ctx = this.ctx;
-    const pixelW = this.canvas.width;
-    const pixelH = this.canvas.height;
+    const seam50 = this.callbacks.getSeamOffset50?.() ?? false;
+    const domain = resolvePatternDomain(doc);
+    const shift = getSeamShift(
+      seam50,
+      doc.symmetry.mode,
+      doc.tileWidth,
+      doc.tileHeight,
+      domain,
+    );
+    const previewQuality = this.isInteractiveDragProxy ? 'interactive-proxy' : 'full';
+    const zoomBucket =
+      previewQuality === 'interactive-proxy'
+        ? computeZoomBucket(this.settledZoomBucket, 'interactive-proxy')
+        : this.settledZoomBucket;
+
+    this.tileCache.ensureTile({
+      doc,
+      docRevision: this.store.getGeometryRevision(),
+      seamOffset50: seam50,
+      zoomBucket,
+      previewQuality,
+      shiftOffsets: this.buildSeamShiftOffsets(doc, shift),
+      compositor: this.semanticCompositor,
+    });
+
+    const previewTiles = getPreviewTileOffsets(doc.symmetry, doc.tileWidth, doc.tileHeight);
+    this.tileCache.blitTilesToCanvas(this.patternCtx, {
+      doc,
+      camera: cam,
+      dpr: this.dpr,
+      viewportCssWidth: this.cssWidth,
+      viewportCssHeight: this.cssHeight,
+      previewTiles,
+      backgroundFill: '#0c0c10',
+    });
+
+    if (this.botanicalPreviewBitmap) {
+      const ctx = this.patternCtx;
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.translate(cam.panX, cam.panY);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.drawImage(this.botanicalPreviewBitmap, 0, 0, doc.tileWidth, doc.tileHeight);
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Layer 1 — Interactive Overlay Canvas Layer:
+   * Lightweight transparent pass for guides, selection boxes, handles, phantom cursors, and HUD.
+   */
+  private renderOverlayLayer(): void {
+    const pixelW = this.overlayCanvas.width;
+    const pixelH = this.overlayCanvas.height;
     if (pixelW <= 1 || pixelH <= 1) return;
+
+    const doc = this.store.getDocument();
+    const cam = this.callbacks.getCamera();
+    const ctx = this.overlayCtx;
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     ctx.setLineDash([]);
-    ctx.fillStyle = '#0c0c10';
-    ctx.fillRect(0, 0, pixelW, pixelH);
+    ctx.clearRect(0, 0, pixelW, pixelH);
 
     const seam50 = this.callbacks.getSeamOffset50?.() ?? false;
     const domain = resolvePatternDomain(doc);
@@ -711,52 +856,12 @@ export class Viewport2D {
     );
     const showHem = (this.callbacks.getShowHemLine?.() ?? true) && domain === 'trim-1d';
 
-    const bufferScale = Math.min(2.5, Math.max(0.75, cam.zoom * this.dpr));
-    this.renderMasterTileToBuffer(doc, bufferScale, shift);
-
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
     ctx.translate(cam.panX, cam.panY);
     ctx.scale(cam.zoom, cam.zoom);
 
     const previewTiles = getPreviewTileOffsets(doc.symmetry, doc.tileWidth, doc.tileHeight);
-    for (const tile of previewTiles) {
-      ctx.save();
-      if (tile.isMaster) {
-        ctx.fillStyle = '#171923';
-        ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-        // Subtle transparency checkerboard inside Master Tile
-        const cell = 32;
-        ctx.fillStyle = '#1d202c';
-        for (let cy = 0; cy < doc.tileHeight; cy += cell) {
-          const rowOdd = Math.floor(cy / cell) % 2;
-          for (let cx = rowOdd * cell; cx < doc.tileWidth; cx += cell * 2) {
-            ctx.fillRect(
-              cx,
-              cy,
-              Math.min(cell, doc.tileWidth - cx),
-              Math.min(cell, doc.tileHeight - cy),
-            );
-          }
-        }
-        ctx.drawImage(this.tileBuffer, tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-      } else {
-        ctx.fillStyle = '#101117';
-        ctx.fillRect(tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-        ctx.globalAlpha = doc.symmetry.ghostOpacity;
-        ctx.drawImage(this.tileBuffer, tile.x, tile.y, doc.tileWidth, doc.tileHeight);
-      }
-      ctx.restore();
-    }
-
-    // Subtle dimming veil outside Master Tile so primary work area reads immediately (SPEC_V2_OVERHAUL §B.3.2)
-    ctx.save();
-    ctx.fillStyle = 'rgba(10, 12, 18, 0.38)';
-    ctx.beginPath();
-    ctx.rect(-doc.tileWidth * 4, -doc.tileHeight * 4, doc.tileWidth * 9, doc.tileHeight * 9);
-    ctx.rect(0, 0, doc.tileWidth, doc.tileHeight);
-    ctx.fill('evenodd');
-    ctx.restore();
 
     // Ghost tile boundaries (with clear staggered brick framing & alignment ticks in half-drop)
     ctx.save();

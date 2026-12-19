@@ -39,7 +39,7 @@ export interface StyledDrawOptions {
 }
 
 export function traceSubPath(
-  ctx: CanvasRenderingContext2D,
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   anchors: BezierAnchor[],
   closed: boolean,
 ): void {

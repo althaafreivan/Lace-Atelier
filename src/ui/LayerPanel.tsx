@@ -1,4 +1,5 @@
-import { useState, type DragEvent } from 'react';
+import { memo, useState, type DragEvent } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   CircleDashed,
   Combine,
@@ -80,20 +81,35 @@ function NodeTypeGlyph({ node }: { node: SceneNode }) {
   }
 }
 
-export function LayerPanel() {
+export const LayerPanel = memo(function LayerPanel() {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const rootIds = useAppStore((s) => s.doc.rootIds);
-  const nodes = useAppStore((s) => s.doc.nodes);
-  const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
-
-  const setSelectedIds = useAppStore((s) => s.setSelectedIds);
-  const toggleNodeVisibility = useAppStore((s) => s.toggleNodeVisibility);
-  const toggleNodeLock = useAppStore((s) => s.toggleNodeLock);
-  const setNodeLayerRole = useAppStore((s) => s.setNodeLayerRole);
-  const reorderRootNode = useAppStore((s) => s.reorderRootNode);
-  const addBlankPathLayer = useAppStore((s) => s.addBlankPathLayer);
-  const groupSelectedNodes = useAppStore((s) => s.groupSelectedNodes);
-  const flattenSelectedBoolean = useAppStore((s) => s.flattenSelectedBoolean);
+  const {
+    rootIds,
+    nodes,
+    selectedIds,
+    setSelectedIds,
+    toggleNodeVisibility,
+    toggleNodeLock,
+    setNodeLayerRole,
+    reorderRootNode,
+    addBlankPathLayer,
+    groupSelectedNodes,
+    flattenSelectedBoolean,
+  } = useAppStore(
+    useShallow((s) => ({
+      rootIds: s.doc.rootIds,
+      nodes: s.doc.nodes,
+      selectedIds: s.ephemeral.selectedIds,
+      setSelectedIds: s.setSelectedIds,
+      toggleNodeVisibility: s.toggleNodeVisibility,
+      toggleNodeLock: s.toggleNodeLock,
+      setNodeLayerRole: s.setNodeLayerRole,
+      reorderRootNode: s.reorderRootNode,
+      addBlankPathLayer: s.addBlankPathLayer,
+      groupSelectedNodes: s.groupSelectedNodes,
+      flattenSelectedBoolean: s.flattenSelectedBoolean,
+    })),
+  );
 
   const reversedRootIndices = rootIds
     .map((id, rootIdx) => ({ id, rootIdx }))
@@ -336,4 +352,4 @@ export function LayerPanel() {
       </div>
     </aside>
   );
-}
+});

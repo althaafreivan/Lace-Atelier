@@ -1,4 +1,6 @@
+import { memo } from 'react';
 import { Maximize2, Scissors, SplitSquareHorizontal } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   resolvePatternDomain,
   type PatternDomain,
@@ -28,9 +30,30 @@ interface CanvasMiniBarProps {
   onFitView: () => void;
 }
 
-export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
-  const mode = useAppStore((s) => s.doc.symmetry.mode);
-  const patternDomainRaw = useAppStore((s) => s.doc.patternDomain);
+export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
+  const {
+    mode,
+    patternDomainRaw,
+    seamOffset50,
+    showHemLine,
+    zoomPct,
+    setPatternDomain,
+    setSymmetryMode,
+    setSeamOffset50,
+    setShowHemLine,
+  } = useAppStore(
+    useShallow((s) => ({
+      mode: s.doc.symmetry.mode,
+      patternDomainRaw: s.doc.patternDomain,
+      seamOffset50: s.viewport.seamOffset50,
+      showHemLine: s.viewport.showHemLine,
+      zoomPct: Math.round(s.viewport.camera2D.zoom * 100),
+      setPatternDomain: s.setPatternDomain,
+      setSymmetryMode: s.setSymmetryMode,
+      setSeamOffset50: s.setSeamOffset50,
+      setShowHemLine: s.setShowHemLine,
+    })),
+  );
   const domain = resolvePatternDomain({
     patternDomain: patternDomainRaw,
     symmetry: {
@@ -41,14 +64,6 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
       ghostOpacity: 0.65,
     },
   });
-  const seamOffset50 = useAppStore((s) => s.viewport.seamOffset50);
-  const showHemLine = useAppStore((s) => s.viewport.showHemLine);
-  const zoom = useAppStore((s) => s.viewport.camera2D.zoom);
-
-  const setPatternDomain = useAppStore((s) => s.setPatternDomain);
-  const setSymmetryMode = useAppStore((s) => s.setSymmetryMode);
-  const setSeamOffset50 = useAppStore((s) => s.setSeamOffset50);
-  const setShowHemLine = useAppStore((s) => s.setShowHemLine);
 
   return (
     <div
@@ -60,7 +75,7 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
         border: '1px solid var(--border-default)',
         borderRadius: 'var(--radius-md)',
       }}
-      className="absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]"
+      className="pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]"
     >
       <div data-testid="domain-switcher-minibar" className="shrink-0">
         <SegmentedControl
@@ -156,8 +171,8 @@ export function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
         className="ui-control tabular-nums flex items-center gap-1 px-1.5 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
       >
         <Maximize2 size={11} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
-        <span>{Math.round(zoom * 100)}%</span>
+        <span>{zoomPct}%</span>
       </button>
     </div>
   );
-}
+});

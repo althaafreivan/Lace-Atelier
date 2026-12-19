@@ -25,45 +25,97 @@ interface PendingJob {
   resolve: (outcome: BotanicalJobOutcome) => void;
 }
 
-class BotanicalWorkerClient {
+export interface BotanicalWorkerClientOptions {
+  runner?: (req: BotanicalWorkerRequest) => Promise<BotanicalWorkerResponse>;
+  scheduleFrame?: (cb: () => void) => number;
+  cancelFrame?: (id: number) => void;
+}
+
+function closePreviewBitmap(res: BotanicalWorkerResponse | undefined): void {
+  if (res?.previewBitmap && typeof res.previewBitmap.close === 'function') {
+    res.previewBitmap.close();
+  }
+}
+
+export class BotanicalWorkerClient {
   private worker: Worker | null = null;
   private nextJobId = 1;
   private activeJob: PendingJob | null = null;
   private queuedJob: PendingJob | null = null;
+  private rafScheduledId: number | null = null;
+  private readonly customRunner?: (req: BotanicalWorkerRequest) => Promise<BotanicalWorkerResponse>;
+  private readonly scheduleFrame: (cb: () => void) => number;
+  private readonly cancelFrame: (id: number) => void;
+
+  constructor(options?: BotanicalWorkerClientOptions) {
+    this.customRunner = options?.runner;
+    this.scheduleFrame =
+      options?.scheduleFrame ??
+      ((cb: () => void) => {
+        if (typeof requestAnimationFrame === 'function') {
+          return requestAnimationFrame(() => cb());
+        }
+        return setTimeout(cb, 0) as unknown as number;
+      });
+    this.cancelFrame =
+      options?.cancelFrame ??
+      ((id: number) => {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(id);
+        } else {
+          clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+        }
+      });
+  }
 
   private ensureWorker(): Worker | null {
+    if (this.customRunner) return null;
     if (typeof Worker === 'undefined') return null;
     if (!this.worker) {
       this.worker = new Worker(new URL('./botanicalWorker.ts', import.meta.url), {
         type: 'module',
       });
       this.worker.onmessage = (e: MessageEvent<BotanicalWorkerResponse>) => {
-        const res = e.data;
-        const active = this.activeJob;
-        this.activeJob = null;
-
-        if (active) {
-          if (this.queuedJob) {
-            // A newer job superseded this one while it was running
-            active.resolve({ cancelled: true });
-          } else {
-            active.resolve({ cancelled: false, result: res });
-          }
-        }
-
-        if (this.queuedJob) {
-          const next = this.queuedJob;
-          this.queuedJob = null;
-          this.dispatch(next);
-        }
+        this.handleJobComplete(e.data);
       };
     }
     return this.worker;
   }
 
-  private dispatch(job: PendingJob): void {
-    this.activeJob = job;
-    const worker = this.ensureWorker();
+  private handleJobComplete(res: BotanicalWorkerResponse): void {
+    const active = this.activeJob;
+    this.activeJob = null;
+
+    if (active) {
+      if (this.queuedJob) {
+        // A newer job superseded this one while it was in-flight
+        closePreviewBitmap(res);
+        active.resolve({ cancelled: true });
+      } else {
+        active.resolve({ cancelled: false, result: res });
+      }
+    }
+
+    if (this.queuedJob) {
+      this.scheduleDispatch();
+    }
+  }
+
+  private scheduleDispatch(): void {
+    if (this.rafScheduledId !== null || this.activeJob || !this.queuedJob) return;
+    this.rafScheduledId = this.scheduleFrame(() => {
+      this.rafScheduledId = null;
+      if (this.activeJob || !this.queuedJob) return;
+      const next = this.queuedJob;
+      this.queuedJob = null;
+      this.dispatch(next);
+    });
+  }
+
+  private buildRequest(job: PendingJob): {
+    req: BotanicalWorkerRequest;
+    transfer: Transferable[];
+  } {
     const rgbaCopy = job.input.rgbaData.slice().buffer as ArrayBuffer;
     const deltaCopy = job.input.manualDeltaMask
       ? (job.input.manualDeltaMask.slice().buffer as ArrayBuffer)
@@ -78,7 +130,23 @@ class BotanicalWorkerClient {
       manualDeltaBuffer: deltaCopy,
       quality: job.input.quality ?? 'full',
     };
+    const transfer: Transferable[] = [rgbaCopy];
+    if (deltaCopy) transfer.push(deltaCopy);
+    return { req, transfer };
+  }
 
+  private dispatch(job: PendingJob): void {
+    this.activeJob = job;
+    const { req, transfer } = this.buildRequest(job);
+
+    if (this.customRunner) {
+      void this.customRunner(req).then((res) => {
+        this.handleJobComplete(res);
+      });
+      return;
+    }
+
+    const worker = this.ensureWorker();
     if (!worker) {
       // Synchronous Node/Vitest fallback
       this.activeJob = null;
@@ -87,8 +155,6 @@ class BotanicalWorkerClient {
       return;
     }
 
-    const transfer: Transferable[] = [rgbaCopy];
-    if (deltaCopy) transfer.push(deltaCopy);
     worker.postMessage(req, transfer);
   }
 
@@ -96,15 +162,51 @@ class BotanicalWorkerClient {
     const jobId = this.nextJobId++;
     return new Promise((resolve) => {
       const job: PendingJob = { jobId, input, resolve };
-      if (this.activeJob) {
-        if (this.queuedJob) {
-          this.queuedJob.resolve({ cancelled: true });
+      const shouldUseRaf =
+        Boolean(this.customRunner) ||
+        (typeof Worker !== 'undefined' && typeof requestAnimationFrame === 'function');
+
+      if (!shouldUseRaf) {
+        // Immediate synchronous Node/Vitest fallback when no worker/rAF exists
+        if (this.activeJob) {
+          if (this.queuedJob) {
+            this.queuedJob.resolve({ cancelled: true });
+          }
+          this.queuedJob = job;
+          return;
         }
-        this.queuedJob = job;
-      } else {
         this.dispatch(job);
+        return;
+      }
+
+      if (this.queuedJob) {
+        this.queuedJob.resolve({ cancelled: true });
+      }
+      this.queuedJob = job;
+
+      if (!this.activeJob) {
+        this.scheduleDispatch();
       }
     });
+  }
+
+  public dispose(): void {
+    if (this.rafScheduledId !== null) {
+      this.cancelFrame(this.rafScheduledId);
+      this.rafScheduledId = null;
+    }
+    if (this.queuedJob) {
+      this.queuedJob.resolve({ cancelled: true });
+      this.queuedJob = null;
+    }
+    if (this.activeJob) {
+      this.activeJob.resolve({ cancelled: true });
+      this.activeJob = null;
+    }
+    if (this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+    }
   }
 }
 

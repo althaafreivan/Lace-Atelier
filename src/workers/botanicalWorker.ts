@@ -30,6 +30,7 @@ export interface BotanicalWorkerResponse {
   prunedSpeckleCount: number;
   prunedCaptionCount: number;
   elapsedMs: number;
+  previewBitmap?: ImageBitmap;
   error?: string;
 }
 
@@ -127,7 +128,7 @@ export function runBotanicalJobSync(req: BotanicalWorkerRequest): BotanicalWorke
 }
 
 if (typeof self !== 'undefined' && typeof (self as unknown as { postMessage?: unknown }).postMessage === 'function') {
-  self.onmessage = (event: MessageEvent<BotanicalWorkerRequest>) => {
+  self.onmessage = async (event: MessageEvent<BotanicalWorkerRequest>) => {
     const req = event.data;
     try {
       const res = runBotanicalJobSync(req);
@@ -137,6 +138,25 @@ if (typeof self !== 'undefined' && typeof (self as unknown as { postMessage?: un
         res.elevationBuffer,
         res.silhouetteMaskBuffer,
       ];
+      if (
+        res.quality === 'preview' &&
+        res.colorBuffer.byteLength === res.width * res.height * 4 &&
+        typeof createImageBitmap === 'function' &&
+        typeof ImageData === 'function'
+      ) {
+        try {
+          const imgData = new ImageData(
+            new Uint8ClampedArray(res.colorBuffer),
+            res.width,
+            res.height,
+          );
+          const bmp = await createImageBitmap(imgData);
+          res.previewBitmap = bmp;
+          transfer.push(bmp);
+        } catch (bmpErr) {
+          console.warn('Preview ImageBitmap creation skipped:', bmpErr);
+        }
+      }
       (self as unknown as { postMessage: (msg: BotanicalWorkerResponse, transfer: Transferable[]) => void }).postMessage(
         res,
         transfer,
