@@ -56,8 +56,23 @@ Baseline commit: `a0857c4` (24 test files / 94 tests passing)
 
 ## FASE 2: WebGL2 PBR Shader Hardening & 3D Viewport Pro
 
-- [ ] **2.1** Perbaikan shader GLSL & uniform caching (`src/gpu/`): straight-alpha safety (`B-10`), uniform location cache, tangent-aligned micro-twist & parabolic thread profile, half-drop GPU wrapping (`uHalfDrop`), single source of truth `normalStrength` (`B-08`), `materialMode` (`sheer-lace` | `opaque-brocade`) & channel `Roughness`.
-- [ ] **2.2** Perbaikan 3D Viewport (`src/viewport3d/`): `uv1` attribute, bind `texHeight` sebagai `bumpMap`, fix two-pass sheer `depthFunc: THREE.LessDepth` (`B-09`), `Opaque Brocade`, model baru `draped-fabric`, perbaikan kontras & `wrapT`, tombol `Roughness` & switcher `Sheer | Brocade` (`B-16`).
+- [x] **2.1** Perbaikan shader GLSL & uniform caching (`src/gpu/`):
+  - Hapus un-premultiply `/ alpha` pada `alphaDilate.frag` & `heightSynthesize.frag`, serta set `UNPACK_PREMULTIPLY_ALPHA_WEBGL = false` di `pbrPipeline.ts` (`B-10`).
+  - Cache seluruh `WebGLUniformLocation` saat kompilasi program shader di `pbrPipeline.ts` (zero lookup saat `runLive`).
+  - Terapkan penampang benang parabolik `sqrt(max(0.0, 1.0 - (1.0 - d)^2))`, pilinan serat terarah mengikuti tangen gradien JFA (`±8%` pada `elevation > 0.4`), dan `max()` blending di `heightSynthesize.frag`.
+  - Tambahkan `uHalfDrop` pada `jfaStep.frag`, `heightSynthesize.frag`, `alphaDilate.frag`, dan `normalAo.frag` untuk wrapping `wall-halfdrop` seamless.
+  - Tambahkan `materialMode: 'sheer-lace' | 'opaque-brocade'` & `brocadeBaseColor` pada `PBRConfig` (plus migrasi aman di `persistence.ts`) dan modulasi `roughnessMap` (`0.78` matte vs `0.32` satin) di `channelBlit.frag` (bind `maskTex` pada `TEXTURE0` saat blit roughness).
+- [x] **2.2** Perbaikan 3D Viewport (`src/viewport3d/` & `PBRSkirtInspector.tsx`):
+  - Kunci `normalScale.set(1.0, 1.0)` di `SkirtViewport.tsx` agar `uNormalStrength` hanya diterapkan sekali di `normalAo.frag` (`B-08`).
+  - Tambahkan atribut `uv1` (salinan `uv`) di semua geometri `skirtGenerator.ts`, bind `texHeight` sebagai `bumpMap` (`bumpScale: 0.022 * reliefScale`), dan perbaiki Two-Pass Sheer dengan `depthFunc: THREE.LessDepth` pada `laceSheerMat` (`B-09`).
+  - Implementasikan model 3D **`Draped Fabric Panel`** (`draped-fabric`) dengan gelombang lipatan gravitasi 3 harmonik kosinus, UV 1:1 seragam, *dark lining* default (`#23212A`), kamera preset di `studioRig.ts`, serta mode **`Opaque Brocade`** + color picker `Cloth Base`.
+  - Tambahkan tombol/opsi **`Roughness`** di header 3D & inspector, switcher **`Sheer | Brocade`** di header 3D, `wrapT = RepeatWrapping` untuk `full-skirt`, `draped-fabric`, dan `pattern-2d`, perbaikan kontras kain dasar rok default (`#484354` / `#6B5B63`), serta pita satin `roughness: 0.52, sheen: 0.65` (`B-16`).
+
+### Verifikasi Fase 2
+- [x] Unit test `src/gpu/__tests__/pbrPipelineV7.test.ts` (3 tests passing: uniform cache, GLSL straight-alpha/parabolic/tangent/half-drop/brocade, dan `migrateDocumentState` untuk `opaque-brocade`).
+- [x] Unit test `src/viewport3d/__tests__/skirtGenerator.test.ts` (5 tests passing: `uv1` di 5 display mode, `draped-fabric` gravity folds/1:1 UV/dark lining, preset contrast `#484354` & `satinRoughness: 0.52`).
+- [x] Seluruh test lama hijau (`v3Refactor.test.ts` 5/5, `tahapB.test.ts` 5/5, `v4ProFix.test.ts` 8/8, `v5DomainAndKnockout.test.ts` 5/5; `laceShui.test.ts` 7/7 lulus saat dijalankan terpisah setelah 1× kontensi CPU paralel 139ms vs <100ms).
+- [x] Hygiene scan 0 hits (`HYGIENE_OK`), `npx tsc --noEmit` exit 0, `npm test` (27 test files / 112 tests total), `npm run build` exit 0 (1.56s).
 
 ---
 

@@ -142,6 +142,22 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
     }
   }
 
+  const defaultPbr = createDefaultPBRConfig();
+  const mergedPbr = {
+    ...defaultPbr,
+    ...(pbrRaw as unknown as DocumentState['pbr']),
+  };
+  const upgradedPbr: DocumentState['pbr'] = {
+    ...mergedPbr,
+    materialMode:
+      mergedPbr.materialMode === 'opaque-brocade' ? 'opaque-brocade' : 'sheer-lace',
+    brocadeBaseColor:
+      typeof mergedPbr.brocadeBaseColor === 'string' &&
+      mergedPbr.brocadeBaseColor.trim().length > 0
+        ? mergedPbr.brocadeBaseColor
+        : defaultPbr.brocadeBaseColor,
+  };
+
   return {
     ...raw,
     patternDomain: resolvePatternDomain({
@@ -154,10 +170,7 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
     nodes: upgradedNodes,
     symbolDefs,
     symmetry: upgradedSymmetry,
-    pbr: {
-      ...createDefaultPBRConfig(),
-      ...(pbrRaw as unknown as DocumentState['pbr']),
-    },
+    pbr: upgradedPbr,
     guides: guidesRaw,
   };
 }

@@ -10,6 +10,7 @@ uniform float uAoStrength;
 uniform float uAoRadiusPx;
 uniform bool uWrapX;
 uniform bool uWrapY;
+uniform int uHalfDrop;
 
 in vec2 vUv;
 layout(location = 0) out vec4 outNormal;
@@ -17,10 +18,17 @@ layout(location = 1) out vec4 outAo;
 
 float sampleHeight(vec2 uv) {
   vec2 s = uv;
+  if (uWrapY) {
+    float rowShift = floor(s.y);
+    if (uHalfDrop == 1 && mod(abs(rowShift), 2.0) >= 0.5) {
+      s.x += 0.5;
+    }
+    s.y = fract(s.y);
+  } else {
+    s.y = clamp(s.y, 0.0, 1.0);
+  }
   if (uWrapX) s.x = fract(s.x);
   else s.x = clamp(s.x, 0.0, 1.0);
-  if (uWrapY) s.y = fract(s.y);
-  else s.y = clamp(s.y, 0.0, 1.0);
   return texture(uHeightTex, s).r;
 }
 

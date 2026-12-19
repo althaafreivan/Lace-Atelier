@@ -21,10 +21,10 @@ export const SKIRT_PRESETS: Record<SkirtPresetId, SkirtPresetConfig> = {
   'aristocrat-porcelain': {
     id: 'aristocrat-porcelain',
     label: 'Aristocrat Porcelain',
-    skirtColor: '#EAECEF',
-    skirtRoughness: 0.72,
+    skirtColor: '#484354',
+    skirtRoughness: 0.78,
     satinColor: '#4A3B8C',
-    satinRoughness: 0.55,
+    satinRoughness: 0.52,
     laceTint: '#F4EFE6',
     backdropColor: '#111216',
   },
@@ -34,17 +34,17 @@ export const SKIRT_PRESETS: Record<SkirtPresetId, SkirtPresetConfig> = {
     skirtColor: '#1E1B24',
     skirtRoughness: 0.9,
     satinColor: '#3B2D54',
-    satinRoughness: 0.55,
+    satinRoughness: 0.52,
     laceTint: '#F4EFE6',
     backdropColor: '#111216',
   },
   'blush-rococo': {
     id: 'blush-rococo',
     label: 'Blush Rococo',
-    skirtColor: '#F2D7DC',
-    skirtRoughness: 0.68,
+    skirtColor: '#6B5B63',
+    skirtRoughness: 0.76,
     satinColor: '#33489B',
-    satinRoughness: 0.55,
+    satinRoughness: 0.52,
     laceTint: '#FAF5EC',
     backdropColor: '#111216',
   },
@@ -102,6 +102,14 @@ export function evaluateSkirtSurfacePoint(
   const r = evaluateSkirtRadius(theta, v, dims);
   const y = (1 - v) * dims.height;
   return new THREE.Vector3(r * Math.cos(theta), y, r * Math.sin(theta));
+}
+
+function copyUvToUv1(geometry: THREE.BufferGeometry): void {
+  const uv = geometry.getAttribute('uv');
+  if (!uv) return;
+  const copy = new Float32Array(uv.array.length);
+  copy.set(uv.array as ArrayLike<number>);
+  geometry.setAttribute('uv1', new THREE.BufferAttribute(copy, 2));
 }
 
 function mergeIndexedGeometries(
@@ -196,6 +204,7 @@ function mergeIndexedGeometries(
   merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
   merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  copyUvToUv1(merged);
   merged.setIndex(new THREE.BufferAttribute(indices, 1));
   return merged;
 }
@@ -273,6 +282,7 @@ function buildIndexedGridGeometry(
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  copyUvToUv1(geometry);
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   syncRadialSeamNormals(geometry, radialSegs, rows);
@@ -355,6 +365,7 @@ function buildCageSurfaceSegment(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  copyUvToUv1(geo);
   geo.setIndex(indices);
   geo.computeVertexNormals();
   if (Math.abs(thetaEnd - thetaStart - Math.PI * 2) < 1e-4) {
@@ -570,6 +581,7 @@ function buildSingleGatheredRuffleStripGeometries(
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    copyUvToUv1(geo);
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
@@ -583,17 +595,156 @@ function buildSingleGatheredRuffleStripGeometries(
   return { skirtGeometry, laceGeometry };
 }
 
+function buildDrapedFabricGeometries(
+  params: SkirtParams,
+  tileWidth: number,
+  tileHeight: number,
+): GeneratedSkirtMeshes {
+  const safeW = Math.max(1, tileWidth);
+  const safeH = Math.max(1, tileHeight);
+  const panelWidth = 1.65;
+  const panelHeight = 1.65;
+  const topY = 1.5;
+  const cols = 128;
+  const rows = 80;
+  const amp = Math.max(0.03, Math.min(0.11, params.pleatAmplitude * 0.42));
+  const repeatU = Math.max(1, Math.min(6, Math.round(params.repeatCount * 0.18)));
+  const repeatV = repeatU * (safeW / safeH);
+
+  const buildDrapePanel = (
+    yStart: number,
+    yEnd: number,
+    segCols: number,
+    segRows: number,
+    zAmpScale: number,
+    zOffset: number,
+    normalOffset: number,
+    uRep: number,
+    vRep: number,
+  ): THREE.BufferGeometry => {
+    const colCount = segCols + 1;
+    const rowCount = segRows + 1;
+    const vertCount = colCount * rowCount;
+    const positions = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const indices: number[] = [];
+
+    for (let iy = 0; iy < rowCount; iy++) {
+      const t = iy / segRows;
+      const y = yStart + (yEnd - yStart) * t;
+      const uvV = 1 - t;
+      const env = 0.14 + 0.86 * Math.pow(t, 1.25);
+
+      for (let ix = 0; ix < colCount; ix++) {
+        const uNorm = ix / segCols;
+        const x = (uNorm - 0.5) * panelWidth;
+        const uCentered = (uNorm - 0.5) * 2.0;
+        const wave =
+          Math.cos(3.0 * Math.PI * uCentered) +
+          0.42 * Math.cos(5.0 * Math.PI * uCentered + 0.55) +
+          0.18 * Math.cos(8.0 * Math.PI * uCentered - 0.35);
+        const z = zOffset + amp * zAmpScale * env * wave;
+
+        const idx = iy * colCount + ix;
+        positions[idx * 3] = x;
+        positions[idx * 3 + 1] = y;
+        positions[idx * 3 + 2] = z;
+        uvs[idx * 2] = uNorm * uRep;
+        uvs[idx * 2 + 1] = uvV * vRep;
+      }
+    }
+
+    for (let iy = 0; iy < segRows; iy++) {
+      for (let ix = 0; ix < segCols; ix++) {
+        const a = iy * colCount + ix;
+        const b = a + 1;
+        const c = a + colCount;
+        const d = c + 1;
+        indices.push(a, c, b);
+        indices.push(b, c, d);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    copyUvToUv1(geo);
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+
+    if (normalOffset !== 0) {
+      const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+      const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
+      for (let i = 0; i < vertCount; i++) {
+        posAttr.setXYZ(
+          i,
+          posAttr.getX(i) + normAttr.getX(i) * normalOffset,
+          posAttr.getY(i) + normAttr.getY(i) * normalOffset,
+          posAttr.getZ(i) + normAttr.getZ(i) * normalOffset,
+        );
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    return geo;
+  };
+
+  const laceGeometry = buildDrapePanel(
+    topY,
+    topY - panelHeight,
+    cols,
+    rows,
+    1.0,
+    0.0,
+    0.0,
+    repeatU,
+    repeatV,
+  );
+
+  // Dark backing lining offset slightly behind lace along normals to prevent Z-fighting
+  const liningGeo = buildDrapePanel(
+    topY,
+    topY - panelHeight,
+    cols,
+    rows,
+    1.0,
+    0.0,
+    -0.016,
+    1.0,
+    1.0,
+  );
+  const barGeo = buildDrapePanel(
+    topY + 0.025,
+    topY - 0.005,
+    cols,
+    4,
+    0.2,
+    0.003,
+    0.0,
+    1.0,
+    1.0,
+  );
+
+  const skirtGeometry = mergeIndexedGeometries([
+    { geo: liningGeo, materialIndex: 0 },
+    { geo: barGeo, materialIndex: 1 },
+  ]);
+
+  return { skirtGeometry, laceGeometry };
+}
+
 export interface GeneratedSkirtMeshes {
   skirtGeometry: THREE.BufferGeometry;
   laceGeometry: THREE.BufferGeometry;
 }
 
 /**
- * Generates procedural 3D skirt / petticoat / strip BufferGeometries:
+ * Generates procedural 3D skirt / petticoat / strip / drape BufferGeometries:
  * - 'ruffle-petticoat': 3-4 tier crinoline hoop cage + high-frequency gathered sheer lace ruffles
  * - 'single-strip': Macro-inspection wide gathered lace strip with top binding tape
  * - 'hem-trim': A-line garment skirt with overhanging hem lace trim
  * - 'full-skirt': Full-coverage skirt lace overlay
+ * - 'draped-fabric': Vertical hanging fabric panel with gravity folds and dark backing lining
  */
 export function generateProceduralSkirtGeometries(
   params: SkirtParams,
@@ -607,6 +758,9 @@ export function generateProceduralSkirtGeometries(
   }
   if (displayMode === 'single-strip') {
     return buildSingleGatheredRuffleStripGeometries(params, tileWidth, tileHeight);
+  }
+  if (displayMode === 'draped-fabric') {
+    return buildDrapedFabricGeometries(params, tileWidth, tileHeight);
   }
 
   const dims = getDefaultSkirtDimensions(params);

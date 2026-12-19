@@ -130,6 +130,8 @@ describe('bezierMath', () => {
         baseColorHex: '#F4EFE6',
         roughnessBase: 0.62,
         sheenIntensity: 0.45,
+        materialMode: 'sheer-lace' as const,
+        brocadeBaseColor: '#23202A',
       },
     };
 

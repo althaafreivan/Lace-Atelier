@@ -1,5 +1,6 @@
 import type {
   Camera3DPresetId,
+  PBRMaterialMode,
   SkirtDisplayMode,
   SkirtPresetId,
   StudioThemeId,
@@ -20,6 +21,12 @@ const DISPLAY_MODES: ReadonlyArray<{ id: SkirtDisplayMode; label: string }> = [
   { id: 'single-strip', label: 'Strip' },
   { id: 'hem-trim', label: 'Hem' },
   { id: 'full-skirt', label: 'Full' },
+  { id: 'draped-fabric', label: 'Drape' },
+];
+
+const MATERIAL_MODES: ReadonlyArray<{ id: PBRMaterialMode; label: string }> = [
+  { id: 'sheer-lace', label: 'Sheer Lace' },
+  { id: 'opaque-brocade', label: 'Opaque Brocade' },
 ];
 
 const STUDIO_THEMES: ReadonlyArray<{ id: StudioThemeId; label: string }> = [
@@ -36,9 +43,10 @@ const CAMERA_PRESETS: ReadonlyArray<{ id: Camera3DPresetId; label: string }> = [
 const CHANNELS: ReadonlyArray<{ id: Viewport3DChannel; label: string }> = [
   { id: 'final', label: 'PBR' },
   { id: 'alpha', label: 'Alpha' },
-  { id: 'normal', label: 'Normal' },
   { id: 'height', label: 'Height' },
+  { id: 'normal', label: 'Normal' },
   { id: 'ao', label: 'AO' },
+  { id: 'roughness', label: 'Rough' },
 ];
 
 const NORMAL_FORMATS: ReadonlyArray<{ id: 'opengl' | 'directx'; label: string }> = [
@@ -70,6 +78,10 @@ export function PBRSkirtInspector() {
   const setViewport3DChannel = useAppStore((s) => s.setViewport3DChannel);
 
   const pbrDefaultOpen = workspaceMode === '3d-lookdev';
+  const materialMode: PBRMaterialMode = pbr.materialMode ?? 'sheer-lace';
+  const brocadeBaseColor = pbr.brocadeBaseColor ?? '#23202A';
+  const displayMode: SkirtDisplayMode = skirt.displayMode ?? 'ruffle-petticoat';
+  const showFabricLining = skirt.showFabricLining ?? true;
 
   return (
     <div className="flex flex-col">
@@ -77,11 +89,67 @@ export function PBRSkirtInspector() {
         <SegmentedControl
           ariaLabel="3D Lace Mapping Mode"
           options={DISPLAY_MODES}
-          value={skirt.displayMode ?? 'ruffle-petticoat'}
+          value={displayMode}
           onChange={setSkirtDisplayMode}
           size="sm"
           fullWidth
         />
+
+        <SegmentedControl
+          ariaLabel="Material Mode"
+          options={MATERIAL_MODES}
+          value={materialMode}
+          onChange={(nextMode) => updatePBR({ materialMode: nextMode })}
+          size="sm"
+          fullWidth
+        />
+
+        {materialMode === 'opaque-brocade' && (
+          <div className="flex items-center justify-between text-[11px]">
+            <span style={{ color: 'var(--text-secondary)' }}>Cloth Base</span>
+            <div className="flex items-center gap-1.5">
+              <span
+                style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
+                className="text-[10px]"
+              >
+                {brocadeBaseColor.toUpperCase()}
+              </span>
+              <input
+                type="color"
+                aria-label="Brocade Cloth Base Color"
+                value={brocadeBaseColor}
+                onChange={(e) => updatePBR({ brocadeBaseColor: e.target.value })}
+                style={{
+                  width: '28px',
+                  height: '20px',
+                  border: '1px solid var(--border-default)',
+                  borderRadius: 'var(--radius-sm)',
+                }}
+                className="cursor-pointer bg-transparent p-0"
+              />
+            </div>
+          </div>
+        )}
+
+        {displayMode === 'draped-fabric' && materialMode !== 'opaque-brocade' && (
+          <button
+            type="button"
+            aria-pressed={showFabricLining}
+            onClick={() => updateSkirtParams({ showFabricLining: !showFabricLining })}
+            style={{
+              height: 'var(--control-h)',
+              backgroundColor: showFabricLining ? 'var(--accent-subtle)' : 'var(--bg-control)',
+              border: showFabricLining
+                ? '1px solid var(--accent-border)'
+                : '1px solid var(--border-subtle)',
+              borderRadius: 'var(--radius-sm)',
+              color: showFabricLining ? 'var(--accent)' : 'var(--text-secondary)',
+            }}
+            className="ui-control ui-btn-press flex w-full items-center justify-center text-[11px] font-medium hover:text-[var(--text-primary)]"
+          >
+            {showFabricLining ? 'Dark Lining: On' : 'Dark Lining: Off'}
+          </button>
+        )}
 
         <div className="grid grid-cols-3 gap-1">
           {PRESET_LIST.map((preset) => {

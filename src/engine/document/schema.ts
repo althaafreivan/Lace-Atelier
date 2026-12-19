@@ -269,6 +269,8 @@ export interface SymmetryConfig {
   ghostOpacity: number; // Default 0.65 agar Master Tile mudah dibedakan
 }
 
+export type PBRMaterialMode = 'sheer-lace' | 'opaque-brocade';
+
 export interface PBRConfig {
   previewResolution: 512 | 1024;
   bevelRadiusPx: number; // Radius SDF untuk ketebalan benang (default 12)
@@ -282,6 +284,8 @@ export interface PBRConfig {
   baseColorHex: string; // Warna tint akhir benang renda
   roughnessBase: number; // 0.2..1.0
   sheenIntensity: number; // 0..1
+  materialMode: PBRMaterialMode;
+  brocadeBaseColor: string;
 }
 
 export type PatternDomain = 'trim-1d' | 'pattern-2d';
@@ -345,7 +349,14 @@ export interface SnapConfig {
   gridSize: number;
 }
 
-export type Viewport3DChannel = 'final' | 'alpha' | 'normal' | 'height' | 'ao' | 'wireframe';
+export type Viewport3DChannel =
+  | 'final'
+  | 'alpha'
+  | 'normal'
+  | 'height'
+  | 'ao'
+  | 'roughness'
+  | 'wireframe';
 
 export type SkirtPresetId = 'aristocrat-porcelain' | 'twilight-velvet' | 'blush-rococo';
 
@@ -353,7 +364,8 @@ export type SkirtDisplayMode =
   | 'ruffle-petticoat'
   | 'single-strip'
   | 'hem-trim'
-  | 'full-skirt';
+  | 'full-skirt'
+  | 'draped-fabric';
 
 export type StudioThemeId = 'dark' | 'bright';
 
@@ -362,6 +374,7 @@ export type Camera3DPresetId = 'front-full' | 'hem-closeup' | 'backlight-sheer';
 export interface SkirtParams {
   presetId: SkirtPresetId;
   displayMode?: SkirtDisplayMode;
+  showFabricLining?: boolean;
   pleatCount: number;
   pleatAmplitude: number;
   repeatCount: number;
@@ -488,6 +501,8 @@ export function createDefaultPBRConfig(): PBRConfig {
     baseColorHex: '#F4EFE6',
     roughnessBase: 0.72,
     sheenIntensity: 0.85,
+    materialMode: 'sheer-lace',
+    brocadeBaseColor: '#23202A',
   };
 }
 
@@ -906,6 +921,7 @@ export function createDefaultViewportState(): ViewportState {
     skirtParams: {
       presetId: 'aristocrat-porcelain',
       displayMode: 'hem-trim',
+      showFabricLining: true,
       pleatCount: 14,
       pleatAmplitude: 0.16,
       repeatCount: 16,

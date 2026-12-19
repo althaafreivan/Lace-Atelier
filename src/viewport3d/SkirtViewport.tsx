@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import { Box, Moon, RotateCcw, Sun } from 'lucide-react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type {
-  Camera3DPresetId,
-  SkirtDisplayMode,
-  StudioThemeId,
-  Viewport3DChannel,
+import {
+  resolvePatternDomain,
+  type Camera3DPresetId,
+  type PBRMaterialMode,
+  type SkirtDisplayMode,
+  type StudioThemeId,
+  type Viewport3DChannel,
 } from '../engine/document/schema';
 import type {
   PBRPipeline,
@@ -39,9 +41,10 @@ export interface SkirtViewportProps {
 const CHANNEL_BUTTONS: Array<{ id: Viewport3DChannel; label: string }> = [
   { id: 'final', label: 'PBR' },
   { id: 'alpha', label: 'Alpha' },
-  { id: 'normal', label: 'Normal' },
   { id: 'height', label: 'Height' },
+  { id: 'normal', label: 'Normal' },
   { id: 'ao', label: 'AO' },
+  { id: 'roughness', label: 'Roughness' },
   { id: 'wireframe', label: 'Wire' },
 ];
 
@@ -50,6 +53,7 @@ const MODEL_PRESETS: Array<{ id: SkirtDisplayMode; label: string }> = [
   { id: 'single-strip', label: 'Single Lace Strip' },
   { id: 'hem-trim', label: 'Skirt Hem' },
   { id: 'full-skirt', label: 'Full Skirt' },
+  { id: 'draped-fabric', label: 'Draped Fabric' },
 ];
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
@@ -85,6 +89,11 @@ export function SkirtViewport({
   const roughnessBase = useAppStore((s) => s.doc.pbr.roughnessBase);
   const sheenIntensity = useAppStore((s) => s.doc.pbr.sheenIntensity);
   const normalStrength = useAppStore((s) => s.doc.pbr.normalStrength);
+  const materialMode: PBRMaterialMode = useAppStore(
+    (s) => s.doc.pbr.materialMode ?? 'sheer-lace',
+  );
+  const patternDomain = useAppStore((s) => resolvePatternDomain(s.doc));
+  const updatePBR = useAppStore((s) => s.updatePBR);
   const setViewport3DChannel = useAppStore((s) => s.setViewport3DChannel);
   const setSkirtDisplayMode = useAppStore((s) => s.setSkirtDisplayMode);
   const setCamera3DPreset = useAppStore((s) => s.setCamera3DPreset);
@@ -112,7 +121,7 @@ export function SkirtViewport({
     texRoughness: THREE.CanvasTexture | null;
     boundWidth: number;
     boundHeight: number;
-    boundFullSkirt: boolean;
+    boundRepeatV: boolean;
   } | null>(null);
 
   const syncTexturesToThree = useCallback(
@@ -120,7 +129,14 @@ export function SkirtViewport({
       const ctx = threeRef.current;
       if (!ctx) return;
 
-      const isFullSkirt = (useAppStore.getState().viewport.skirtParams.displayMode ?? 'hem-trim') === 'full-skirt';
+      const storeState = useAppStore.getState();
+      const curDisplay = storeState.viewport.skirtParams.displayMode ?? 'hem-trim';
+      const curDomain = resolvePatternDomain(storeState.doc);
+      const curMatMode: PBRMaterialMode = storeState.doc.pbr.materialMode ?? 'sheer-lace';
+      const repeatV =
+        curDisplay === 'full-skirt' ||
+        curDisplay === 'draped-fabric' ||
+        curDomain === 'pattern-2d';
       const w = sourceCanvases.albedo.width;
       const h = sourceCanvases.albedo.height;
       const texImage = ctx.texAlbedo?.image as HTMLCanvasElement | undefined;
@@ -131,7 +147,7 @@ export function SkirtViewport({
         texImage.height !== h ||
         ctx.boundWidth !== w ||
         ctx.boundHeight !== h ||
-        ctx.boundFullSkirt !== isFullSkirt;
+        ctx.boundRepeatV !== repeatV;
 
       if (forceRebind || sizeMismatch) {
         ctx.texAlbedo?.dispose();
@@ -148,7 +164,7 @@ export function SkirtViewport({
         ): THREE.CanvasTexture => {
           const tex = new THREE.CanvasTexture(canvas);
           tex.wrapS = THREE.RepeatWrapping;
-          tex.wrapT = isFullSkirt ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+          tex.wrapT = repeatV ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
           tex.colorSpace = colorSpace;
           tex.anisotropy = maxAniso;
           tex.needsUpdate = true;
@@ -163,20 +179,26 @@ export function SkirtViewport({
         ctx.texRoughness = makeTex(sourceCanvases.roughness, THREE.NoColorSpace);
 
         ctx.lacePbrMat.map = ctx.texAlbedo;
-        ctx.lacePbrMat.alphaMap = ctx.texAlpha;
+        ctx.lacePbrMat.alphaMap = curMatMode === 'opaque-brocade' ? null : ctx.texAlpha;
         ctx.lacePbrMat.normalMap = ctx.texNormal;
+        ctx.lacePbrMat.bumpMap = ctx.texHeight;
+        ctx.lacePbrMat.bumpScale = 0.022;
         ctx.lacePbrMat.aoMap = ctx.texAo;
         ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
+        ctx.lacePbrMat.roughness = 1.0;
         ctx.lacePbrMat.needsUpdate = true;
 
         ctx.laceSheerMat.map = ctx.texAlbedo;
         ctx.laceSheerMat.alphaMap = ctx.texAlpha;
         ctx.laceSheerMat.normalMap = ctx.texNormal;
+        ctx.laceSheerMat.bumpMap = ctx.texHeight;
+        ctx.laceSheerMat.bumpScale = 0.022;
         ctx.laceSheerMat.aoMap = ctx.texAo;
         ctx.laceSheerMat.roughnessMap = ctx.texRoughness;
+        ctx.laceSheerMat.roughness = 1.0;
         ctx.laceSheerMat.needsUpdate = true;
 
-        const activeCh = useAppStore.getState().viewport.viewport3DChannel;
+        const activeCh = storeState.viewport.viewport3DChannel;
         if (activeCh !== 'final' && activeCh !== 'wireframe') {
           ctx.laceInspectMat.map =
             activeCh === 'alpha'
@@ -185,13 +207,15 @@ export function SkirtViewport({
                 ? ctx.texNormal
                 : activeCh === 'height'
                   ? ctx.texHeight
-                  : ctx.texAo;
+                  : activeCh === 'roughness'
+                    ? ctx.texRoughness
+                    : ctx.texAo;
           ctx.laceInspectMat.needsUpdate = true;
         }
 
         ctx.boundWidth = w;
         ctx.boundHeight = h;
-        ctx.boundFullSkirt = isFullSkirt;
+        ctx.boundRepeatV = repeatV;
       } else {
         ctx.texAlbedo!.needsUpdate = true;
         ctx.texAlpha!.needsUpdate = true;
@@ -245,35 +269,47 @@ export function SkirtViewport({
     controls.update();
 
     const isCageModeInit = initDisplay === 'ruffle-petticoat' || initDisplay === 'single-strip';
+    const isDrapeInit = initDisplay === 'draped-fabric';
     const skirtBodyMat = new THREE.MeshPhysicalMaterial({
-      color: isCageModeInit
-        ? initTheme === 'bright'
-          ? '#B8BCC4'
-          : '#252730'
-        : presetCfg.skirtColor,
-      roughness: isCageModeInit ? 0.88 : Math.max(0.55, presetCfg.skirtRoughness),
+      color: isDrapeInit
+        ? '#23212A'
+        : isCageModeInit
+          ? initTheme === 'bright'
+            ? '#B8BCC4'
+            : '#252730'
+          : presetCfg.skirtColor,
+      roughness: isDrapeInit
+        ? 0.9
+        : isCageModeInit
+          ? 0.88
+          : Math.max(0.55, presetCfg.skirtRoughness),
       metalness: 0.0,
-      sheen: 0.45,
+      sheen: isDrapeInit ? 0.15 : 0.45,
       sheenRoughness: 0.6,
       side: THREE.DoubleSide,
     });
     const skirtSatinMat = new THREE.MeshPhysicalMaterial({
-      color: isCageModeInit ? '#F3F0EA' : presetCfg.satinColor,
-      roughness: 0.55,
+      color: isDrapeInit ? '#3A3745' : isCageModeInit ? '#F3F0EA' : presetCfg.satinColor,
+      roughness: 0.52,
       metalness: 0.0,
-      sheen: 0.6,
+      sheen: 0.65,
       sheenRoughness: 0.45,
       side: THREE.DoubleSide,
     });
 
-    // Two-pass sheer translucent fabric PBR (Pass 1: crisp opaque cordonnet/thread core; Pass 2: sheer gauze/tulle blend)
+    // Two-pass sheer translucent fabric PBR
+    // Pass 1: crisp opaque cordonnet/thread core (alphaTest 0.62, depthWrite true)
+    // Pass 2: sheer gauze/tulle fringe (strict LessDepth so Pass 1 pixels are never double-blended — Fix B-09)
     const lacePbrMat = new THREE.MeshPhysicalMaterial({
       color: '#ffffff',
       roughness: 0.72,
       metalness: 0.0,
-      alphaTest: 0.50,
+      alphaTest: 0.62,
       transparent: false,
       depthWrite: true,
+      depthFunc: THREE.LessEqualDepth,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      bumpScale: 0.022,
       side: THREE.DoubleSide,
       sheen: 0.85,
       sheenRoughness: 0.55,
@@ -285,10 +321,12 @@ export function SkirtViewport({
       color: '#ffffff',
       roughness: 0.72,
       metalness: 0.0,
-      alphaTest: 0.04,
+      alphaTest: 0.08,
       transparent: true,
       depthWrite: false,
-      depthFunc: THREE.LessEqualDepth,
+      depthFunc: THREE.LessDepth,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      bumpScale: 0.022,
       side: THREE.DoubleSide,
       sheen: 0.85,
       sheenRoughness: 0.55,
@@ -338,7 +376,10 @@ export function SkirtViewport({
       texRoughness: null,
       boundWidth: 0,
       boundHeight: 0,
-      boundFullSkirt: (state.viewport.skirtParams.displayMode ?? 'hem-trim') === 'full-skirt',
+      boundRepeatV:
+        initDisplay === 'full-skirt' ||
+        initDisplay === 'draped-fabric' ||
+        resolvePatternDomain(state.doc) === 'pattern-2d',
     };
 
     const resizeObs = new ResizeObserver(() => {
@@ -435,27 +476,46 @@ export function SkirtViewport({
     const preset = SKIRT_PRESETS[skirtParams.presetId];
     const mode = skirtParams.displayMode ?? 'ruffle-petticoat';
     const isCageMode = mode === 'ruffle-petticoat' || mode === 'single-strip';
+    const isDrapeMode = mode === 'draped-fabric';
     applyStudioTheme(studioTheme, ctx.scene, ctx.renderer, ctx.rig, preset.backdropColor);
     applyCameraPreset(cameraPreset, ctx.camera, ctx.controls.target, ctx.rig, mode);
     ctx.controls.update();
 
-    ctx.skirtBodyMat.color.set(
-      isCageMode
-        ? studioTheme === 'bright'
-          ? '#B8BCC4'
-          : '#252730'
-        : preset.skirtColor,
-    );
-    ctx.skirtBodyMat.roughness = isCageMode ? 0.88 : Math.max(0.55, preset.skirtRoughness);
-    ctx.skirtSatinMat.color.set(isCageMode ? '#F3F0EA' : preset.satinColor);
-    ctx.skirtSatinMat.roughness = 0.55;
+    if (isDrapeMode) {
+      ctx.skirtBodyMat.color.set('#23212A');
+      ctx.skirtBodyMat.roughness = 0.9;
+      ctx.skirtBodyMat.sheen = 0.15;
+      ctx.skirtSatinMat.color.set('#3A3745');
+    } else {
+      ctx.skirtBodyMat.color.set(
+        isCageMode
+          ? studioTheme === 'bright'
+            ? '#B8BCC4'
+            : '#252730'
+          : preset.skirtColor,
+      );
+      ctx.skirtBodyMat.roughness = isCageMode ? 0.88 : Math.max(0.55, preset.skirtRoughness);
+      ctx.skirtBodyMat.sheen = 0.45;
+      ctx.skirtSatinMat.color.set(isCageMode ? '#F3F0EA' : preset.satinColor);
+    }
+    ctx.skirtSatinMat.roughness = 0.52;
+    ctx.skirtSatinMat.sheen = 0.65;
 
     if (canvases) {
       syncTexturesToThree(canvases, false);
     } else {
       ctx.renderer.render(ctx.scene, ctx.camera);
     }
-  }, [skirtParams, tileWidth, tileHeight, studioTheme, cameraPreset, canvases, syncTexturesToThree]);
+  }, [
+    skirtParams,
+    tileWidth,
+    tileHeight,
+    patternDomain,
+    studioTheme,
+    cameraPreset,
+    canvases,
+    syncTexturesToThree,
+  ]);
 
   // Direct pipeline subscription (SPEC_V3 §1.1.4): ensures both Main 3D & Floating PiP stay synchronized on resize & edit
   useEffect(() => {
@@ -478,15 +538,40 @@ export function SkirtViewport({
     const ctx = threeRef.current;
     if (!ctx) return;
 
-    const nScale = Math.max(0.2, normalStrength * 0.45);
+    const isBrocade = materialMode === 'opaque-brocade';
+    const reliefScale = Math.max(0.5, Math.min(1.8, normalStrength / 3.2));
+
+    // Single source of truth: uNormalStrength is applied once in normalAo.frag (Fix B-08)
     ctx.lacePbrMat.sheen = sheenIntensity;
-    ctx.lacePbrMat.roughness = roughnessBase;
-    ctx.lacePbrMat.normalScale.set(nScale, nScale);
+    ctx.lacePbrMat.roughness = ctx.texRoughness ? 1.0 : roughnessBase;
+    ctx.lacePbrMat.normalScale.set(1.0, 1.0);
+    ctx.lacePbrMat.bumpScale = 0.022 * reliefScale;
     ctx.lacePbrMat.wireframe = channel === 'wireframe';
 
+    if (isBrocade) {
+      const needsCompile =
+        ctx.lacePbrMat.alphaMap !== null || ctx.lacePbrMat.alphaTest !== 0;
+      ctx.lacePbrMat.alphaMap = null;
+      ctx.lacePbrMat.transparent = false;
+      ctx.lacePbrMat.alphaTest = 0;
+      ctx.lacePbrMat.depthWrite = true;
+      ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
+      if (needsCompile) ctx.lacePbrMat.needsUpdate = true;
+    } else {
+      const needsCompile =
+        ctx.lacePbrMat.alphaMap !== ctx.texAlpha || ctx.lacePbrMat.alphaTest !== 0.62;
+      ctx.lacePbrMat.alphaMap = ctx.texAlpha;
+      ctx.lacePbrMat.transparent = false;
+      ctx.lacePbrMat.alphaTest = 0.62;
+      ctx.lacePbrMat.depthWrite = true;
+      ctx.lacePbrMat.roughnessMap = ctx.texRoughness;
+      if (needsCompile) ctx.lacePbrMat.needsUpdate = true;
+    }
+
     ctx.laceSheerMat.sheen = sheenIntensity;
-    ctx.laceSheerMat.roughness = roughnessBase;
-    ctx.laceSheerMat.normalScale.set(nScale, nScale);
+    ctx.laceSheerMat.roughness = ctx.texRoughness ? 1.0 : roughnessBase;
+    ctx.laceSheerMat.normalScale.set(1.0, 1.0);
+    ctx.laceSheerMat.bumpScale = 0.022 * reliefScale;
     ctx.laceSheerMat.wireframe = false;
 
     const activeLaceMat =
@@ -500,7 +585,9 @@ export function SkirtViewport({
             ? ctx.texNormal
             : channel === 'height'
               ? ctx.texHeight
-              : ctx.texAo;
+              : channel === 'roughness'
+                ? ctx.texRoughness
+                : ctx.texAo;
       ctx.laceInspectMat.needsUpdate = true;
     }
 
@@ -510,13 +597,25 @@ export function SkirtViewport({
       ctx.laceSheerMesh.visible = false;
       customModelRef.current.applyLaceToSlot(customModelInfo.selectedSlotId, activeLaceMat);
     } else {
-      ctx.skirtMesh.visible = true;
+      const isDrape = (skirtParams.displayMode ?? 'ruffle-petticoat') === 'draped-fabric';
+      const showLining = skirtParams.showFabricLining ?? true;
+      ctx.skirtMesh.visible = isDrape ? showLining && !isBrocade : true;
       ctx.laceMesh.visible = true;
       ctx.laceMesh.material = activeLaceMat;
-      ctx.laceSheerMesh.visible = channel === 'final';
+      ctx.laceSheerMesh.visible = channel === 'final' && !isBrocade;
     }
     ctx.renderer.render(ctx.scene, ctx.camera);
-  }, [channel, roughnessBase, sheenIntensity, normalStrength, pbrVersion, customModelInfo]);
+  }, [
+    channel,
+    roughnessBase,
+    sheenIntensity,
+    normalStrength,
+    materialMode,
+    skirtParams.displayMode,
+    skirtParams.showFabricLining,
+    pbrVersion,
+    customModelInfo,
+  ]);
 
   useEffect(() => {
     const ctx = threeRef.current;
@@ -679,6 +778,51 @@ export function SkirtViewport({
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              data-testid="3d-material-mode-toggle"
+              className="flex items-center overflow-hidden"
+              style={{
+                height: '22px',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              <button
+                type="button"
+                aria-pressed={materialMode === 'sheer-lace'}
+                onClick={() => updatePBR({ materialMode: 'sheer-lace' })}
+                style={{
+                  height: '100%',
+                  backgroundColor:
+                    materialMode === 'sheer-lace' ? 'var(--accent-subtle)' : 'transparent',
+                  color:
+                    materialMode === 'sheer-lace' ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                className="ui-control px-1.5 text-[10px] font-medium hover:text-[var(--text-primary)]"
+              >
+                Sheer
+              </button>
+              <button
+                type="button"
+                aria-pressed={materialMode === 'opaque-brocade'}
+                onClick={() => updatePBR({ materialMode: 'opaque-brocade' })}
+                style={{
+                  height: '100%',
+                  borderLeft: '1px solid var(--border-subtle)',
+                  backgroundColor:
+                    materialMode === 'opaque-brocade' ? 'var(--accent-subtle)' : 'transparent',
+                  color:
+                    materialMode === 'opaque-brocade'
+                      ? 'var(--accent)'
+                      : 'var(--text-secondary)',
+                }}
+                className="ui-control px-1.5 text-[10px] font-medium hover:text-[var(--text-primary)]"
+              >
+                Brocade
+              </button>
+            </div>
+
             <select
               aria-label="3D Channel"
               data-testid="3d-channel-select"

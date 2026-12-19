@@ -195,6 +195,25 @@ export function applyCameraPreset(
 
   rig.groundShadow.visible = true;
 
+  if (displayMode === 'draped-fabric') {
+    rig.groundShadow.visible = true;
+    if (preset === 'front-full') {
+      camera.position.set(0, 0.72, 2.75 * narrowZoomFactor);
+      target.set(0, 0.68, 0);
+      rig.sheerBackLight.intensity = 1.4;
+    } else if (preset === 'hem-closeup') {
+      camera.position.set(0.22, 0.58, 1.25 * narrowZoomFactor);
+      target.set(0.04, 0.55, 0);
+      rig.sheerBackLight.intensity = 1.6;
+    } else {
+      camera.position.set(0, 0.65, 1.65 * narrowZoomFactor);
+      target.set(0, 0.62, 0);
+      rig.rimLight.intensity = 2.6;
+      rig.sheerBackLight.intensity = 4.6;
+    }
+    return;
+  }
+
   if (displayMode === 'ruffle-petticoat') {
     if (preset === 'front-full') {
       camera.position.set(0, 0.82, 4.0 * narrowZoomFactor);

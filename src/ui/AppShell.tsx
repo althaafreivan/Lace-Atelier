@@ -498,7 +498,9 @@ export function AppShell() {
         ? 'Strip'
         : displayMode === 'full-skirt'
           ? 'Full'
-          : 'Hem';
+          : displayMode === 'draped-fabric'
+            ? 'Drape'
+            : 'Hem';
 
   return (
     <div
@@ -622,10 +624,12 @@ export function AppShell() {
                             ? 'hem-trim'
                             : displayMode === 'hem-trim'
                               ? 'full-skirt'
-                              : 'ruffle-petticoat',
+                              : displayMode === 'full-skirt'
+                                ? 'draped-fabric'
+                                : 'ruffle-petticoat',
                       )
                     }
-                    title="Cycle 3D Model Preset (Petticoat / Strip / Hem / Full)"
+                    title="Cycle 3D Model Preset (Petticoat / Strip / Hem / Full / Drape)"
                     style={{
                       backgroundColor:
                         displayMode !== 'hem-trim' ? 'var(--accent-subtle)' : 'var(--bg-control)',

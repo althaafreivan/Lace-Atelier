@@ -108,6 +108,10 @@ export class PBRPipeline {
   private readonly progNormalAo: WebGLProgram;
   private readonly progAlphaDilate: WebGLProgram;
   private readonly progBlit: WebGLProgram;
+  private readonly uniformCache = new Map<
+    WebGLProgram,
+    Record<string, WebGLUniformLocation | null>
+  >();
 
   private colorTex: WebGLTexture | null = null;
   private maskTex: WebGLTexture | null = null;
@@ -167,11 +171,75 @@ export class PBRPipeline {
     this.quadVao = vao;
 
     this.progJfaSeed = this.linkProgram(fullscreenQuadVert, jfaSeedFrag);
+    this.cacheUniforms(this.progJfaSeed, ['uMaskTex', 'uMode', 'uUsePacked8']);
+
     this.progJfaStep = this.linkProgram(fullscreenQuadVert, jfaStepFrag);
+    this.cacheUniforms(this.progJfaStep, [
+      'uPrevJfa',
+      'uTexelSize',
+      'uStepPx',
+      'uAspectX',
+      'uAspectY',
+      'uWrapX',
+      'uWrapY',
+      'uHalfDrop',
+      'uUsePacked8',
+    ]);
+
     this.progHeight = this.linkProgram(fullscreenQuadVert, heightSynthesizeFrag);
+    this.cacheUniforms(this.progHeight, [
+      'uMaskTex',
+      'uInteriorJfa',
+      'uBevelRadiusPx',
+      'uWeaveScale',
+      'uWeaveIntensity',
+      'uTexelSize',
+      'uAspectX',
+      'uAspectY',
+      'uWrapX',
+      'uWrapY',
+      'uHalfDrop',
+      'uUsePacked8',
+    ]);
+
     this.progNormalAo = this.linkProgram(fullscreenQuadVert, normalAoFrag);
+    this.cacheUniforms(this.progNormalAo, [
+      'uHeightTex',
+      'uMaskTex',
+      'uTexelSize',
+      'uNormalStrength',
+      'uDirectX',
+      'uAoStrength',
+      'uAoRadiusPx',
+      'uWrapX',
+      'uWrapY',
+      'uHalfDrop',
+    ]);
+
     this.progAlphaDilate = this.linkProgram(fullscreenQuadVert, alphaDilateFrag);
+    this.cacheUniforms(this.progAlphaDilate, [
+      'uColorTex',
+      'uExteriorJfa',
+      'uDilationPx',
+      'uBaseColorTint',
+      'uAspectX',
+      'uAspectY',
+      'uWrapX',
+      'uWrapY',
+      'uHalfDrop',
+      'uMaterialMode',
+      'uBrocadeBaseColor',
+      'uUsePacked8',
+    ]);
+
     this.progBlit = this.linkProgram(fullscreenQuadVert, channelBlitFrag);
+    this.cacheUniforms(this.progBlit, [
+      'uTex',
+      'uHeightTex',
+      'uChannelMode',
+      'uMaterialMode',
+      'uRoughnessBase',
+    ]);
 
     this.colorTex = this.createTexture2D(2, 2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     this.maskTex = this.createTexture2D(2, 2, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
@@ -288,6 +356,8 @@ export class PBRPipeline {
     this.uploadCanvasTexture(this.maskTex!, raster.maskCanvas);
 
     const { wrapX, wrapY } = getWrapAxes(doc.symmetry.mode);
+    const halfDrop = doc.symmetry.mode === 'wall-halfdrop' ? 1 : 0;
+    const materialMode = doc.pbr.materialMode === 'opaque-brocade' ? 1 : 0;
     const usePacked8 = this.supportsFloatFbo ? 0 : 1;
     const aspectScale = width / Math.max(1, doc.tileWidth);
 
@@ -299,6 +369,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
       this.jfaPing!,
       this.jfaPong!,
     );
@@ -312,6 +383,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
       aspectScale,
     );
 
@@ -323,6 +395,7 @@ export class PBRPipeline {
       this.normalAoFbo!,
       wrapX,
       wrapY,
+      halfDrop,
       aspectScale,
     );
 
@@ -334,6 +407,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
       this.jfaPing!,
       this.jfaPong!,
     );
@@ -347,16 +421,18 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
+      materialMode,
       aspectScale,
     );
 
     // Blit all 6 channels to 2D transfer canvases without gl.readPixels
-    this.blitToTransfer(width, height, this.albedoRt!.tex, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.albedo);
-    this.blitToTransfer(width, height, this.maskTex!, 1, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.alpha);
-    this.blitToTransfer(width, height, this.heightRt!.tex, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.height);
-    this.blitToTransfer(width, height, this.normalTex!, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.normal);
-    this.blitToTransfer(width, height, this.aoTex!, 0, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.ao);
-    this.blitToTransfer(width, height, this.heightRt!.tex, 2, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.roughness);
+    this.blitToTransfer(width, height, this.albedoRt!.tex, 0, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.albedo);
+    this.blitToTransfer(width, height, this.maskTex!, 1, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.alpha);
+    this.blitToTransfer(width, height, this.heightRt!.tex, 0, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.height);
+    this.blitToTransfer(width, height, this.normalTex!, 0, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.normal);
+    this.blitToTransfer(width, height, this.aoTex!, 0, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.ao);
+    this.blitToTransfer(width, height, this.maskTex!, 2, materialMode, doc.pbr.roughnessBase, this.heightRt!.tex, this.transfers.roughness);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
@@ -389,6 +465,9 @@ export class PBRPipeline {
     const tempColorTex = this.createTexture2D(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
     const tempMaskTex = this.createTexture2D(width, height, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR);
 
+    if (typeof gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL === 'number') {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, tempColorTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, raster.colorCanvas);
@@ -416,6 +495,8 @@ export class PBRPipeline {
 
     try {
       const { wrapX, wrapY } = getWrapAxes(doc.symmetry.mode);
+      const halfDrop = doc.symmetry.mode === 'wall-halfdrop' ? 1 : 0;
+      const materialMode = doc.pbr.materialMode === 'opaque-brocade' ? 1 : 0;
       const aspectScale = width / Math.max(1, doc.tileWidth);
 
       const interior = this.runJfaWithMask(
@@ -425,6 +506,7 @@ export class PBRPipeline {
         usePacked8,
         wrapX,
         wrapY,
+        halfDrop,
         tempMaskTex,
         jfaA,
         jfaB,
@@ -439,6 +521,7 @@ export class PBRPipeline {
         usePacked8,
         wrapX,
         wrapY,
+        halfDrop,
         aspectScale,
       );
       this.runNormalAoPassWithMask(
@@ -450,6 +533,7 @@ export class PBRPipeline {
         mrtFbo,
         wrapX,
         wrapY,
+        halfDrop,
         aspectScale,
       );
 
@@ -460,6 +544,7 @@ export class PBRPipeline {
         usePacked8,
         wrapX,
         wrapY,
+        halfDrop,
         tempMaskTex,
         jfaA,
         jfaB,
@@ -474,12 +559,14 @@ export class PBRPipeline {
         usePacked8,
         wrapX,
         wrapY,
+        halfDrop,
+        materialMode,
         aspectScale,
       );
 
       // Render alpha & roughness into 8-bit FBOs
-      this.drawBlitToFbo(width, height, tempMaskTex, 1, doc.pbr.roughnessBase, heightRt.tex, alphaRt.fbo);
-      this.drawBlitToFbo(width, height, heightRt.tex, 2, doc.pbr.roughnessBase, heightRt.tex, roughRt.fbo);
+      this.drawBlitToFbo(width, height, tempMaskTex, 1, materialMode, doc.pbr.roughnessBase, heightRt.tex, alphaRt.fbo);
+      this.drawBlitToFbo(width, height, tempMaskTex, 2, materialMode, doc.pbr.roughnessBase, heightRt.tex, roughRt.fbo);
 
       const readRgba8 = (fbo: WebGLFramebuffer): Uint8Array => {
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -561,6 +648,27 @@ export class PBRPipeline {
     gl.deleteProgram(this.progNormalAo);
     gl.deleteProgram(this.progAlphaDilate);
     gl.deleteProgram(this.progBlit);
+    this.uniformCache.clear();
+  }
+
+  private cacheUniforms(prog: WebGLProgram, names: readonly string[]): void {
+    const map: Record<string, WebGLUniformLocation | null> = {};
+    for (const name of names) {
+      map[name] = this.gl.getUniformLocation(prog, name);
+    }
+    this.uniformCache.set(prog, map);
+  }
+
+  private getUniform(prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let map = this.uniformCache.get(prog);
+    if (!map) {
+      map = {};
+      this.uniformCache.set(prog, map);
+    }
+    if (!(name in map)) {
+      map[name] = this.gl.getUniformLocation(prog, name);
+    }
+    return map[name];
   }
 
   private testFloatFboCompleteness(): boolean {
@@ -727,6 +835,9 @@ export class PBRPipeline {
 
   private uploadCanvasTexture(tex: WebGLTexture, source: HTMLCanvasElement): void {
     const gl = this.gl;
+    if (typeof gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL === 'number') {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    }
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, source);
@@ -747,6 +858,7 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     ping: RenderTarget,
     pong: RenderTarget,
   ): RenderTarget {
@@ -757,6 +869,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
       this.maskTex!,
       ping,
       pong,
@@ -770,6 +883,7 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     maskTex: WebGLTexture,
     ping: RenderTarget,
     pong: RenderTarget,
@@ -778,9 +892,9 @@ export class PBRPipeline {
     gl.useProgram(this.progJfaSeed);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaSeed, 'uMaskTex'), 0);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaSeed, 'uMode'), mode);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaSeed, 'uUsePacked8'), usePacked8);
+    gl.uniform1i(this.getUniform(this.progJfaSeed, 'uMaskTex'), 0);
+    gl.uniform1i(this.getUniform(this.progJfaSeed, 'uMode'), mode);
+    gl.uniform1i(this.getUniform(this.progJfaSeed, 'uUsePacked8'), usePacked8);
     this.drawFullscreen(ping.fbo, width, height);
 
     const steps = computeJfaSteps(Math.max(width, height));
@@ -789,14 +903,15 @@ export class PBRPipeline {
 
     const maxSide = Math.max(1, width, height);
     gl.useProgram(this.progJfaStep);
-    gl.uniform2f(gl.getUniformLocation(this.progJfaStep, 'uTexelSize'), 1 / width, 1 / height);
-    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectX'), width / maxSide);
-    gl.uniform1f(gl.getUniformLocation(this.progJfaStep, 'uAspectY'), height / maxSide);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uWrapX'), wrapX ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uWrapY'), wrapY ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progJfaStep, 'uUsePacked8'), usePacked8);
-    const prevLoc = gl.getUniformLocation(this.progJfaStep, 'uPrevJfa');
-    const stepLoc = gl.getUniformLocation(this.progJfaStep, 'uStepPx');
+    gl.uniform2f(this.getUniform(this.progJfaStep, 'uTexelSize'), 1 / width, 1 / height);
+    gl.uniform1f(this.getUniform(this.progJfaStep, 'uAspectX'), width / maxSide);
+    gl.uniform1f(this.getUniform(this.progJfaStep, 'uAspectY'), height / maxSide);
+    gl.uniform1i(this.getUniform(this.progJfaStep, 'uWrapX'), wrapX ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progJfaStep, 'uWrapY'), wrapY ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progJfaStep, 'uHalfDrop'), halfDrop);
+    gl.uniform1i(this.getUniform(this.progJfaStep, 'uUsePacked8'), usePacked8);
+    const prevLoc = this.getUniform(this.progJfaStep, 'uPrevJfa');
+    const stepLoc = this.getUniform(this.progJfaStep, 'uStepPx');
 
     for (const stepPx of steps) {
       gl.activeTexture(gl.TEXTURE0);
@@ -821,6 +936,7 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     aspectScale: number,
   ): void {
     this.runHeightPassWithMask(
@@ -833,6 +949,7 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
       aspectScale,
     );
   }
@@ -847,28 +964,31 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     aspectScale: number,
   ): void {
     const gl = this.gl;
     gl.useProgram(this.progHeight);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
-    gl.uniform1i(gl.getUniformLocation(this.progHeight, 'uMaskTex'), 0);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uMaskTex'), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, interiorTex);
-    gl.uniform1i(gl.getUniformLocation(this.progHeight, 'uInteriorJfa'), 1);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uInteriorJfa'), 1);
 
     gl.uniform1f(
-      gl.getUniformLocation(this.progHeight, 'uBevelRadiusPx'),
+      this.getUniform(this.progHeight, 'uBevelRadiusPx'),
       Math.max(1, doc.pbr.bevelRadiusPx * aspectScale),
     );
-    gl.uniform1f(gl.getUniformLocation(this.progHeight, 'uWeaveScale'), doc.pbr.weaveScale);
-    gl.uniform1f(gl.getUniformLocation(this.progHeight, 'uWeaveIntensity'), doc.pbr.weaveIntensity);
-    gl.uniform1f(gl.getUniformLocation(this.progHeight, 'uAspectX'), width);
-    gl.uniform1f(gl.getUniformLocation(this.progHeight, 'uAspectY'), height);
-    gl.uniform1i(gl.getUniformLocation(this.progHeight, 'uWrapX'), wrapX ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progHeight, 'uWrapY'), wrapY ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progHeight, 'uUsePacked8'), usePacked8);
+    gl.uniform1f(this.getUniform(this.progHeight, 'uWeaveScale'), doc.pbr.weaveScale);
+    gl.uniform1f(this.getUniform(this.progHeight, 'uWeaveIntensity'), doc.pbr.weaveIntensity);
+    gl.uniform2f(this.getUniform(this.progHeight, 'uTexelSize'), 1 / width, 1 / height);
+    gl.uniform1f(this.getUniform(this.progHeight, 'uAspectX'), width);
+    gl.uniform1f(this.getUniform(this.progHeight, 'uAspectY'), height);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uWrapX'), wrapX ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uWrapY'), wrapY ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uHalfDrop'), halfDrop);
+    gl.uniform1i(this.getUniform(this.progHeight, 'uUsePacked8'), usePacked8);
 
     this.drawFullscreen(outFbo, width, height);
   }
@@ -881,6 +1001,7 @@ export class PBRPipeline {
     outMrtFbo: WebGLFramebuffer,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     aspectScale: number,
   ): void {
     this.runNormalAoPassWithMask(
@@ -892,6 +1013,7 @@ export class PBRPipeline {
       outMrtFbo,
       wrapX,
       wrapY,
+      halfDrop,
       aspectScale,
     );
   }
@@ -905,33 +1027,35 @@ export class PBRPipeline {
     outMrtFbo: WebGLFramebuffer,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
     aspectScale: number,
   ): void {
     const gl = this.gl;
     gl.useProgram(this.progNormalAo);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, heightTex);
-    gl.uniform1i(gl.getUniformLocation(this.progNormalAo, 'uHeightTex'), 0);
+    gl.uniform1i(this.getUniform(this.progNormalAo, 'uHeightTex'), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, maskTex);
-    gl.uniform1i(gl.getUniformLocation(this.progNormalAo, 'uMaskTex'), 1);
+    gl.uniform1i(this.getUniform(this.progNormalAo, 'uMaskTex'), 1);
 
-    gl.uniform2f(gl.getUniformLocation(this.progNormalAo, 'uTexelSize'), 1 / width, 1 / height);
+    gl.uniform2f(this.getUniform(this.progNormalAo, 'uTexelSize'), 1 / width, 1 / height);
     gl.uniform1f(
-      gl.getUniformLocation(this.progNormalAo, 'uNormalStrength'),
+      this.getUniform(this.progNormalAo, 'uNormalStrength'),
       doc.pbr.normalStrength,
     );
     gl.uniform1i(
-      gl.getUniformLocation(this.progNormalAo, 'uDirectX'),
+      this.getUniform(this.progNormalAo, 'uDirectX'),
       doc.pbr.normalFormat === 'directx' ? 1 : 0,
     );
-    gl.uniform1f(gl.getUniformLocation(this.progNormalAo, 'uAoStrength'), doc.pbr.aoStrength);
+    gl.uniform1f(this.getUniform(this.progNormalAo, 'uAoStrength'), doc.pbr.aoStrength);
     gl.uniform1f(
-      gl.getUniformLocation(this.progNormalAo, 'uAoRadiusPx'),
+      this.getUniform(this.progNormalAo, 'uAoRadiusPx'),
       Math.max(1, doc.pbr.aoRadiusPx * aspectScale),
     );
-    gl.uniform1i(gl.getUniformLocation(this.progNormalAo, 'uWrapX'), wrapX ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progNormalAo, 'uWrapY'), wrapY ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progNormalAo, 'uWrapX'), wrapX ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progNormalAo, 'uWrapY'), wrapY ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progNormalAo, 'uHalfDrop'), halfDrop);
 
     this.drawFullscreen(outMrtFbo, width, height);
   }
@@ -945,6 +1069,8 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
+    materialMode: number,
     aspectScale: number,
   ): void {
     this.runAlphaDilatePassWithTextures(
@@ -957,6 +1083,8 @@ export class PBRPipeline {
       usePacked8,
       wrapX,
       wrapY,
+      halfDrop,
+      materialMode,
       aspectScale,
     );
   }
@@ -971,28 +1099,34 @@ export class PBRPipeline {
     usePacked8: number,
     wrapX: boolean,
     wrapY: boolean,
+    halfDrop: number,
+    materialMode: number,
     aspectScale: number,
   ): void {
     const gl = this.gl;
     const [r, g, b] = hexToRgbNorm(doc.pbr.baseColorHex);
+    const [br, bg, bb] = hexToRgbNorm(doc.pbr.brocadeBaseColor ?? '#23202A');
     gl.useProgram(this.progAlphaDilate);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, colorTex);
-    gl.uniform1i(gl.getUniformLocation(this.progAlphaDilate, 'uColorTex'), 0);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uColorTex'), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, exteriorTex);
-    gl.uniform1i(gl.getUniformLocation(this.progAlphaDilate, 'uExteriorJfa'), 1);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uExteriorJfa'), 1);
 
     gl.uniform1f(
-      gl.getUniformLocation(this.progAlphaDilate, 'uDilationPx'),
+      this.getUniform(this.progAlphaDilate, 'uDilationPx'),
       Math.max(0, doc.pbr.dilationPx * aspectScale),
     );
-    gl.uniform3f(gl.getUniformLocation(this.progAlphaDilate, 'uBaseColorTint'), r, g, b);
-    gl.uniform1f(gl.getUniformLocation(this.progAlphaDilate, 'uAspectX'), width);
-    gl.uniform1f(gl.getUniformLocation(this.progAlphaDilate, 'uAspectY'), height);
-    gl.uniform1i(gl.getUniformLocation(this.progAlphaDilate, 'uWrapX'), wrapX ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progAlphaDilate, 'uWrapY'), wrapY ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(this.progAlphaDilate, 'uUsePacked8'), usePacked8);
+    gl.uniform3f(this.getUniform(this.progAlphaDilate, 'uBaseColorTint'), r, g, b);
+    gl.uniform1f(this.getUniform(this.progAlphaDilate, 'uAspectX'), width);
+    gl.uniform1f(this.getUniform(this.progAlphaDilate, 'uAspectY'), height);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uWrapX'), wrapX ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uWrapY'), wrapY ? 1 : 0);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uHalfDrop'), halfDrop);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uMaterialMode'), materialMode);
+    gl.uniform3f(this.getUniform(this.progAlphaDilate, 'uBrocadeBaseColor'), br, bg, bb);
+    gl.uniform1i(this.getUniform(this.progAlphaDilate, 'uUsePacked8'), usePacked8);
 
     this.drawFullscreen(outFbo, width, height);
   }
@@ -1002,6 +1136,7 @@ export class PBRPipeline {
     height: number,
     tex: WebGLTexture,
     channelMode: number,
+    materialMode: number,
     roughnessBase: number,
     heightTex: WebGLTexture,
     fbo: WebGLFramebuffer | null,
@@ -1010,12 +1145,13 @@ export class PBRPipeline {
     gl.useProgram(this.progBlit);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.uniform1i(gl.getUniformLocation(this.progBlit, 'uTex'), 0);
+    gl.uniform1i(this.getUniform(this.progBlit, 'uTex'), 0);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, heightTex);
-    gl.uniform1i(gl.getUniformLocation(this.progBlit, 'uHeightTex'), 1);
-    gl.uniform1i(gl.getUniformLocation(this.progBlit, 'uChannelMode'), channelMode);
-    gl.uniform1f(gl.getUniformLocation(this.progBlit, 'uRoughnessBase'), roughnessBase);
+    gl.uniform1i(this.getUniform(this.progBlit, 'uHeightTex'), 1);
+    gl.uniform1i(this.getUniform(this.progBlit, 'uChannelMode'), channelMode);
+    gl.uniform1i(this.getUniform(this.progBlit, 'uMaterialMode'), materialMode);
+    gl.uniform1f(this.getUniform(this.progBlit, 'uRoughnessBase'), roughnessBase);
     this.drawFullscreen(fbo, width, height);
   }
 
@@ -1024,6 +1160,7 @@ export class PBRPipeline {
     height: number,
     tex: WebGLTexture,
     channelMode: number,
+    materialMode: number,
     roughnessBase: number,
     heightTex: WebGLTexture,
     target: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D },
@@ -1036,7 +1173,7 @@ export class PBRPipeline {
       target.canvas.width = width;
       target.canvas.height = height;
     }
-    this.drawBlitToFbo(width, height, tex, channelMode, roughnessBase, heightTex, null);
+    this.drawBlitToFbo(width, height, tex, channelMode, materialMode, roughnessBase, heightTex, null);
     target.ctx.setTransform(1, 0, 0, 1, 0, 0);
     target.ctx.clearRect(0, 0, width, height);
     target.ctx.drawImage(this.glCanvas, 0, 0, width, height);

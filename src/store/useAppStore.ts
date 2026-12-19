@@ -633,7 +633,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           showHemLine: true,
           skirtParams: {
             ...state.viewport.skirtParams,
-            displayMode: curDisplay === 'full-skirt' ? 'ruffle-petticoat' : curDisplay,
+            displayMode:
+              curDisplay === 'full-skirt' || curDisplay === 'draped-fabric'
+                ? 'ruffle-petticoat'
+                : curDisplay,
           },
         },
         ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
@@ -1590,8 +1593,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       const curDisplay = state.viewport.skirtParams.displayMode ?? 'ruffle-petticoat';
       const nextDisplay: SkirtDisplayMode =
         domain === 'pattern-2d'
-          ? 'full-skirt'
-          : curDisplay === 'full-skirt'
+          ? curDisplay === 'draped-fabric'
+            ? 'draped-fabric'
+            : 'full-skirt'
+          : curDisplay === 'full-skirt' || curDisplay === 'draped-fabric'
             ? 'ruffle-petticoat'
             : curDisplay;
       return {
