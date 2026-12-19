@@ -190,6 +190,7 @@ export function generateBridgeLayer(
   samples: BridgeEndpointSample[],
   hulls: BotanicalComponentHull[],
   tileWidth: number,
+  tileHeight = 512,
 ): BridgeOutput {
   const nextId = createDeterministicIdGen(params.seed, 'l4');
   const archetype = normalizeArchetypeId(params.archetype);
@@ -200,6 +201,8 @@ export function generateBridgeLayer(
     name: 'L4: Guipure Bridges',
     role: 'bridges',
     booleanOp: 'add',
+    semanticRole: 'motif',
+    knockoutBelow: false,
     elevation: 0.45,
     threadRoundness: 0.85,
     fillEnabled: true,
@@ -262,7 +265,7 @@ export function generateBridgeLayer(
         const insideFast = (pt: Vec2): boolean => {
           const tbl = frame.edgeYTable;
           if (tbl && tbl.length >= 2) {
-            if (pt.y < frame.yHeadingBottom || pt.y > tileWidth) return false;
+            if (pt.y < frame.yHeadingBottom || pt.y > tileHeight) return false;
             const n = tbl.length - 1;
             const f = (pt.x / tileWidth) * n;
             const i0 = Math.min(n - 1, Math.max(0, Math.floor(f)));
@@ -285,19 +288,15 @@ export function generateBridgeLayer(
           if (hull.componentId === sA.componentId || hull.componentId === sB.componentId) {
             continue;
           }
-          const testCenter = { x: hull.center.x + (shiftX === tileWidth ? tileWidth : 0), y: hull.center.y };
-          const { dist: hDist, t } = pointToSegmentDist(testCenter, sA.pos, bPos);
-          if (t > 0.08 && t < 0.92 && hDist < hull.radius * 0.72) {
-            cutsMotifInterior = true;
-            break;
-          }
-          if (shiftX === 0) {
-            const { dist: d0, t: t0 } = pointToSegmentDist(hull.center, sA.pos, bPos);
-            if (t0 > 0.08 && t0 < 0.92 && d0 < hull.radius * 0.72) {
+          for (const hullShiftX of [-tileWidth, 0, tileWidth]) {
+            const testCenter = { x: hull.center.x + hullShiftX, y: hull.center.y };
+            const { dist: hDist, t } = pointToSegmentDist(testCenter, sA.pos, bPos);
+            if (t > 0.08 && t < 0.92 && hDist < hull.radius * 0.72) {
               cutsMotifInterior = true;
               break;
             }
           }
+          if (cutsMotifInterior) break;
         }
         if (cutsMotifInterior) continue;
 

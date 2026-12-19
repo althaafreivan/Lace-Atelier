@@ -573,46 +573,75 @@ export function extractBotanicalMotif(
       options.transparentBg,
     );
 
+    // Separate Print B&W output (colorRgba & svgMarkup stay black ink on white/transparent)
+    // vs Insert Into Lace Canvas vectorLayers (ivory thread on dark canvas unless opaque paper backing).
+    const hasPaperBacking = options.opaquePaperBacking ?? !options.transparentBg;
+    const canvasThreadColor = options.threadColor ?? '#F5F0E6';
     const vectorLayers: GeneratedSubLayer[] = [];
-    if (silhouetteSubPaths.length > 0) {
-      vectorLayers.push({
-        id: createNodeId('sub'),
-        name: 'Engrave Silhouette',
-        role: 'botanical',
-        booleanOp: 'add',
-        semanticRole: 'motif',
-        knockoutBelow: true,
-        elevation: 0.35,
-        threadRoundness: 0.5,
-        fillEnabled: !options.transparentBg,
-        fillColor: '#FFFFFF',
-        fillOpacity: options.transparentBg ? 0.02 : 1,
-        strokeEnabled: false,
-        strokeColor: '#141414',
-        strokeWidth: 0,
-        opacity: 1,
-        subPaths: silhouetteSubPaths,
-      });
-    }
-    if (inkSubPaths.length > 0) {
-      vectorLayers.push({
-        id: createNodeId('sub'),
-        name: 'Engrave Ink Linework',
-        role: 'botanical',
-        booleanOp: 'add',
-        semanticRole: 'motif',
-        knockoutBelow: false,
-        elevation: 0.85,
-        threadRoundness: 0.75,
-        fillEnabled: true,
-        fillColor: '#141414',
-        fillOpacity: 1,
-        strokeEnabled: false,
-        strokeColor: '#141414',
-        strokeWidth: 0,
-        opacity: 1,
-        subPaths: inkSubPaths,
-      });
+
+    if (hasPaperBacking) {
+      if (silhouetteSubPaths.length > 0) {
+        vectorLayers.push({
+          id: createNodeId('sub'),
+          name: 'Engrave Silhouette',
+          role: 'botanical',
+          booleanOp: 'add',
+          semanticRole: 'motif',
+          knockoutBelow: true,
+          elevation: 0.35,
+          threadRoundness: 0.5,
+          fillEnabled: true,
+          fillColor: '#FFFFFF',
+          fillOpacity: 1,
+          strokeEnabled: false,
+          strokeColor: '#141414',
+          strokeWidth: 0,
+          opacity: 1,
+          subPaths: silhouetteSubPaths,
+        });
+      }
+      if (inkSubPaths.length > 0) {
+        vectorLayers.push({
+          id: createNodeId('sub'),
+          name: 'Engrave Ink Linework',
+          role: 'botanical',
+          booleanOp: 'add',
+          semanticRole: 'motif',
+          knockoutBelow: false,
+          elevation: 0.85,
+          threadRoundness: 0.75,
+          fillEnabled: true,
+          fillColor: '#141414',
+          fillOpacity: 1,
+          strokeEnabled: false,
+          strokeColor: '#141414',
+          strokeWidth: 0,
+          opacity: 1,
+          subPaths: inkSubPaths,
+        });
+      }
+    } else {
+      const darkCanvasLinework = inkSubPaths.length > 0 ? inkSubPaths : silhouetteSubPaths;
+      if (darkCanvasLinework.length > 0) {
+        vectorLayers.push({
+          id: createNodeId('sub'),
+          name: 'Engrave Ink Linework',
+          role: 'botanical',
+          booleanOp: 'add',
+          semanticRole: 'motif',
+          knockoutBelow: false,
+          elevation: 0.85,
+          threadRoundness: 0.75,
+          fillEnabled: true,
+          fillColor: canvasThreadColor,
+          fillOpacity: 1,
+          strokeEnabled: false,
+          strokeColor: canvasThreadColor,
+          strokeWidth: 0,
+          opacity: 1,
+          subPaths: darkCanvasLinework,
+        });
+      }
     }
 
     return {

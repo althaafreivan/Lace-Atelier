@@ -191,48 +191,43 @@ function samplePetalEnvelopePolygon(
 
 /**
  * Evaluate smooth Catmull-Rom / polyline Bezier curve through open periodic polyline.
+ * When `periodicX` is true, computes wrapped neighbor tangents so dy/dx is C^1 continuous across x=0 <-> x=W.
  */
 function openPolylineToSmoothBeziers(
   pts: Vec2[],
   nextId: (prefix?: string) => string,
   closed = false,
+  periodicX = false,
+  tileWidth?: number,
 ): BezierAnchor[] {
   const n = pts.length;
   if (n < 2) return [];
   const anchors: BezierAnchor[] = [];
   const tension = 0.2;
+  const wrapW = periodicX && n >= 3 ? (tileWidth ?? pts[n - 1].x - pts[0].x) : 0;
+
   for (let i = 0; i < n; i++) {
-    const prev = i === 0 ? pts[0] : pts[i - 1];
-    const next = i === n - 1 ? pts[n - 1] : pts[i + 1];
+    let prev: Vec2;
+    let next: Vec2;
+    if (periodicX && !closed && n >= 3) {
+      prev = i === 0 ? { x: pts[n - 2].x - wrapW, y: pts[n - 2].y } : pts[i - 1];
+      next = i === n - 1 ? { x: pts[1].x + wrapW, y: pts[1].y } : pts[i + 1];
+    } else {
+      prev = i === 0 ? pts[0] : pts[i - 1];
+      next = i === n - 1 ? pts[n - 1] : pts[i + 1];
+    }
     const tx = (next.x - prev.x) * tension;
     const ty = (next.y - prev.y) * tension;
+    const isOpenCorner = !closed && !periodicX && (i === 0 || i === n - 1);
     anchors.push({
       id: nextId('ed'),
       pos: { x: pts[i].x, y: pts[i].y },
-      handleIn: i === 0 && !closed ? { x: 0, y: 0 } : { x: -tx, y: -ty },
-      handleOut: i === n - 1 && !closed ? { x: 0, y: 0 } : { x: tx, y: ty },
-      mode: i === 0 || i === n - 1 ? 'corner' : 'mirrored',
+      handleIn: i === 0 && isOpenCorner ? { x: 0, y: 0 } : { x: -tx, y: -ty },
+      handleOut: i === n - 1 && isOpenCorner ? { x: 0, y: 0 } : { x: tx, y: ty },
+      mode: isOpenCorner ? 'corner' : 'mirrored',
     });
   }
   return anchors;
-}
-
-export function evaluateScallopEdgeY(
-  u: number,
-  k: number,
-  alpha: number,
-  yBase: number,
-  a1: number,
-  a2: number,
-  noise?: PeriodicNoiseField,
-  noiseScale = 0,
-): number {
-  const wrapU = u - Math.floor(u);
-  const sinTerm = Math.abs(Math.sin(Math.PI * k * wrapU));
-  const cosTerm = Math.cos(2 * Math.PI * k * wrapU);
-  const baseY = yBase + a1 * Math.pow(sinTerm, alpha) + a2 * cosTerm;
-  if (!noise || noiseScale <= 0) return baseY;
-  return baseY + noiseScale * Math.sin(Math.PI * k * wrapU) * noise.periodic1D(wrapU, 1.8);
 }
 
 export interface SkeletonOutput {
@@ -522,8 +517,8 @@ export function generateSkeletonLayer(
     anchors: buildLinearPolygonAnchors(rungPts, nextId, false),
   });
 
-  // 1b. Contour-Driven Compound Scallop Outer Satin Cordonnet + Inner Echo Cord
-  const outerBeziers = openPolylineToSmoothBeziers(edgePolyline, nextId, false);
+  // 1b. Contour-Driven Compound Scallop Outer Satin Cordonnet + Inner Echo Cord (periodic C^1 across x=0 <-> x=W)
+  const outerBeziers = openPolylineToSmoothBeziers(edgePolyline, nextId, false, true, tileWidth);
   if (outerBeziers.length >= 3) {
     subPaths.push({ closed: false, anchors: outerBeziers });
   }
@@ -532,7 +527,7 @@ export function generateSkeletonLayer(
     x: p.x,
     y: Math.max(yHeadingBottom + 12, p.y - 8.5 * wScale),
   }));
-  const echoBeziers = openPolylineToSmoothBeziers(echoPolyline, nextId, false);
+  const echoBeziers = openPolylineToSmoothBeziers(echoPolyline, nextId, false, true, tileWidth);
   if (echoBeziers.length >= 3) {
     subPaths.push({ closed: false, anchors: echoBeziers });
   }
@@ -608,6 +603,8 @@ export function generateSkeletonLayer(
       name: 'L1: Top Selvedge & Scallop Cordonnet',
       role: 'skeleton',
       booleanOp: 'add',
+      semanticRole: 'motif',
+      knockoutBelow: false,
       elevation: 1.0,
       threadRoundness: 0.94,
       fillEnabled: false,

@@ -11,6 +11,7 @@ import {
   type BotanicalExtractionParams,
   type DocumentState,
   type SceneNode,
+  type SymbolDef,
   type UserGuide,
 } from './schema';
 
@@ -124,6 +125,23 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
     ...(symRaw as unknown as DocumentState['symmetry']),
   };
 
+  const symbolDefs: Record<string, SymbolDef> = {};
+  if (typeof candidate.symbolDefs === 'object' && candidate.symbolDefs !== null) {
+    for (const [key, val] of Object.entries(candidate.symbolDefs as Record<string, unknown>)) {
+      if (typeof val !== 'object' || val === null) continue;
+      const entry = val as Partial<SymbolDef>;
+      if (typeof entry.id === 'string' && Array.isArray(entry.subPaths)) {
+        symbolDefs[key] = {
+          id: entry.id,
+          width: typeof entry.width === 'number' && Number.isFinite(entry.width) ? entry.width : 1,
+          height: typeof entry.height === 'number' && Number.isFinite(entry.height) ? entry.height : 1,
+          subPaths: entry.subPaths,
+          silhouette: Array.isArray(entry.silhouette) ? entry.silhouette : undefined,
+        };
+      }
+    }
+  }
+
   return {
     ...raw,
     patternDomain: resolvePatternDomain({
@@ -134,6 +152,7 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
       symmetry: upgradedSymmetry,
     }),
     nodes: upgradedNodes,
+    symbolDefs,
     symmetry: upgradedSymmetry,
     pbr: {
       ...createDefaultPBRConfig(),

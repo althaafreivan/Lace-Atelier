@@ -117,7 +117,7 @@ export class SpatialIndex {
         return;
       }
 
-      const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+      const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight, doc.symbolDefs);
       const allSp = flattenEvaluatedSubPaths(geo);
       if (allSp.length === 0) return;
 
@@ -225,7 +225,7 @@ export class SpatialIndex {
       const inv = invertMatrix(item.instanceMatrix);
       if (!inv) continue;
       const localQuery = applyMatrixToPoint(inv, queryPos);
-      const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+      const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight, doc.symbolDefs);
       const allSp = flattenEvaluatedSubPaths(geo);
       const strokeHalf = node.style.strokeEnabled
         ? (geo.overrideStrokeWidth ?? node.style.strokeWidth) * 0.5
@@ -487,7 +487,7 @@ export function getBBoxForNodes(
       for (const cid of node.childIds) visit(cid);
       return;
     }
-    const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+    const geo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight, doc.symbolDefs);
     const allSp = flattenEvaluatedSubPaths(geo);
     const worldMat =
       node.type === 'procedural-stamp'

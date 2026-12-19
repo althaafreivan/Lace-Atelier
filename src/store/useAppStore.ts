@@ -16,6 +16,7 @@ import {
   createNodeId,
   createSampleMotifNode,
   resolveNodeSemantics,
+  resolvePatternDomain,
   type ActiveTool,
   type BooleanOp,
   type BotanicalExtractionParams,
@@ -69,6 +70,7 @@ import {
   generateLaceShuiLayers,
 } from '../engine/procedural/laceShui/laceShuiEngine';
 import type { GeneratedSubLayer, LaceShuiArchetypeId, LaceShuiParams } from '../engine/procedural/laceShui/grammarTypes';
+import { nextDeterministicSeed } from '../engine/procedural/shared/prng';
 import type { SynthesizedLaceScene } from '../engine/botanical/imageToLace';
 import {
   createDefaultLaceShuiParams,
@@ -128,6 +130,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   laceShuiOpen: boolean;
   laceShuiParams: LaceShuiParams;
   botanicalOpen: boolean;
+  fitRequestNonce: number;
   persistenceStatus: PersistenceStatus;
   lastSavedAt: number | null;
   recoveredFromStorage: boolean;
@@ -152,7 +155,7 @@ interface AppStoreState extends DocumentStoreSnapshot {
   }) => NodeId;
   applySynthesizedBotanicalLace: (scene: SynthesizedLaceScene) => void;
   bakeSelectedBotanicalMotifNode: (nodeId: NodeId) => void;
-  selectLaceShuiArchetype: (archetype: LaceShuiArchetypeId) => void;
+  selectLaceShuiArchetype: (archetype: LaceShuiArchetypeId, mode?: 'replace' | 'add-layer') => void;
   updateLaceShuiParams: (partial: Partial<LaceShuiParams>) => void;
   rollLaceShuiSeed: () => void;
   commitLiveLaceShui: () => void;
@@ -258,19 +261,52 @@ function applyDocMutation(
   }
 }
 
+function isPureProceduralPresetDoc(doc: DocumentState): boolean {
+  if (doc.rootIds.length === 0) return false;
+  if (doc.rootIds.length === 1 && doc.nodes[doc.rootIds[0]]?.type === 'procedural-laceshui') {
+    return true;
+  }
+  const roots = doc.rootIds.map((id) => doc.nodes[id]).filter(Boolean);
+  if (roots.length !== doc.rootIds.length) return false;
+
+  const isBotanicalSynth = roots.every(
+    (n) =>
+      n.type === 'group' &&
+      (n.name === '[Fond] Ground Net' ||
+        n.name === '[Motif] Scallop & Rails' ||
+        n.name === '[Motif] Botanical Clusters' ||
+        n.name === '[Hole] Openwork'),
+  );
+  if (isBotanicalSynth) return true;
+
+  const isComposerDoc = roots.every(
+    (n) =>
+      n.type === 'path' &&
+      (n.name.startsWith('L1 ·') ||
+        n.name.startsWith('L2 ·') ||
+        n.name.startsWith('L3') ||
+        n.name.startsWith('L4') ||
+        n.name.startsWith('L5')),
+  );
+  return isComposerDoc;
+}
+
 function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKey?: string) {
   const composed = composeProceduralLace(recipe);
   const defaults = createDefaultSymmetryConfig(composed.symmetryMode);
   const sel = useAppStore.getState().ephemeral.selectedIds;
+  const domain: PatternDomain = composed.symmetryMode.startsWith('wall-') ? 'pattern-2d' : 'trim-1d';
   documentStore.execute(
     label,
     sel,
     (draft) => {
       draft.name = recipe.name;
+      draft.patternDomain = domain;
       draft.tileWidth = composed.tileWidth;
       draft.tileHeight = composed.tileHeight;
       draft.rootIds = composed.rootIds;
       draft.nodes = composed.nodes;
+      draft.symbolDefs = {};
       draft.symmetry.mode = composed.symmetryMode;
       draft.symmetry.previewTilesX = defaults.previewTilesX;
       draft.symmetry.previewTilesY = defaults.previewTilesY;
@@ -278,6 +314,11 @@ function applyRecipeLive(recipe: ProceduralLaceRecipe, label: string, coalesceKe
     [],
     coalesceKey,
   );
+  if (!coalesceKey) {
+    useAppStore.setState((state) => ({
+      fitRequestNonce: state.fitRequestNonce + 1,
+    }));
+  }
 }
 
 const defaultVp = createDefaultViewportState();
@@ -297,6 +338,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   laceShuiOpen: false,
   laceShuiParams: initialLaceShuiParams,
   botanicalOpen: false,
+  fitRequestNonce: 0,
   persistenceStatus: 'idle',
   lastSavedAt: null,
   recoveredFromStorage: false,
@@ -392,7 +434,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       locked: false,
       booleanOp: 'add',
       layerRole: 'motif',
-      knockoutBelow: true,
+      knockoutBelow:
+        payload.extraction.extractionMode === 'lace-thread' || !payload.extraction.transparentBg,
       knockoutGapPx: 2,
       punchThroughFond: false,
       transform: {
@@ -404,7 +447,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       },
       style: createDefaultStyle({
         fillEnabled: true,
-        fillColor: payload.extraction.extractionMode === 'engrave-bw' ? '#141414' : '#F5F0E6',
+        fillColor:
+          payload.extraction.extractionMode === 'engrave-bw' && !payload.extraction.transparentBg
+            ? '#141414'
+            : (doc.pbr.baseColorHex || '#F5F0E6'),
         strokeEnabled: false,
         elevation: 0.85,
       }),
@@ -445,8 +491,10 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       draft.symmetry.previewTilesY = scene.patternDomain === 'pattern-2d' ? 3 : 1;
       draft.rootIds = [...scene.rootIds];
       draft.nodes = { ...scene.nodes };
+      draft.symbolDefs = scene.symbolDefs ? { ...scene.symbolDefs } : {};
     });
     set((state) => ({
+      fitRequestNonce: state.fitRequestNonce + 1,
       ephemeral: {
         ...state.ephemeral,
         selectedIds: scene.rootIds.slice(-1),
@@ -480,7 +528,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
           locked: false,
           booleanOp: role === 'hole' ? 'subtract' : 'add',
           layerRole: role,
-          knockoutBelow: layer.knockoutBelow ?? role === 'motif',
+          knockoutBelow: role === 'motif' ? layer.knockoutBelow === true : false,
           knockoutGapPx: layer.knockoutGapPx ?? 0,
           punchThroughFond: layer.punchThroughFond ?? role === 'hole',
           transform: createIdentityTransform(),
@@ -530,7 +578,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     });
   },
 
-  selectLaceShuiArchetype: (archetype) => {
+  selectLaceShuiArchetype: (archetype, mode = 'replace') => {
     const prev = get().laceShuiParams;
     const next = createDefaultLaceShuiParams(archetype, prev.seed);
     const preset = getArchetypePreset(archetype);
@@ -541,7 +589,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     const existingLs = Object.values(doc.nodes).find(
       (n) => n.type === 'procedural-laceshui',
     );
-    const targetId = existingLs?.id ?? createNodeId('laceshui');
+    const targetId = mode === 'replace' ? createNodeId('laceshui') : (existingLs?.id ?? createNodeId('laceshui'));
     const symDefaults = createDefaultSymmetryConfig('frieze-p1');
 
     documentStore.execute(
@@ -549,25 +597,48 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       sel,
       (draft) => {
         draft.name = preset.name;
+        draft.patternDomain = 'trim-1d';
+        draft.tileWidth = 1024;
+        draft.tileHeight = 512;
         draft.symmetry.mode = 'frieze-p1';
         draft.symmetry.previewTilesX = symDefaults.previewTilesX;
         draft.symmetry.previewTilesY = symDefaults.previewTilesY;
-        const cur = draft.nodes[targetId];
-        if (cur && cur.type === 'procedural-laceshui') {
-          cur.name = preset.name;
-          cur.params = { ...next };
-        } else {
+        if (mode === 'replace') {
           const freshNode = createProceduralLaceShuiNode(next, preset.name);
           freshNode.id = targetId;
-          draft.nodes[targetId] = freshNode;
-          draft.rootIds.push(targetId);
+          draft.nodes = { [targetId]: freshNode };
+          draft.rootIds = [targetId];
+          draft.symbolDefs = {};
+        } else {
+          const cur = draft.nodes[targetId];
+          if (cur && cur.type === 'procedural-laceshui') {
+            cur.name = preset.name;
+            cur.params = { ...next };
+          } else {
+            const freshNode = createProceduralLaceShuiNode(next, preset.name);
+            freshNode.id = targetId;
+            draft.nodes[targetId] = freshNode;
+            draft.rootIds.push(targetId);
+          }
         }
       },
       [targetId],
     );
-    set((state) => ({
-      ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
-    }));
+    set((state) => {
+      const curDisplay = state.viewport.skirtParams.displayMode ?? 'ruffle-petticoat';
+      return {
+        fitRequestNonce: state.fitRequestNonce + 1,
+        viewport: {
+          ...state.viewport,
+          showHemLine: true,
+          skirtParams: {
+            ...state.viewport.skirtParams,
+            displayMode: curDisplay === 'full-skirt' ? 'ruffle-petticoat' : curDisplay,
+          },
+        },
+        ephemeral: { ...state.ephemeral, selectedIds: [targetId], selectedAnchorIds: [] },
+      };
+    });
   },
 
   updateLaceShuiParams: (partial) => {
@@ -612,7 +683,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   rollLaceShuiSeed: () => {
-    const nextSeed = 1000 + Math.floor(Math.random() * 990000);
+    const nextSeed = nextDeterministicSeed(get().laceShuiParams.seed);
     const next: LaceShuiParams = { ...get().laceShuiParams, seed: nextSeed };
     const preset = getArchetypePreset(next.archetype);
     set({ laceShuiParams: next });
@@ -705,7 +776,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     const params = existingLs ? existingLs.params : get().laceShuiParams;
     const layerSet = generateLaceShuiLayers(params, doc.tileWidth, doc.tileHeight);
-    const { group, children } = bakeLaceShuiToGroup(
+    const { group, semanticGroups, children } = bakeLaceShuiToGroup(
       layerSet,
       existingLs ? existingLs.transform : undefined,
       existingLs ? `${existingLs.name} (Baked)` : undefined,
@@ -727,6 +798,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         } else {
           draft.nodes[group.id] = group;
           draft.rootIds.push(group.id);
+        }
+        for (const sg of semanticGroups) {
+          draft.nodes[sg.id] = sg;
         }
         for (const child of children) {
           draft.nodes[child.id] = child;
@@ -1449,19 +1523,26 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setPatternDomain: (domain) => {
     const doc = documentStore.getDocument();
     const sel = get().ephemeral.selectedIds;
+    const curDomain = resolvePatternDomain(doc);
+    const shouldSwapPreset = isPureProceduralPresetDoc(doc) && curDomain !== domain;
     const hasOnlyLaceShui =
       doc.rootIds.length === 1 && doc.nodes[doc.rootIds[0]]?.type === 'procedural-laceshui';
     const nextSymMode: SymmetryMode =
       domain === 'pattern-2d'
-        ? doc.symmetry.mode.startsWith('wall-')
-          ? doc.symmetry.mode
-          : 'wall-p2mm'
-        : doc.symmetry.mode.startsWith('frieze-')
-          ? doc.symmetry.mode
-          : hasOnlyLaceShui
-            ? 'frieze-p1'
-            : 'frieze-p1m1';
+        ? shouldSwapPreset
+          ? 'wall-p2mm'
+          : doc.symmetry.mode.startsWith('wall-')
+            ? doc.symmetry.mode
+            : 'wall-p2mm'
+        : shouldSwapPreset
+          ? 'frieze-p1'
+          : doc.symmetry.mode.startsWith('frieze-')
+            ? doc.symmetry.mode
+            : hasOnlyLaceShui
+              ? 'frieze-p1'
+              : 'frieze-p1m1';
     const defaults = createDefaultSymmetryConfig(nextSymMode);
+    const lsParams = get().laceShuiParams;
 
     documentStore.execute(
       domain === 'pattern-2d' ? 'Switch Domain: 2D All-Over Pattern' : 'Switch Domain: 1D Edge Trim',
@@ -1471,6 +1552,27 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         draft.symmetry.mode = nextSymMode;
         draft.symmetry.previewTilesX = defaults.previewTilesX;
         draft.symmetry.previewTilesY = defaults.previewTilesY;
+        if (shouldSwapPreset) {
+          if (domain === 'pattern-2d') {
+            const brocade = composeProceduralLace(getPresetRecipe('baroque-brocade'));
+            draft.name = 'Baroque Damask Brocade';
+            draft.tileWidth = brocade.tileWidth;
+            draft.tileHeight = brocade.tileHeight;
+            draft.nodes = brocade.nodes;
+            draft.rootIds = brocade.rootIds;
+            draft.symbolDefs = {};
+          } else {
+            const preset = getArchetypePreset(lsParams.archetype);
+            const freshNode = createProceduralLaceShuiNode(lsParams, preset.name);
+            draft.name = preset.name;
+            draft.tileWidth = 1024;
+            draft.tileHeight = 512;
+            draft.nodes = { [freshNode.id]: freshNode };
+            draft.rootIds = [freshNode.id];
+            draft.symbolDefs = {};
+          }
+          return;
+        }
         if (domain === 'pattern-2d') {
           draft.tileWidth = 1024;
           draft.tileHeight = 1024;
@@ -1493,6 +1595,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
             ? 'ruffle-petticoat'
             : curDisplay;
       return {
+        fitRequestNonce: state.fitRequestNonce + 1,
         viewport: {
           ...state.viewport,
           showHemLine: domain === 'trim-1d',

@@ -131,12 +131,22 @@ export interface WidthProfilePoint {
 
 export type TaperPresetId = 'uniform' | 'leaf' | 'teardrop' | 'ribbon' | 'custom';
 
+export interface SymbolDef {
+  id: string;
+  width: number;
+  height: number;
+  subPaths: Array<{ closed: boolean; anchors: BezierAnchor[] }>;
+  silhouette?: Vec2[][];
+}
+
 export interface PathNode extends BaseSceneNode {
   type: 'path';
   closed: boolean;
   anchors: BezierAnchor[];
   /** Mendukung compound path (misal hasil import SVG atau Bake Boolean) */
   subPaths?: { closed: boolean; anchors: BezierAnchor[] }[];
+  /** Opsional: referensi ke geometri kanonik di DocumentState.symbolDefs (instancing ringan) */
+  sourceSymbolId?: string;
   /** Opsional: profil ketebalan variabel sepanjang kurva [0..1] */
   widthProfile?: WidthProfilePoint[];
   /** Opsional: preset taper aktif */
@@ -285,6 +295,7 @@ export interface DocumentState {
   tileHeight: number; // Default 512 (untuk trim 2:1) atau 1024 (1:1)
   rootIds: NodeId[]; // Urutan render bottom-to-top
   nodes: Record<NodeId, SceneNode>;
+  symbolDefs?: Record<string, SymbolDef>;
   symmetry: SymmetryConfig;
   pbr: PBRConfig;
   guides?: UserGuide[];
@@ -867,6 +878,7 @@ export function createDefaultDocument(name = 'Untitled Lace Trim'): DocumentStat
     },
     symmetry: createDefaultSymmetryConfig('frieze-p1m1'),
     pbr: createDefaultPBRConfig(),
+    symbolDefs: {},
     guides: [],
   };
 }

@@ -316,7 +316,8 @@ export function generateBotanicalLayer(
     const compId = `botanical-medallion-${i}`;
     const rotBase = rng.range(-0.1, 0.1) + (i % 2 === 0 ? 0 : Math.PI / mainSpec.m);
 
-    const outerPoly = sampleSuperformulaPolygon(mc.x, mc.y, rosetteR, rosetteR, rotBase, mainSpec, 28);
+    const sampleCount = Math.max(64, Math.ceil(mainSpec.m * 12));
+    const outerPoly = sampleSuperformulaPolygon(mc.x, mc.y, rosetteR, rosetteR, rotBase, mainSpec, sampleCount);
     const outerAnc = closedPolyToSmoothBeziers(outerPoly, nextId);
     gauzeSubPaths.push({ closed: true, anchors: outerAnc });
     cordonnetSubPaths.push({
@@ -394,6 +395,9 @@ export function generateBotanicalLayer(
       name: 'L3a: Veined Gauze Petals',
       role: 'botanical',
       booleanOp: 'add',
+      semanticRole: 'motif',
+      knockoutBelow: true,
+      knockoutGapPx: 1.5,
       elevation: 0.45,
       threadRoundness: 0.72,
       fillEnabled: true,
@@ -413,6 +417,8 @@ export function generateBotanicalLayer(
       name: 'L3b: Calyx & Rosette Crowns',
       role: 'botanical',
       booleanOp: 'add',
+      semanticRole: 'motif',
+      knockoutBelow: false,
       elevation: 0.86,
       threadRoundness: 0.94,
       fillEnabled: true,
@@ -432,6 +438,8 @@ export function generateBotanicalLayer(
       name: 'L3c: Petal Radial Veins & Midribs',
       role: 'botanical',
       booleanOp: 'add',
+      semanticRole: 'motif',
+      knockoutBelow: false,
       elevation: 0.72,
       threadRoundness: 0.88,
       fillEnabled: false,
@@ -447,6 +455,8 @@ export function generateBotanicalLayer(
       name: 'L3d: Bold Satin Cordonnet Frames',
       role: 'botanical',
       booleanOp: 'add',
+      semanticRole: 'motif',
+      knockoutBelow: false,
       elevation: 1.0,
       threadRoundness: 0.96,
       fillEnabled: false,

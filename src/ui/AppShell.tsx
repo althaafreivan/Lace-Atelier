@@ -62,6 +62,7 @@ export function AppShell() {
   const activeTool = useAppStore((s) => s.viewport.activeTool);
   const tileWidth = useAppStore((s) => s.doc.tileWidth);
   const tileHeight = useAppStore((s) => s.doc.tileHeight);
+  const fitRequestNonce = useAppStore((s) => s.fitRequestNonce);
   const patternDomain = useAppStore((s) => s.doc.patternDomain);
   const layoutMountedRef = useRef(false);
   const selectedIds = useAppStore((s) => s.ephemeral.selectedIds);
@@ -168,6 +169,7 @@ export function AppShell() {
     workspaceMode,
     tileWidth,
     tileHeight,
+    fitRequestNonce,
     patternDomain,
   ]);
 

@@ -5,6 +5,7 @@ import {
   createNodeId,
   type BezierAnchor,
   type DocumentState,
+  type LayerRole,
   type NodeId,
   type PathNode,
   type SceneNode,
@@ -20,6 +21,7 @@ import {
 import { buildArcLengthLUT, sampleUniformBySpacing } from '../geometry/pathSampler';
 import { clipSegmentExactToPolygon } from '../geometry/procedural';
 import { buildEllipseAnchors } from '../tools/constraints';
+import { mulberry32, nextDeterministicSeed } from './shared/prng';
 
 export type SilhouetteStyle =
   | 'single-scallop'
@@ -239,14 +241,7 @@ export function getPresetRecipe(presetId: ProceduralPresetId): ProceduralLaceRec
 
 /** Deterministic Mulberry32 PRNG */
 export function createMulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  return mulberry32(seed);
 }
 
 function makeCorner(x: number, y: number): BezierAnchor {
@@ -625,8 +620,16 @@ function makePathNode(
   subPaths: SubPathData[],
   styleOverrides: Parameters<typeof createDefaultStyle>[0],
   booleanOp: PathNode['booleanOp'] = 'add',
+  semantics?: {
+    layerRole?: LayerRole;
+    knockoutBelow?: boolean;
+    knockoutGapPx?: number;
+    punchThroughFond?: boolean;
+  },
 ): PathNode {
   const primary = subPaths[0] ?? { closed: false, anchors: [] };
+  const layerRole: LayerRole =
+    semantics?.layerRole ?? (booleanOp === 'subtract' ? 'hole' : 'motif');
   return {
     id: createNodeId('path'),
     type: 'path',
@@ -635,6 +638,10 @@ function makePathNode(
     visible: true,
     locked: false,
     booleanOp,
+    layerRole,
+    knockoutBelow: semantics?.knockoutBelow ?? layerRole === 'motif',
+    knockoutGapPx: semantics?.knockoutGapPx ?? 0,
+    punchThroughFond: semantics?.punchThroughFond ?? layerRole === 'hole',
     transform: createIdentityTransform(0, 0),
     style: createDefaultStyle(styleOverrides),
     closed: primary.closed,
@@ -713,6 +720,8 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
         elevation: 0.45,
         threadRoundness: 0.72,
       },
+      'add',
+      { layerRole: 'motif', knockoutBelow: true, knockoutGapPx: 1.0 },
     );
     layerNodes.push(bandNode);
   }
@@ -729,15 +738,21 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
   );
   if (tulleSubPaths.length > 0) {
     layerNodes.push(
-      makePathNode('L2 · Clipped Tulle Netting', tulleSubPaths, {
-        fillEnabled: false,
-        strokeEnabled: true,
-        strokeColor: '#EFE9DC',
-        strokeWidth: tulleStroke,
-        opacity: 0.92,
-        elevation: 0.22,
-        threadRoundness: 0.9,
-      }),
+      makePathNode(
+        'L2 · Clipped Tulle Netting',
+        tulleSubPaths,
+        {
+          fillEnabled: false,
+          strokeEnabled: true,
+          strokeColor: '#EFE9DC',
+          strokeWidth: tulleStroke,
+          opacity: 0.92,
+          elevation: 0.22,
+          threadRoundness: 0.9,
+        },
+        'add',
+        { layerRole: 'fond', knockoutBelow: false, punchThroughFond: false },
+      ),
     );
   }
 
@@ -810,28 +825,40 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
     if (heroPrimarySubPaths.length > 0) {
       const isStrokeMotif = recipe.heroMotif === 'baroque-scroll';
       layerNodes.push(
-        makePathNode('L3 · Hero Ornate Motif', heroPrimarySubPaths, {
-          fillEnabled: !isStrokeMotif,
-          fillColor: '#F5F0E6',
-          strokeEnabled: true,
-          strokeColor: '#FFFFFF',
-          strokeWidth: isStrokeMotif ? strokeBase * 1.2 : Math.max(2, strokeBase * 0.6),
-          elevation: 0.9,
-          threadRoundness: 0.92,
-        }),
+        makePathNode(
+          'L3 · Hero Ornate Motif',
+          heroPrimarySubPaths,
+          {
+            fillEnabled: !isStrokeMotif,
+            fillColor: '#F5F0E6',
+            strokeEnabled: true,
+            strokeColor: '#FFFFFF',
+            strokeWidth: isStrokeMotif ? strokeBase * 1.2 : Math.max(2, strokeBase * 0.6),
+            elevation: 0.9,
+            threadRoundness: 0.92,
+          },
+          'add',
+          { layerRole: 'motif', knockoutBelow: true, knockoutGapPx: 1.5 },
+        ),
       );
     }
     if (heroOverlaySubPaths.length > 0) {
       layerNodes.push(
-        makePathNode('L3b · Raised Pistil Ring', heroOverlaySubPaths, {
-          fillEnabled: true,
-          fillColor: '#FAF7F0',
-          strokeEnabled: true,
-          strokeColor: '#FFFFFF',
-          strokeWidth: 2,
-          elevation: 0.98,
-          threadRoundness: 0.96,
-        }),
+        makePathNode(
+          'L3b · Raised Pistil Ring',
+          heroOverlaySubPaths,
+          {
+            fillEnabled: true,
+            fillColor: '#FAF7F0',
+            strokeEnabled: true,
+            strokeColor: '#FFFFFF',
+            strokeWidth: 2,
+            elevation: 0.98,
+            threadRoundness: 0.96,
+          },
+          'add',
+          { layerRole: 'motif', knockoutBelow: false },
+        ),
       );
     }
     if (heroHoleSubPaths.length > 0) {
@@ -841,6 +868,7 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
           heroHoleSubPaths,
           { fillEnabled: true, strokeEnabled: false, elevation: 0.95 },
           'subtract',
+          { layerRole: 'hole', knockoutBelow: false, punchThroughFond: true },
         ),
       );
     }
@@ -900,8 +928,14 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
   const eyeletRingSubPaths: SubPathData[] = [];
   const eyeletHoleSubPaths: SubPathData[] = [];
 
+  const isHorizMirror =
+    recipe.symmetryMode === 'frieze-p1m1' ||
+    recipe.symmetryMode === 'wall-p2mm' ||
+    recipe.symmetryMode === 'wall-p4m';
+  const eyeletSpanX = isHorizMirror ? 0.36 : 0.8;
+
   for (let i = 0; i < eyeletCount; i++) {
-    const cx = W * (0.1 + 0.36 * ((i + 0.5) / eyeletCount)) + (rng() - 0.5) * 18;
+    const cx = W * (0.1 + eyeletSpanX * ((i + 0.5) / eyeletCount)) + (rng() - 0.5) * 18;
     const cy = isStraightAllOver
       ? H * (0.14 + 0.25 * rng())
       : H * (0.14 + 0.14 * ((i % 2) + rng() * 0.4));
@@ -927,14 +961,20 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
 
   if (eyeletRingSubPaths.length > 0) {
     layerNodes.push(
-      makePathNode('L5a · Eyelet Embroidery Rim', eyeletRingSubPaths, {
-        fillEnabled: false,
-        strokeEnabled: true,
-        strokeColor: '#FAF7F0',
-        strokeWidth: 5 + threadWeight * 3,
-        elevation: 0.88,
-        threadRoundness: 0.95,
-      }),
+      makePathNode(
+        'L5a · Eyelet Embroidery Rim',
+        eyeletRingSubPaths,
+        {
+          fillEnabled: false,
+          strokeEnabled: true,
+          strokeColor: '#FAF7F0',
+          strokeWidth: 5 + threadWeight * 3,
+          elevation: 0.88,
+          threadRoundness: 0.95,
+        },
+        'add',
+        { layerRole: 'motif', knockoutBelow: false },
+      ),
     );
     layerNodes.push(
       makePathNode(
@@ -942,6 +982,7 @@ export function composeProceduralLace(recipe: ProceduralLaceRecipe): ComposedPro
         eyeletHoleSubPaths,
         { fillEnabled: true, strokeEnabled: false, elevation: 0.9 },
         'subtract',
+        { layerRole: 'hole', knockoutBelow: false, punchThroughFond: true },
       ),
     );
   }
@@ -971,10 +1012,12 @@ export function applyRecipeToDocument(
   return {
     ...doc,
     name: recipe.name,
+    patternDomain: composed.symmetryMode.startsWith('wall-') ? 'pattern-2d' : 'trim-1d',
     tileWidth: composed.tileWidth,
     tileHeight: composed.tileHeight,
     rootIds: composed.rootIds,
     nodes: composed.nodes,
+    symbolDefs: {},
     symmetry: {
       ...doc.symmetry,
       mode: composed.symmetryMode,
@@ -1007,7 +1050,7 @@ const MOTIFS: HeroMotifStyle[] = [
 const EDGINGS: EdgingStyle[] = ['picot-loops', 'pearl-beads', 'double-cordonnet'];
 
 export function randomizeRecipe(current: ProceduralLaceRecipe): ProceduralLaceRecipe {
-  const nextSeed = Math.floor(1 + Math.random() * 999999);
+  const nextSeed = nextDeterministicSeed(current.seed);
   const rng = createMulberry32(nextSeed);
   const pick = <T,>(arr: T[]): T => arr[Math.floor(rng() * arr.length)];
 

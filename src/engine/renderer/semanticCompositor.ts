@@ -79,6 +79,8 @@ interface SemanticDrawItem {
   fillSubPaths?: SubPathData[];
   variableWidthSubPaths?: SubPathData[];
   strokeOnly?: boolean;
+  symbolCacheKey?: string;
+  symbolLocalBBox?: BBox;
   styleOpts: StyledDrawOptions;
   maskFillColor: string;
   maskStrokeColor: string;
@@ -130,6 +132,10 @@ export class SemanticCompositor {
   private motifColorBuf: CompositorBuffer | null = null;
   private fondMaskBuf: CompositorBuffer | null = null;
   private motifMaskBuf: CompositorBuffer | null = null;
+  private readonly symbolBitmapCache = new Map<
+    string,
+    { buf: CompositorBuffer; minX: number; minY: number; scale: number }
+  >();
 
   constructor(createBuffer: BufferFactory = defaultBrowserBufferFactory) {
     this.makeBuffer = createBuffer;
@@ -186,6 +192,7 @@ export class SemanticCompositor {
         doc.nodes,
         doc.tileWidth,
         doc.tileHeight,
+        doc.symbolDefs,
       );
       const nodeWorld =
         node.type === 'procedural-stamp'
@@ -304,12 +311,17 @@ export class SemanticCompositor {
       const allSp = flattenEvaluatedSubPaths(geo);
       if (allSp.length === 0) return;
 
-      const matrices = nodeMatricesForBox(computeEvaluatedBBox(allSp, strokePad));
+      const localBox = computeEvaluatedBBox(allSp, strokePad);
+      const matrices = nodeMatricesForBox(localBox);
       if (matrices.length === 0) return;
 
       const role: LayerRole = nodeIsHole ? 'hole' : sem.layerRole;
       const effectiveOp: BooleanOp = role === 'hole' ? 'subtract' : node.booleanOp;
       const maskColor = toMaskColor(node.style.elevation, node.style.threadRoundness);
+      const symbolCacheKey =
+        node.type === 'path' && node.sourceSymbolId
+          ? `${node.sourceSymbolId}|${node.style.fillEnabled ? node.style.fillColor : 'nf'}|${(node.style.fillOpacity ?? 1).toFixed(2)}|${node.style.strokeEnabled ? `${node.style.strokeColor}:${strokeWidth.toFixed(2)}` : 'ns'}|${node.style.elevation.toFixed(2)}|${node.style.threadRoundness.toFixed(2)}`
+          : undefined;
 
       items.push({
         role,
@@ -321,6 +333,8 @@ export class SemanticCompositor {
         fillSubPaths: geo.fillSubPaths,
         variableWidthSubPaths: geo.variableWidthSubPaths,
         strokeOnly: geo.strokeOnly,
+        symbolCacheKey,
+        symbolLocalBBox: symbolCacheKey ? localBox : undefined,
         styleOpts: {
           baseAlpha: node.style.opacity,
           booleanOp: effectiveOp,
@@ -394,6 +408,62 @@ export class SemanticCompositor {
       }
 
       if (item.subPaths.length > 0) {
+        const maxScale = Math.max(Math.hypot(mat[0], mat[1]), Math.hypot(mat[2], mat[3]));
+        const canUseBitmapCache =
+          Boolean(item.symbolCacheKey && item.symbolLocalBBox) &&
+          compositeOp === 'source-over' &&
+          item.subPaths.length >= 16 &&
+          maxScale > 0.05 &&
+          maxScale <= 2.5;
+
+        if (canUseBitmapCache && item.symbolCacheKey && item.symbolLocalBBox) {
+          const fullKey = `${isMask ? 'm' : 'c'}|${item.symbolCacheKey}`;
+          let entry = this.symbolBitmapCache.get(fullKey);
+          const pad = 4;
+          const minX = item.symbolLocalBBox.minX - pad;
+          const minY = item.symbolLocalBBox.minY - pad;
+          const worldW = Math.max(1, item.symbolLocalBBox.maxX - item.symbolLocalBBox.minX + pad * 2);
+          const worldH = Math.max(1, item.symbolLocalBBox.maxY - item.symbolLocalBBox.minY + pad * 2);
+          const cacheScale = 1.5;
+          const bmpW = Math.ceil(worldW * cacheScale);
+          const bmpH = Math.ceil(worldH * cacheScale);
+
+          if (!entry && bmpW <= 1024 && bmpH <= 1024) {
+            if (this.symbolBitmapCache.size >= 32) {
+              const oldest = this.symbolBitmapCache.keys().next().value;
+              if (oldest !== undefined) this.symbolBitmapCache.delete(oldest);
+            }
+            const buf = this.makeBuffer(bmpW, bmpH);
+            const bCtx = buf.ctx;
+            bCtx.save();
+            bCtx.setTransform(1, 0, 0, 1, 0, 0);
+            bCtx.clearRect(0, 0, bmpW, bmpH);
+            bCtx.scale(cacheScale, cacheScale);
+            bCtx.translate(-minX, -minY);
+            drawStyledSubPaths(bCtx, item.subPaths, {
+              ...item.styleOpts,
+              fillColor,
+              strokeColor,
+              isMask,
+            });
+            bCtx.restore();
+            entry = { buf, minX, minY, scale: cacheScale };
+            this.symbolBitmapCache.set(fullKey, entry);
+          }
+
+          if (entry) {
+            ctx.drawImage(
+              entry.buf.canvas,
+              entry.minX,
+              entry.minY,
+              entry.buf.width / entry.scale,
+              entry.buf.height / entry.scale,
+            );
+            ctx.restore();
+            continue;
+          }
+        }
+
         drawStyledSubPaths(ctx, item.subPaths, {
           ...item.styleOpts,
           fillColor,

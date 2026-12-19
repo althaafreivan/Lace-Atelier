@@ -85,6 +85,7 @@ export function generateLaceShuiLayers(
     allSamples,
     botanical.hulls,
     tileWidth,
+    tileHeight,
   );
 
   // L5: Clipped Hex Tulle (0.20), Edge Picots (0.75), Eyelet Cutouts (subtract) & Rings (0.86)
@@ -156,17 +157,46 @@ export function createProceduralLaceShuiNode(
 }
 
 /**
- * Convert a GeneratedLayerSet into an editable GroupNode containing canonical PathNodes (L1..L5)
- * with elevation, stroke/fill, and booleanOp intact.
+ * Convert a GeneratedLayerSet into an editable root GroupNode containing 4 semantic sub-groups
+ * (`[Fond] Ground Net`, `[Motif] Scrolls & Borders`, `[Motif] Primary Florals`, `[Hole] Openwork Cutouts`)
+ * with explicit layerRole, knockoutBelow, knockoutGapPx, and punchThroughFond preserved on every PathNode.
  */
 export function bakeLaceShuiToGroup(
   layerSet: GeneratedLayerSet,
   baseTransform = createIdentityTransform(0, 0),
   groupName?: string,
-): { group: GroupNode; children: PathNode[] } {
+): { group: GroupNode; semanticGroups: GroupNode[]; children: PathNode[] } {
   const preset = getArchetypePreset(layerSet.params.archetype);
   const groupId = createNodeId('grp');
   const children: PathNode[] = [];
+
+  const makeSemanticGroup = (
+    name: string,
+    layerRole: 'fond' | 'motif' | 'hole',
+    knockoutBelow: boolean,
+    punchThroughFond: boolean,
+  ): GroupNode => ({
+    id: createNodeId('grp'),
+    type: 'group',
+    name,
+    parentId: groupId,
+    visible: true,
+    locked: false,
+    booleanOp: layerRole === 'hole' ? 'subtract' : 'add',
+    layerRole,
+    knockoutBelow,
+    knockoutGapPx: 0,
+    punchThroughFond,
+    transform: createIdentityTransform(0, 0),
+    style: createDefaultStyle({ elevation: layerRole === 'fond' ? 0.25 : 0.85 }),
+    childIds: [],
+    expanded: true,
+  });
+
+  const fondGroup = makeSemanticGroup('[Fond] Ground Net', 'fond', false, false);
+  const scrollsBordersGroup = makeSemanticGroup('[Motif] Scrolls & Borders', 'motif', false, false);
+  const floralsGroup = makeSemanticGroup('[Motif] Primary Florals', 'motif', false, false);
+  const holeGroup = makeSemanticGroup('[Hole] Openwork Cutouts', 'hole', false, true);
 
   const cloneAnchors = (anchors: PathNode['anchors']): PathNode['anchors'] =>
     anchors.map((a) => ({
@@ -179,6 +209,31 @@ export function bakeLaceShuiToGroup(
 
   for (const sub of layerSet.layers) {
     if (sub.subPaths.length === 0) continue;
+
+    const layerRole: 'fond' | 'motif' | 'hole' =
+      sub.semanticRole ??
+      (sub.booleanOp === 'subtract'
+        ? 'hole'
+        : sub.role === 'mesh-picots' && sub.elevation < 0.35
+          ? 'fond'
+          : 'motif');
+    const knockoutBelow = layerRole === 'motif' ? sub.knockoutBelow === true : false;
+    const knockoutGapPx = typeof sub.knockoutGapPx === 'number' ? sub.knockoutGapPx : 0;
+    const punchThroughFond =
+      layerRole === 'hole'
+        ? typeof sub.punchThroughFond === 'boolean'
+          ? sub.punchThroughFond
+          : true
+        : false;
+
+    const targetGroup =
+      layerRole === 'fond'
+        ? fondGroup
+        : layerRole === 'hole'
+          ? holeGroup
+          : sub.role === 'botanical'
+            ? floralsGroup
+            : scrollsBordersGroup;
 
     // Emit individual PathNodes for scrolls, primary botanical petals/leaves, and subtract eyelets
     // so users can select and edit single petals, curls, or holes directly with Select / Node Edit.
@@ -195,14 +250,19 @@ export function bakeLaceShuiToGroup(
             ? 'Eyelet Cutout'
             : 'Botanical Motif';
       sub.subPaths.forEach((sp, idx) => {
+        const pid = createNodeId('path');
         children.push({
-          id: createNodeId('path'),
+          id: pid,
           type: 'path',
           name: `${baseLabel} ${idx + 1}`,
-          parentId: groupId,
+          parentId: targetGroup.id,
           visible: true,
           locked: false,
           booleanOp: sub.booleanOp,
+          layerRole,
+          knockoutBelow,
+          knockoutGapPx,
+          punchThroughFond,
           transform: createIdentityTransform(0, 0),
           style: createDefaultStyle({
             fillEnabled: sub.fillEnabled,
@@ -225,19 +285,25 @@ export function bakeLaceShuiToGroup(
           closed: sp.closed,
           anchors: cloneAnchors(sp.anchors),
         });
+        targetGroup.childIds.push(pid);
       });
       continue;
     }
 
     const [primary, ...rest] = sub.subPaths;
+    const pid = createNodeId('path');
     const pathNode: PathNode = {
-      id: createNodeId('path'),
+      id: pid,
       type: 'path',
       name: sub.name,
-      parentId: groupId,
+      parentId: targetGroup.id,
       visible: true,
       locked: false,
       booleanOp: sub.booleanOp,
+      layerRole,
+      knockoutBelow,
+      knockoutGapPx,
+      punchThroughFond,
       transform: createIdentityTransform(0, 0),
       style: createDefaultStyle({
         fillEnabled: sub.fillEnabled,
@@ -268,7 +334,12 @@ export function bakeLaceShuiToGroup(
           : undefined,
     };
     children.push(pathNode);
+    targetGroup.childIds.push(pid);
   }
+
+  const semanticGroups = [fondGroup, scrollsBordersGroup, floralsGroup, holeGroup].filter(
+    (g) => g.childIds.length > 0,
+  );
 
   const group: GroupNode = {
     id: groupId,
@@ -278,11 +349,15 @@ export function bakeLaceShuiToGroup(
     visible: true,
     locked: false,
     booleanOp: 'add',
+    layerRole: 'motif',
+    knockoutBelow: false,
+    knockoutGapPx: 0,
+    punchThroughFond: false,
     transform: { ...baseTransform },
     style: createDefaultStyle({ elevation: 0.85 }),
-    childIds: children.map((c) => c.id),
+    childIds: semanticGroups.map((g) => g.id),
     expanded: true,
   };
 
-  return { group, children };
+  return { group, semanticGroups, children };
 }

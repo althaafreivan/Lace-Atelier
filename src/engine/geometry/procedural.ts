@@ -9,6 +9,7 @@ import {
   type PathStampNode,
   type ScallopNode,
   type SceneNode,
+  type SymbolDef,
   type TulleNode,
   type Vec2,
 } from '../document/schema';
@@ -38,6 +39,8 @@ export interface EvaluatedGeometry {
   overrideStrokeWidth?: number;
   /** Multi-layer evaluated output (used by ProceduralLaceShuiNode) */
   layers?: GeneratedSubLayer[];
+  /** Optional simplified silhouette polygons used for fast instanced knockout */
+  knockoutSilhouettePolys?: Vec2[][];
 }
 
 export function flattenEvaluatedSubPaths(geo: EvaluatedGeometry): SubPathData[] {
@@ -571,9 +574,17 @@ export function evaluateNodeGeometry(
   allNodes: Record<string, SceneNode>,
   tileWidth: number,
   tileHeight: number,
+  symbolDefs?: Record<string, SymbolDef>,
 ): EvaluatedGeometry {
   switch (node.type) {
     case 'path': {
+      if (node.sourceSymbolId && symbolDefs && symbolDefs[node.sourceSymbolId]) {
+        const sym = symbolDefs[node.sourceSymbolId];
+        return {
+          subPaths: sym.subPaths,
+          knockoutSilhouettePolys: sym.silhouette,
+        };
+      }
       const baseSubPaths: SubPathData[] = [
         { closed: node.closed, anchors: node.anchors },
         ...(node.subPaths ?? []),
@@ -761,7 +772,7 @@ export function convertProceduralToPathNode(
   node: ScallopNode | TulleNode | PathStampNode,
   doc: DocumentState,
 ): PathNode {
-  const evalGeo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight);
+  const evalGeo = evaluateNodeGeometry(node, doc.nodes, doc.tileWidth, doc.tileHeight, doc.symbolDefs);
   const allSubPaths = [
     ...(evalGeo.fillSubPaths ?? []),
     ...evalGeo.subPaths,

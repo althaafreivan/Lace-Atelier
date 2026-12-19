@@ -26,6 +26,7 @@ import {
   type PathNode,
   type SceneNode,
   type StrokeAlign,
+  type SymbolDef,
   type Vec2,
 } from '../document/schema';
 import { flattenSubPathToPolyline, type SubPathData } from './bezierMath';
@@ -304,6 +305,7 @@ interface KnockoutWorkItem {
 export function bakeTopDownKnockout(params: {
   nodes: SceneNode[];
   allNodes: Record<string, SceneNode>;
+  symbolDefs?: Record<string, SymbolDef>;
   tileWidth: number;
   tileHeight: number;
   symmetryMode?: DocumentState['symmetry']['mode'];
@@ -316,6 +318,7 @@ export function bakeTopDownKnockout(params: {
   const {
     nodes,
     allNodes,
+    symbolDefs,
     tileWidth,
     tileHeight,
     symmetryMode = 'none',
@@ -329,6 +332,7 @@ export function bakeTopDownKnockout(params: {
     ? getSymmetryMatrices(symmetryMode, tileWidth, tileHeight)
     : [identityMatrix()];
   const items: KnockoutWorkItem[] = [];
+  const topEyeletRings: KnockoutWorkItem[] = [];
 
   const collect = (node: SceneNode, inheritedHole = false) => {
     if (!node.visible) return;
@@ -342,7 +346,7 @@ export function bakeTopDownKnockout(params: {
       return;
     }
 
-    const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight);
+    const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight, symbolDefs);
     const nodeWorld =
       node.type === 'procedural-stamp'
         ? identityMatrix()
@@ -401,6 +405,7 @@ export function bakeTopDownKnockout(params: {
 
         const closedBatches: PathsD[] = [];
         const strokeBatches: PathsD[] = [];
+        const eyeletRingBatches: PathsD[] = [];
         for (const m of mats) {
           if (subLayer.fillEnabled || role === 'hole') {
             closedBatches.push(
@@ -412,23 +417,43 @@ export function bakeTopDownKnockout(params: {
             );
           }
           if (includeStrokes && subLayer.strokeEnabled && subLayer.strokeWidth > 0) {
-            strokeBatches.push(
-              strokeSubPathsToPolys(
-                subLayer.subPaths,
-                m,
-                subLayer.strokeWidth,
-                subLayer.strokeAlign ?? 'center',
-                'round',
-                'round',
-                subLayer.doubleOutline ?? false,
-                subLayer.doubleOutlineGap ?? 6,
-                subLayer.doubleOutlineWidth ?? 2.5,
-              ),
-            );
+            if (role === 'hole') {
+              const closedHoleSp = subLayer.subPaths.filter((s) => s.closed);
+              if (closedHoleSp.length > 0) {
+                eyeletRingBatches.push(
+                  strokeSubPathsToPolys(
+                    closedHoleSp,
+                    m,
+                    subLayer.strokeWidth,
+                    'outside',
+                    'round',
+                    'round',
+                    false,
+                    0,
+                    0,
+                  ),
+                );
+              }
+            } else {
+              strokeBatches.push(
+                strokeSubPathsToPolys(
+                  subLayer.subPaths,
+                  m,
+                  subLayer.strokeWidth,
+                  subLayer.strokeAlign ?? 'center',
+                  'round',
+                  'round',
+                  subLayer.doubleOutline ?? false,
+                  subLayer.doubleOutlineGap ?? 6,
+                  subLayer.doubleOutlineWidth ?? 2.5,
+                ),
+              );
+            }
           }
         }
         const mergedClosed = unionPerInstanceBatches(closedBatches);
         const mergedStrokes = unionPerInstanceBatches(strokeBatches);
+        const mergedEyeletRings = unionPerInstanceBatches(eyeletRingBatches);
         const fillPolys =
           subLayer.fillEnabled && role !== 'hole'
             ? buildHatchPatternPolys(
@@ -439,7 +464,7 @@ export function bakeTopDownKnockout(params: {
               )
             : mergedClosed;
         const visualPolys = role === 'hole'
-          ? (mergedStrokes.length > 0 ? unionD([...mergedClosed, ...mergedStrokes], FillRule.EvenOdd, CLIPPER_PRECISION) : mergedClosed)
+          ? mergedClosed
           : (fillPolys.length > 0 && mergedStrokes.length > 0
               ? unionD(fillPolys, mergedStrokes, FillRule.EvenOdd, CLIPPER_PRECISION)
               : fillPolys.length > 0 ? fillPolys : mergedStrokes);
@@ -465,6 +490,18 @@ export function bakeTopDownKnockout(params: {
           visualPolys,
           silhouettePolys,
         });
+        if (role === 'hole' && mergedEyeletRings.length > 0) {
+          topEyeletRings.push({
+            role: 'motif',
+            knockoutBelow: false,
+            punchThroughFond: false,
+            color: subLayer.strokeColor,
+            opacity: node.style.opacity * subLayer.opacity,
+            elevation: subLayer.elevation,
+            visualPolys: mergedEyeletRings,
+            silhouettePolys: [],
+          });
+        }
       }
       return;
     }
@@ -568,14 +605,22 @@ export function bakeTopDownKnockout(params: {
           : mergedFill.length > 0
             ? mergedFill
             : mergedStroke;
-    const baseSil =
-      node.style.fillEnabled || mergedClosed.length === 0
-        ? (mergedClosed.length > 0 && mergedStroke.length > 0
-            ? unionD(mergedClosed, mergedStroke, FillRule.EvenOdd, CLIPPER_PRECISION)
-            : mergedClosed.length > 0
-              ? mergedClosed
-              : mergedStroke)
-        : mergedStroke;
+    let baseSil: PathsD;
+    if (geo.knockoutSilhouettePolys && geo.knockoutSilhouettePolys.length > 0 && role === 'motif' && sem.knockoutBelow) {
+      const silBatches: PathsD[] = mats.map((m) =>
+        geo.knockoutSilhouettePolys!.map((poly) => poly.map((p) => applyMatrixToPoint(m, p))),
+      );
+      baseSil = unionPerInstanceBatches(silBatches);
+    } else {
+      baseSil =
+        node.style.fillEnabled || mergedClosed.length === 0
+          ? (mergedClosed.length > 0 && mergedStroke.length > 0
+              ? unionD(mergedClosed, mergedStroke, FillRule.EvenOdd, CLIPPER_PRECISION)
+              : mergedClosed.length > 0
+                ? mergedClosed
+                : mergedStroke)
+          : mergedStroke;
+    }
     const silhouettePolys =
       role === 'motif' && sem.knockoutBelow && baseSil.length > 0
         ? (gap > 0.05
@@ -584,7 +629,7 @@ export function bakeTopDownKnockout(params: {
         : [];
 
     if (role === 'hole' && mergedClosed.length > 0 && mergedStroke.length > 0) {
-      // Push Hole punch item AND its outside Eyelet Ring Border above
+      // Push Hole punch item; collect its outside Eyelet Ring Border for Pass C (topmost Z-order parity with SemanticCompositor)
       items.push({
         role: 'hole',
         knockoutBelow: false,
@@ -595,7 +640,7 @@ export function bakeTopDownKnockout(params: {
         visualPolys: mergedClosed,
         silhouettePolys: [],
       });
-      items.push({
+      topEyeletRings.push({
         role: 'motif',
         knockoutBelow: false,
         punchThroughFond: false,
@@ -703,6 +748,23 @@ export function bakeTopDownKnockout(params: {
   reversedMotifs.reverse();
   outLayers.push(...reversedMotifs);
 
+  // Pass C parity: Eyelet border rings ALWAYS render above all motifs (matching SemanticCompositor Pass C)
+  for (const ring of topEyeletRings) {
+    if (ring.visualPolys.length === 0) continue;
+    const cleaned = clipToTile
+      ? solver.clipToRect(ring.visualPolys, { minX: 0, minY: 0, maxX: tileWidth, maxY: tileHeight })
+      : ring.visualPolys;
+    if (cleaned.length > 0) {
+      outLayers.push({
+        role: 'motif',
+        color: ring.color,
+        opacity: ring.opacity,
+        elevation: ring.elevation,
+        paths: simplifyPathsD(cleaned, 0.25, true),
+      });
+    }
+  }
+
   let combinedPaths: PathsD = [];
   if (computeCombined) {
     const allPolys: PathsD = [];
@@ -726,6 +788,7 @@ export function flattenBooleanNodes(
   tileWidth: number,
   tileHeight: number,
   solver: IBooleanSolver = defaultBooleanSolver,
+  symbolDefs?: Record<string, SymbolDef>,
 ): PathNode | null {
   if (nodes.length === 0) return null;
 
@@ -789,7 +852,7 @@ export function flattenBooleanNodes(
   let accum: PathsD = [];
   for (const node of nodes) {
     if (!node.visible || node.type === 'group') continue;
-    const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight);
+    const geo = evaluateNodeGeometry(node, allNodes, tileWidth, tileHeight, symbolDefs);
     const worldMat =
       node.type === 'procedural-stamp'
         ? undefined

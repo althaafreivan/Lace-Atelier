@@ -10,6 +10,7 @@ import {
   type PathNode,
   type PatternDomain,
   type SceneNode,
+  type SymbolDef,
   type SymmetryMode,
   type Vec2,
 } from '../document/schema';
@@ -17,13 +18,13 @@ import type { SubPathData } from '../geometry/bezierMath';
 import { buildArcLengthLUT, sampleUniformBySpacing } from '../geometry/pathSampler';
 import {
   applyMatrixToPoint,
-  identityMatrix,
   multiplyMatrix,
   rotateMatrix,
   scaleMatrix,
   translateMatrix,
-  type Mat2D,
 } from '../geometry/transform';
+import { generateGroundNet, mapLegacyGroundNetPattern } from '../procedural/shared/groundNetGen';
+import { simplifyClosedPolygonRDP, simplifyPolylineRDP } from './contourVectorizer';
 import type {
   BotanicalExtractResult,
   BorderRailStyle,
@@ -45,6 +46,7 @@ export interface SynthesizedLaceScene {
   tileHeight: number;
   rootIds: NodeId[];
   nodes: Record<NodeId, SceneNode>;
+  symbolDefs: Record<string, SymbolDef>;
   /** Periodic lower scallop profile (256 samples) when architecture === 'scalloped-trim' */
   scallopEnvelopeY?: Float32Array;
 }
@@ -92,30 +94,6 @@ function makeCircleSubPath(cx: number, cy: number, r: number): SubPathData {
       makeAnchor(cx, cy + r, k, 0, -k, 0, 'mirrored'),
       makeAnchor(cx - r, cy, 0, k, 0, -k, 'mirrored'),
     ],
-  };
-}
-
-function transformSubPath(sp: SubPathData, mat: Mat2D): SubPathData {
-  return {
-    closed: sp.closed,
-    anchors: sp.anchors.map((a) => {
-      const p = applyMatrixToPoint(mat, a.pos);
-      const pIn = applyMatrixToPoint(mat, {
-        x: a.pos.x + a.handleIn.x,
-        y: a.pos.y + a.handleIn.y,
-      });
-      const pOut = applyMatrixToPoint(mat, {
-        x: a.pos.x + a.handleOut.x,
-        y: a.pos.y + a.handleOut.y,
-      });
-      return {
-        id: createNodeId('anc'),
-        pos: p,
-        handleIn: { x: pIn.x - p.x, y: pIn.y - p.y },
-        handleOut: { x: pOut.x - p.x, y: pOut.y - p.y },
-        mode: a.mode,
-      };
-    }),
   };
 }
 
@@ -224,6 +202,88 @@ function createGroupNode(
 // Euler Clothoid Sprigs & 5-Petal Filler Blossoms
 // ============================================================================
 
+function createInstancePathNode(
+  name: string,
+  parentId: NodeId | null,
+  sourceSymbolId: string,
+  transform: PathNode['transform'],
+  opts: {
+    layerRole: LayerRole;
+    booleanOp?: BooleanOp;
+    knockoutBelow?: boolean;
+    knockoutGapPx?: number;
+    punchThroughFond?: boolean;
+    fillEnabled: boolean;
+    fillColor?: string;
+    fillOpacity?: number;
+    strokeEnabled: boolean;
+    strokeColor?: string;
+    strokeWidth?: number;
+    elevation: number;
+    threadRoundness?: number;
+  },
+): PathNode {
+  const style = createDefaultStyle();
+  style.fillEnabled = opts.fillEnabled;
+  style.fillColor = opts.fillColor ?? '#F5F0E6';
+  style.fillOpacity = opts.fillOpacity ?? 1;
+  style.strokeEnabled = opts.strokeEnabled;
+  style.strokeColor = opts.strokeColor ?? '#F5F0E6';
+  style.strokeWidth = opts.strokeWidth ?? 1.5;
+  style.elevation = opts.elevation;
+  style.threadRoundness = opts.threadRoundness ?? 0.75;
+
+  return {
+    id: createNodeId('path'),
+    type: 'path',
+    name,
+    parentId,
+    visible: true,
+    locked: false,
+    booleanOp: opts.booleanOp ?? (opts.layerRole === 'hole' ? 'subtract' : 'add'),
+    layerRole: opts.layerRole,
+    knockoutBelow: opts.knockoutBelow ?? opts.layerRole === 'motif',
+    knockoutGapPx: opts.knockoutGapPx ?? 0,
+    punchThroughFond: opts.punchThroughFond ?? opts.layerRole === 'hole',
+    transform,
+    style,
+    closed: false,
+    anchors: [],
+    sourceSymbolId,
+  };
+}
+
+function simplifyAndCenterSubPath(
+  sp: SubPathData,
+  cx: number,
+  cy: number,
+  epsilonPx: number,
+): SubPathData | null {
+  if (sp.anchors.length < 2) return null;
+  const pts = sp.anchors.map((a) => ({ x: a.pos.x - cx, y: a.pos.y - cy }));
+  if (sp.closed) {
+    const simp = pts.length > 4 ? simplifyClosedPolygonRDP(pts, epsilonPx) : pts;
+    if (simp.length < 3) return null;
+    const n = simp.length;
+    const anchors: BezierAnchor[] = [];
+    for (let i = 0; i < n; i++) {
+      const prev = simp[(i - 1 + n) % n];
+      const curr = simp[i];
+      const next = simp[(i + 1) % n];
+      const tx = (next.x - prev.x) * 0.2;
+      const ty = (next.y - prev.y) * 0.2;
+      anchors.push(makeAnchor(curr.x, curr.y, -tx, -ty, tx, ty, 'mirrored'));
+    }
+    return { closed: true, anchors };
+  }
+  const simp = pts.length > 2 ? simplifyPolylineRDP(pts, epsilonPx) : pts;
+  if (simp.length < 2) return null;
+  return {
+    closed: false,
+    anchors: simp.map((p) => makeAnchor(p.x, p.y)),
+  };
+}
+
 function buildClothoidSpiralSubPath(
   ox: number,
   oy: number,
@@ -232,7 +292,7 @@ function buildClothoidSpiralSubPath(
   turns = 1.15,
   dir = 1,
 ): SubPathData {
-  const steps = 16;
+  const steps = 10;
   const anchors: BezierAnchor[] = [];
   for (let i = 0; i <= steps; i++) {
     const t = i / steps;
@@ -285,99 +345,32 @@ function buildMiniBlossomSubPaths(
 }
 
 // ============================================================================
-// Periodic Ground Net Generator (Clipped cleanly to Y-Envelope)
+// Periodic Ground Net Generator (Unified Closed-Topology Delegate)
 // ============================================================================
 
 function generateGroundNetSubPaths(
   tileWidth: number,
+  tileHeight: number,
+  periodicY: boolean,
   yTopAt: (x: number) => number,
   yBotAt: (x: number) => number,
   scale: number,
   pattern: GroundNetPattern,
   includeDots: boolean,
-): { lines: SubPathData[]; dots: SubPathData[] } {
-  const s = clamp(scale, 14, 48);
-  const lines: SubPathData[] = [];
-  const dots: SubPathData[] = [];
-
-  const clipSegment = (ax: number, ay: number, bx: number, by: number) => {
-    const steps = 3;
-    for (let i = 0; i < steps; i++) {
-      const t0 = i / steps;
-      const t1 = (i + 1) / steps;
-      const x0 = ax + (bx - ax) * t0;
-      const y0 = ay + (by - ay) * t0;
-      const x1 = ax + (bx - ax) * t1;
-      const y1 = ay + (by - ay) * t1;
-      const mx = (x0 + x1) * 0.5;
-      const my = (y0 + y1) * 0.5;
-      if (my >= yTopAt(mx) + 1 && my <= yBotAt(mx) - 1) {
-        lines.push(makeLineSubPath(x0, y0, x1, y1));
-      }
-    }
-  };
-
-  if (pattern === 'diamond-bobbinet') {
-    const dx = Math.max(12, tileWidth / Math.max(8, Math.round(tileWidth / s)));
-    const dy = dx * 0.72;
-    const cols = Math.round(tileWidth / dx);
-    const maxH = 1024;
-    const rows = Math.ceil(maxH / dy) + 1;
-
-    for (let r = 0; r < rows; r++) {
-      const y0 = r * dy;
-      const y1 = (r + 1) * dy;
-      if (y0 > maxH) break;
-      for (let c = 0; c < cols; c++) {
-        const x0 = c * dx;
-        const xm = x0 + dx * 0.5;
-        const x1 = (c + 1) * dx;
-        const ym = (y0 + y1) * 0.5;
-        clipSegment(xm, y0, x1, ym);
-        clipSegment(x1, ym, xm, y1);
-        clipSegment(xm, y1, x0, ym);
-        clipSegment(x0, ym, xm, y0);
-        if (includeDots && ym >= yTopAt(xm) + 2 && ym <= yBotAt(xm) - 2) {
-          dots.push(makeCircleSubPath(xm, y0, 1.4));
-        }
-      }
-    }
-    return { lines, dots };
-  }
-
-  // Hexagonal Tulle / Spiderweb
-  const hexW = Math.max(14, tileWidth / Math.max(6, Math.round(tileWidth / s)));
-  const hexH = hexW * 0.866;
-  const cols = Math.round(tileWidth / hexW);
-  const rows = Math.ceil(1024 / hexH) + 1;
-
-  for (let r = 0; r < rows; r++) {
-    const cy = r * hexH;
-    const xShift = r % 2 === 1 ? hexW * 0.5 : 0;
-    for (let c = -1; c <= cols; c++) {
-      const cx = c * hexW + xShift;
-      const hw = hexW * 0.5;
-      const hh = hexH * 0.5;
-      const pTop: Vec2 = { x: cx, y: cy - hh * 0.65 };
-      const pBot: Vec2 = { x: cx, y: cy + hh * 0.65 };
-      const pTR: Vec2 = { x: cx + hw, y: cy - hh * 0.32 };
-      const pBR: Vec2 = { x: cx + hw, y: cy + hh * 0.32 };
-
-      clipSegment(pTop.x, pTop.y, pTR.x, pTR.y);
-      clipSegment(pTR.x, pTR.y, pBR.x, pBR.y);
-      clipSegment(pBR.x, pBR.y, pBot.x, pBot.y);
-
-      if (pattern === 'spiderweb') {
-        clipSegment(cx - hw, cy - hh * 0.32, cx + hw, cy + hh * 0.32);
-      }
-
-      if (includeDots && cy >= yTopAt(cx) + 2 && cy <= yBotAt(cx) - 2) {
-        dots.push(makeCircleSubPath(cx, pTop.y, 1.25));
-      }
-    }
-  }
-
-  return { lines, dots };
+  seed: number,
+) {
+  return generateGroundNet({
+    pattern: mapLegacyGroundNetPattern(pattern),
+    tileWidth,
+    tileHeight,
+    cellScale: scale,
+    periodicY,
+    yTopAt,
+    yBotAt,
+    bobbinetDots: includeDots,
+    seed,
+    minSegmentLengthPx: 1.5,
+  });
 }
 
 // ============================================================================
@@ -609,6 +602,7 @@ export function synthesizeBotanicalLaceScene(
   const srcCy = (srcBBox.minY + srcBBox.maxY) * 0.5;
 
   const nodes: Record<NodeId, SceneNode> = {};
+  const symbolDefs: Record<string, SymbolDef> = {};
   const fondGroup = createGroupNode('[Fond] Ground Net', 'fond', false, 0);
   const railGroup = createGroupNode('[Motif] Scallop & Rails', 'motif', false, 0);
   const clusterGroup = createGroupNode(
@@ -625,6 +619,50 @@ export function synthesizeBotanicalLaceScene(
     group.childIds.push(child.id);
   };
 
+  // Canonical centered & RDP-simplified silhouette polygons for fast instanced knockout
+  const centeredSilhouettes: Vec2[][] = extracted.silhouettePolygons
+    .map((poly) => {
+      const shifted = poly.map((p) => ({ x: p.x - srcCx, y: p.y - srcCy }));
+      return shifted.length > 4 ? simplifyClosedPolygonRDP(shifted, 1.2) : shifted;
+    })
+    .filter((poly) => poly.length >= 3);
+
+  // Register each botanical layer once into symbolDefs (zero 9-cell / 3-cell subPath duplication!)
+  const motifSymEntries: Array<{ symId: string; layer: (typeof motifLayers)[number] }> = [];
+  for (let i = 0; i < motifLayers.length; i++) {
+    const layer = motifLayers[i];
+    const simplified = layer.subPaths
+      .map((sp) => simplifyAndCenterSubPath(sp, srcCx, srcCy, 1.2))
+      .filter((sp): sp is SubPathData => sp !== null);
+    if (simplified.length === 0) continue;
+    const symId = createNodeId(`sym_m${i}`);
+    symbolDefs[symId] = {
+      id: symId,
+      width: srcW,
+      height: srcH,
+      subPaths: simplified,
+      silhouette: layer.knockoutBelow ? centeredSilhouettes : undefined,
+    };
+    motifSymEntries.push({ symId, layer });
+  }
+
+  const holeSymEntries: Array<{ symId: string; layer: (typeof holeLayers)[number] }> = [];
+  for (let i = 0; i < holeLayers.length; i++) {
+    const hLayer = holeLayers[i];
+    const simplified = hLayer.subPaths
+      .map((sp) => simplifyAndCenterSubPath(sp, srcCx, srcCy, 1.2))
+      .filter((sp): sp is SubPathData => sp !== null);
+    if (simplified.length === 0) continue;
+    const symId = createNodeId(`sym_h${i}`);
+    symbolDefs[symId] = {
+      id: symId,
+      width: srcW,
+      height: srcH,
+      subPaths: simplified,
+    };
+    holeSymEntries.push({ symId, layer: hLayer });
+  }
+
   const placedSilhouettes: Vec2[][] = [];
 
   const stampMotifAt = (
@@ -636,6 +674,52 @@ export function synthesizeBotanicalLaceScene(
     wrapMode: 'horizontal' | 'toroidal',
   ) => {
     const scale = targetHeightPx / srcH;
+
+    // Emit ONE lightweight instanced PathNode per canonical layer inside Master Tile.
+    // SemanticCompositor & bakeTopDownKnockout handle toroidal wrapping automatically via getWrapOffsets.
+    const instTransform = {
+      x: targetX,
+      y: targetY,
+      rotation: angleRad,
+      scaleX: mirrorX ? -scale : scale,
+      scaleY: scale,
+    };
+
+    for (const { symId, layer } of motifSymEntries) {
+      pushToGroup(
+        clusterGroup,
+        createInstancePathNode(layer.name, clusterGroup.id, symId, instTransform, {
+          layerRole: 'motif',
+          knockoutBelow: layer.knockoutBelow === true,
+          knockoutGapPx: layer.knockoutBelow ? params.knockoutGapPx : 0,
+          fillEnabled: layer.fillEnabled,
+          fillColor: layer.fillColor,
+          fillOpacity: layer.fillOpacity ?? 1,
+          strokeEnabled: layer.strokeEnabled,
+          strokeColor: layer.strokeColor,
+          strokeWidth: Math.max(0.8, layer.strokeWidth * Math.min(1.25, Math.max(0.65, scale))),
+          elevation: layer.elevation,
+          threadRoundness: layer.threadRoundness,
+        }),
+      );
+    }
+
+    for (const { symId, layer: hLayer } of holeSymEntries) {
+      pushToGroup(
+        holeGroup,
+        createInstancePathNode(hLayer.name, holeGroup.id, symId, instTransform, {
+          layerRole: 'hole',
+          booleanOp: 'subtract',
+          punchThroughFond: true,
+          fillEnabled: true,
+          fillColor: '#000000',
+          strokeEnabled: false,
+          elevation: 0,
+        }),
+      );
+    }
+
+    // Track wrapped silhouettes ONLY in temporary array for periodic scallop envelope & distance field
     const offsets =
       wrapMode === 'toroidal'
         ? getToroidal9CellOffsets(tileWidth, tileHeight)
@@ -644,7 +728,6 @@ export function synthesizeBotanicalLaceScene(
             { x: 0, y: 0 },
             { x: tileWidth, y: 0 },
           ];
-
     for (const off of offsets) {
       const cx = targetX + off.x;
       const cy = targetY + off.y;
@@ -657,7 +740,6 @@ export function synthesizeBotanicalLaceScene(
       ) {
         continue;
       }
-
       const mat = multiplyMatrix(
         translateMatrix(cx, cy),
         multiplyMatrix(
@@ -668,47 +750,8 @@ export function synthesizeBotanicalLaceScene(
           ),
         ),
       );
-
       for (const poly of extracted.silhouettePolygons) {
         placedSilhouettes.push(poly.map((p) => applyMatrixToPoint(mat, p)));
-      }
-
-      for (const layer of motifLayers) {
-        const transformed = layer.subPaths.map((sp) => transformSubPath(sp, mat));
-        if (transformed.length === 0) continue;
-        pushToGroup(
-          clusterGroup,
-          createPathNode(layer.name, clusterGroup.id, transformed, {
-            layerRole: 'motif',
-            knockoutBelow: layer.knockoutBelow === true,
-            knockoutGapPx: layer.knockoutBelow ? params.knockoutGapPx : 0,
-            fillEnabled: layer.fillEnabled,
-            fillColor: layer.fillColor,
-            fillOpacity: layer.fillOpacity ?? 1,
-            strokeEnabled: layer.strokeEnabled,
-            strokeColor: layer.strokeColor,
-            strokeWidth: Math.max(0.8, layer.strokeWidth * Math.min(1.25, Math.max(0.65, scale))),
-            elevation: layer.elevation,
-            threadRoundness: layer.threadRoundness,
-          }),
-        );
-      }
-
-      for (const hLayer of holeLayers) {
-        const transformed = hLayer.subPaths.map((sp) => transformSubPath(sp, mat));
-        if (transformed.length === 0) continue;
-        pushToGroup(
-          holeGroup,
-          createPathNode(hLayer.name, holeGroup.id, transformed, {
-            layerRole: 'hole',
-            booleanOp: 'subtract',
-            punchThroughFond: true,
-            fillEnabled: true,
-            fillColor: '#000000',
-            strokeEnabled: false,
-            elevation: 0,
-          }),
-        );
       }
     }
   };
@@ -727,44 +770,40 @@ export function synthesizeBotanicalLaceScene(
       const tiltRad = ((mirror ? -1 : 1) * params.stemTiltDeg * Math.PI) / 180;
       stampMotifAt(mx, centerY, targetMotifH, tiltRad, mirror, 'horizontal');
 
-      // Upper clothoid sprig + bud between modules
+      // Upper clothoid sprig + bud between modules (single canonical placement; compositor wraps seamlessly)
       const gapX = (i + 1) * period;
       const sprig = buildClothoidSpiralSubPath(gapX, 118, Math.PI * 0.65, 26, 1.1, i % 2 === 0 ? 1 : -1);
       const bud = buildMiniBlossomSubPaths(gapX, 98, 12, rand() * Math.PI);
-      for (const offX of [0, -tileWidth, tileWidth]) {
-        if (gapX + offX < -40 || gapX + offX > tileWidth + 40) continue;
-        const m = translateMatrix(offX, 0);
-        pushToGroup(
-          clusterGroup,
-          createPathNode('Upper Clothoid Sprig', clusterGroup.id, [transformSubPath(sprig, m)], {
+      pushToGroup(
+        clusterGroup,
+        createPathNode('Upper Clothoid Sprig', clusterGroup.id, [sprig], {
+          layerRole: 'motif',
+          knockoutBelow: true,
+          knockoutGapPx: params.knockoutGapPx,
+          fillEnabled: false,
+          strokeEnabled: true,
+          strokeWidth: 2.6,
+          elevation: 0.72,
+        }),
+      );
+      pushToGroup(
+        clusterGroup,
+        createPathNode(
+          'Upper Sprig Bud',
+          clusterGroup.id,
+          bud.petals,
+          {
             layerRole: 'motif',
             knockoutBelow: true,
             knockoutGapPx: params.knockoutGapPx,
-            fillEnabled: false,
+            fillEnabled: true,
+            fillOpacity: 0.85,
             strokeEnabled: true,
-            strokeWidth: 2.6,
-            elevation: 0.72,
-          }),
-        );
-        pushToGroup(
-          clusterGroup,
-          createPathNode(
-            'Upper Sprig Bud',
-            clusterGroup.id,
-            bud.petals.map((p) => transformSubPath(p, m)),
-            {
-              layerRole: 'motif',
-              knockoutBelow: true,
-              knockoutGapPx: params.knockoutGapPx,
-              fillEnabled: true,
-              fillOpacity: 0.85,
-              strokeEnabled: true,
-              strokeWidth: 1.4,
-              elevation: 0.85,
-            },
-          ),
-        );
-      }
+            strokeWidth: 1.4,
+            elevation: 0.85,
+          },
+        ),
+      );
     }
 
     // Contour-hugging periodic lower scallop
@@ -831,7 +870,7 @@ export function synthesizeBotanicalLaceScene(
 
     // 3. Arc-Length Uniform Micro-Picots along outer scallop
     const lut = buildArcLengthLUT(outerScallop.anchors, outerScallop.closed);
-    const samples = sampleUniformBySpacing(lut, 14);
+    const samples = sampleUniformBySpacing(lut, 18);
     const picots: SubPathData[] = samples.map((s) =>
       makeCircleSubPath(
         s.pos.x + s.normal.x * 3.5,
@@ -860,7 +899,7 @@ export function synthesizeBotanicalLaceScene(
       makeLineSubPath(0, topY1, tileWidth, topY1),
       makeLineSubPath(0, topY2, tileWidth, topY2),
     ];
-    const zCount = 32;
+    const zCount = 24;
     const zStep = tileWidth / zCount;
     for (let i = 0; i < zCount; i++) {
       const x0 = i * zStep;
@@ -885,11 +924,14 @@ export function synthesizeBotanicalLaceScene(
     // Clipped Ground Net strictly inside [topY2, y_env(x) - 2]
     const net = generateGroundNetSubPaths(
       tileWidth,
+      tileHeight,
+      false,
       () => topY2,
       (x) => sampleEnvelopeY(scallopEnvelopeY!, tileWidth, x) - 2,
       params.groundNetScale,
       params.groundNetPattern,
-      true,
+      mapLegacyGroundNetPattern(params.groundNetPattern) === 'diamond-bobbinet',
+      params.seed,
     );
     if (net.lines.length > 0) {
       pushToGroup(
@@ -898,10 +940,11 @@ export function synthesizeBotanicalLaceScene(
           layerRole: 'fond',
           knockoutBelow: false,
           fillEnabled: false,
+          fillOpacity: net.recommendedStyle.fillOpacity,
           strokeEnabled: true,
-          strokeWidth: 1.15,
-          elevation: 0.22,
-          threadRoundness: 0.45,
+          strokeWidth: net.recommendedStyle.strokeWidth,
+          elevation: net.recommendedStyle.elevation,
+          threadRoundness: net.recommendedStyle.threadRoundness,
         }),
       );
     }
@@ -995,13 +1038,14 @@ export function synthesizeBotanicalLaceScene(
     // Toroidal Distance Transform -> Gap-Filling Clothoid Tendrils & 5-Petal Blossoms
     if (params.fillerTendrils > 0.05) {
       const grid = computeToroidalDistanceGrid(tileWidth, tileHeight, placedSilhouettes, 12, false);
-      const rGap = 54 - 22 * clamp(params.fillerTendrils, 0, 1);
+      const rGap = 68 - 22 * clamp(params.fillerTendrils, 0, 1);
       const placedFillers: Vec2[] = [];
+      const maxFillers = 16;
 
-      for (let gy = 0; gy < grid.rows; gy++) {
+      for (let gy = 0; gy < grid.rows && placedFillers.length < maxFillers; gy++) {
         const py = (gy + 0.5) * grid.step;
         if (py < yTopInner + 28 || py > yBotInner - 28) continue;
-        for (let gx = 0; gx < grid.cols; gx++) {
+        for (let gx = 0; gx < grid.cols && placedFillers.length < maxFillers; gx++) {
           const d = grid.dist[gy * grid.cols + gx];
           if (d < rGap) continue;
           const px = (gx + 0.5) * grid.step;
@@ -1009,7 +1053,7 @@ export function synthesizeBotanicalLaceScene(
           // Check distance from already-placed filler blossoms (toroidal X)
           let tooClose = false;
           for (const f of placedFillers) {
-            if (Math.hypot(toroidalDelta(px, f.x, tileWidth), py - f.y) < rGap * 1.45) {
+            if (Math.hypot(toroidalDelta(px, f.x, tileWidth), py - f.y) < rGap * 1.85) {
               tooClose = true;
               break;
             }
@@ -1028,75 +1072,78 @@ export function synthesizeBotanicalLaceScene(
             rand() > 0.5 ? 1 : -1,
           );
 
-          for (const offX of [0, -tileWidth, tileWidth]) {
-            if (px + offX < -30 || px + offX > tileWidth + 30) continue;
-            const m = translateMatrix(offX, 0);
-            pushToGroup(
-              clusterGroup,
-              createPathNode(
-                'Filler 5-Petal Blossom',
-                clusterGroup.id,
-                blossom.petals.map((p) => transformSubPath(p, m)),
-                {
-                  layerRole: 'motif',
-                  knockoutBelow: true,
-                  knockoutGapPx: params.knockoutGapPx,
-                  fillEnabled: true,
-                  fillOpacity: 0.9,
-                  strokeEnabled: true,
-                  strokeWidth: 1.5,
-                  elevation: 0.85,
-                },
-              ),
-            );
-            pushToGroup(
-              clusterGroup,
-              createPathNode(
-                'Filler Clothoid Tendril',
-                clusterGroup.id,
-                [transformSubPath(tendril, m)],
-                {
-                  layerRole: 'motif',
-                  knockoutBelow: false,
-                  fillEnabled: false,
-                  strokeEnabled: true,
-                  strokeWidth: 2.0,
-                  elevation: 0.7,
-                },
-              ),
-            );
-            pushToGroup(
-              holeGroup,
-              createPathNode(
-                'Filler Blossom Eyelet',
-                holeGroup.id,
-                [transformSubPath(blossom.centerHole, m)],
-                {
-                  layerRole: 'hole',
-                  booleanOp: 'subtract',
-                  punchThroughFond: true,
-                  fillEnabled: true,
-                  fillColor: '#000000',
-                  strokeEnabled: false,
-                  elevation: 0,
-                },
-              ),
-            );
-          }
+          pushToGroup(
+            clusterGroup,
+            createPathNode(
+              'Filler 5-Petal Blossom',
+              clusterGroup.id,
+              blossom.petals,
+              {
+                layerRole: 'motif',
+                knockoutBelow: true,
+                knockoutGapPx: params.knockoutGapPx,
+                fillEnabled: true,
+                fillOpacity: 0.9,
+                strokeEnabled: true,
+                strokeWidth: 1.5,
+                elevation: 0.85,
+              },
+            ),
+          );
+          pushToGroup(
+            clusterGroup,
+            createPathNode(
+              'Filler Clothoid Tendril',
+              clusterGroup.id,
+              [tendril],
+              {
+                layerRole: 'motif',
+                knockoutBelow: false,
+                fillEnabled: false,
+                strokeEnabled: true,
+                strokeWidth: 2.0,
+                elevation: 0.7,
+              },
+            ),
+          );
+          pushToGroup(
+            holeGroup,
+            createPathNode(
+              'Filler Blossom Eyelet',
+              holeGroup.id,
+              [blossom.centerHole],
+              {
+                layerRole: 'hole',
+                booleanOp: 'subtract',
+                punchThroughFond: true,
+                fillEnabled: true,
+                fillColor: '#000000',
+                strokeEnabled: false,
+                elevation: 0,
+              },
+            ),
+          );
         }
       }
     }
 
     // Full-band Diamond / Hexagonal Bobbinet Net
     const netPattern: GroundNetPattern =
-      params.groundNetPattern === 'spiderweb' ? 'hex-tulle' : 'diamond-bobbinet';
+      params.groundNetPattern === 'spiderweb' || params.groundNetPattern === 'spiderweb-guipure'
+        ? 'hex-honeycomb'
+        : params.groundNetPattern === 'point-de-paris'
+          ? 'point-de-paris'
+          : 'diamond-bobbinet';
     const net = generateGroundNetSubPaths(
       tileWidth,
+      tileHeight,
+      false,
       () => yTopInner,
       () => yBotInner,
-      params.groundNetScale,
+      netPattern === 'diamond-bobbinet' ? params.groundNetScale * 1.35 : params.groundNetScale,
       netPattern,
-      true,
+      false,
+      params.seed,
     );
     if (net.lines.length > 0) {
       pushToGroup(
@@ -1105,10 +1152,11 @@ export function synthesizeBotanicalLaceScene(
           layerRole: 'fond',
           knockoutBelow: false,
           fillEnabled: false,
+          fillOpacity: net.recommendedStyle.fillOpacity,
           strokeEnabled: true,
-          strokeWidth: 1.2,
-          elevation: 0.22,
-          threadRoundness: 0.45,
+          strokeWidth: net.recommendedStyle.strokeWidth,
+          elevation: net.recommendedStyle.elevation,
+          threadRoundness: net.recommendedStyle.threadRoundness,
         }),
       );
     }
@@ -1165,21 +1213,7 @@ export function synthesizeBotanicalLaceScene(
             makeAnchor(a.x + dx, a.y + dy, -dx * 0.4, -dy * 0.1, 0, 0, 'corner'),
           ],
         };
-        for (const off of getToroidal9CellOffsets(tileWidth, tileHeight)) {
-          const sx = a.x + off.x;
-          const sy = a.y + off.y;
-          const ex = sx + dx;
-          const ey = sy + dy;
-          if (
-            Math.max(sx, ex) < -32 ||
-            Math.min(sx, ex) > tileWidth + 32 ||
-            Math.max(sy, ey) < -32 ||
-            Math.min(sy, ey) > tileHeight + 32
-          ) {
-            continue;
-          }
-          vinePaths.push(transformSubPath(ogee, translateMatrix(off.x, off.y)));
-        }
+        vinePaths.push(ogee);
       }
     }
 
@@ -1197,14 +1231,17 @@ export function synthesizeBotanicalLaceScene(
       );
     }
 
-    // Continuous 2D Chantilly / Guipure Fond
+    // Continuous 2D Chantilly / Guipure Fond (periodic both X and Y)
     const net = generateGroundNetSubPaths(
       tileWidth,
+      tileHeight,
+      true,
       () => -2,
       () => tileHeight + 2,
       params.groundNetScale,
       params.groundNetPattern,
-      true,
+      mapLegacyGroundNetPattern(params.groundNetPattern) === 'diamond-bobbinet',
+      params.seed,
     );
     if (net.lines.length > 0) {
       pushToGroup(
@@ -1213,10 +1250,11 @@ export function synthesizeBotanicalLaceScene(
           layerRole: 'fond',
           knockoutBelow: false,
           fillEnabled: false,
+          fillOpacity: net.recommendedStyle.fillOpacity,
           strokeEnabled: true,
-          strokeWidth: 1.15,
-          elevation: 0.22,
-          threadRoundness: 0.45,
+          strokeWidth: net.recommendedStyle.strokeWidth,
+          elevation: net.recommendedStyle.elevation,
+          threadRoundness: net.recommendedStyle.threadRoundness,
         }),
       );
     }
@@ -1243,9 +1281,6 @@ export function synthesizeBotanicalLaceScene(
     }
   }
 
-  // Fallback identity matrix usage check
-  void identityMatrix;
-
   return {
     patternDomain,
     symmetryMode,
@@ -1253,6 +1288,7 @@ export function synthesizeBotanicalLaceScene(
     tileHeight,
     rootIds,
     nodes,
+    symbolDefs,
     scallopEnvelopeY,
   };
 }

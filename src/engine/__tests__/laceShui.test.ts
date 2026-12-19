@@ -200,7 +200,8 @@ describe('Tahap C: Lace-Shui Procedural Grammar Engine', () => {
 
     const store = new DocumentStore(doc);
     const layerSet = generateLaceShuiLayers(params, doc.tileWidth, doc.tileHeight);
-    const { group, children } = bakeLaceShuiToGroup(layerSet);
+    const { group, semanticGroups, children } = bakeLaceShuiToGroup(layerSet);
+    const semanticGroupIds = new Set(semanticGroups.map((g) => g.id));
 
     // Ensure delicate-eyelet bake includes subtract eyelets and no duplicate primary subPath
     expect(children.some((c) => c.booleanOp === 'subtract')).toBe(true);
@@ -210,6 +211,9 @@ describe('Tahap C: Lace-Shui Procedural Grammar Engine', () => {
       delete draft.nodes[liveNode.id];
       draft.rootIds = [group.id];
       draft.nodes[group.id] = group;
+      for (const sg of semanticGroups) {
+        draft.nodes[sg.id] = sg;
+      }
       for (const c of children) {
         draft.nodes[c.id] = c;
       }
@@ -219,7 +223,7 @@ describe('Tahap C: Lace-Shui Procedural Grammar Engine', () => {
     expect(store.getDocument().nodes[group.id]?.type).toBe('group');
 
     // Mutate one baked botanical PathNode anchor and verify double Undo restores live ProceduralLaceShuiNode
-    const targetChild = children.find((c) => c.anchors.length > 0 && c.parentId === group.id);
+    const targetChild = children.find((c) => c.anchors.length > 0 && semanticGroupIds.has(c.parentId ?? ''));
     expect(targetChild).toBeDefined();
     if (!targetChild) return;
     const origX = targetChild.anchors[0].pos.x;

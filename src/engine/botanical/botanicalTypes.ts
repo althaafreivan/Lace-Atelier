@@ -42,6 +42,8 @@ export interface BotanicalExtractOptions {
   threadPitchPx: number; // 3..12
   cordonnetWidthPx: number; // 0..10
   transparentBg: boolean;
+  opaquePaperBacking?: boolean;
+  threadColor?: string;
 }
 
 export interface BotanicalExtractResult {
@@ -65,7 +67,13 @@ export type ImageToLaceArchitecture =
 
 export type BorderRailStyle = 'fan-shell' | 'diamond-chevron' | 'scalloped-picot';
 
-export type GroundNetPattern = 'hex-tulle' | 'spiderweb' | 'diamond-bobbinet';
+export type GroundNetPattern =
+  | 'hex-tulle'
+  | 'spiderweb'
+  | 'diamond-bobbinet'
+  | 'hex-honeycomb'
+  | 'point-de-paris'
+  | 'spiderweb-guipure';
 
 export interface ImageToLaceParams {
   architecture: ImageToLaceArchitecture;

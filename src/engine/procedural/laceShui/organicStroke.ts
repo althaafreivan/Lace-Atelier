@@ -1,4 +1,5 @@
 import type { BezierAnchor, Vec2 } from '../../document/schema';
+import { simplifyPolylineRDP } from '../../botanical/contourVectorizer';
 import { fitCubicBeziersSchneider } from '../../geometry/stabilizer';
 import type { PeriodicNoiseField } from './periodicNoise';
 
@@ -120,29 +121,66 @@ export function expandSpineToOrganicBezier(
     ...rightPts.slice().reverse(),
   ];
 
-  // Fast analytical C^1 Catmull-Rom Bezier conversion (eliminates iterative Schneider fitting bottleneck)
-  const stride = Math.max(1, Math.floor(outline.length / 28));
-  const sampled: Vec2[] = [];
-  for (let i = 0; i < outline.length; i += stride) {
-    sampled.push(outline[i]);
+  const leftHalf: Vec2[] = [startCap, ...leftPts, endCap];
+  const rightHalf: Vec2[] = [endCap, ...rightPts.slice().reverse(), startCap];
+  const tol = Math.max(0.15, opts.fitTolerancePx ?? 1.2);
+  const simpLeft = simplifyPolylineRDP(leftHalf, tol);
+  const simpRight = simplifyPolylineRDP(rightHalf, tol);
+
+  let sampled: Vec2[] = [
+    ...simpLeft.slice(0, -1),
+    ...simpRight.slice(0, -1),
+  ];
+  if (sampled.length < 6) {
+    // Preserve minimum smooth contour resolution even under aggressive tolerance
+    const stride = Math.max(1, Math.floor(outline.length / 8));
+    sampled = [];
+    for (let i = 0; i < outline.length; i += stride) {
+      sampled.push(outline[i]);
+    }
   }
+
   const n = sampled.length;
   if (n < 3) return [];
-  const tension = 0.22;
   const anchors: BezierAnchor[] = [];
   for (let i = 0; i < n; i++) {
     const prev = sampled[(i - 1 + n) % n];
     const curr = sampled[i];
     const next = sampled[(i + 1) % n];
-    const tx = (next.x - prev.x) * tension;
-    const ty = (next.y - prev.y) * tension;
-    anchors.push({
-      id: `os_${i}`,
-      pos: { x: curr.x, y: curr.y },
-      handleIn: { x: -tx, y: -ty },
-      handleOut: { x: tx, y: ty },
-      mode: 'mirrored',
-    });
+    const dPrev = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    const dNext = Math.hypot(next.x - curr.x, next.y - curr.y);
+    const vx = next.x - prev.x;
+    const vy = next.y - prev.y;
+    const vLen = Math.hypot(vx, vy) || 1;
+    const ux = vx / vLen;
+    const uy = vy / vLen;
+
+    // Detect sharp corners (e.g. tapered tips) vs smooth contour segments
+    const d1x = dPrev > 1e-6 ? (curr.x - prev.x) / dPrev : ux;
+    const d1y = dPrev > 1e-6 ? (curr.y - prev.y) / dPrev : uy;
+    const d2x = dNext > 1e-6 ? (next.x - curr.x) / dNext : ux;
+    const d2y = dNext > 1e-6 ? (next.y - curr.y) / dNext : uy;
+    const isCorner = d1x * d2x + d1y * d2y < 0.35;
+
+    if (isCorner) {
+      anchors.push({
+        id: `os_${i}`,
+        pos: { x: curr.x, y: curr.y },
+        handleIn: { x: 0, y: 0 },
+        handleOut: { x: 0, y: 0 },
+        mode: 'corner',
+      });
+    } else {
+      const hIn = Math.min(dPrev * 0.3, vLen * 0.22);
+      const hOut = Math.min(dNext * 0.3, vLen * 0.22);
+      anchors.push({
+        id: `os_${i}`,
+        pos: { x: curr.x, y: curr.y },
+        handleIn: { x: -ux * hIn, y: -uy * hIn },
+        handleOut: { x: ux * hOut, y: uy * hOut },
+        mode: 'asymmetric',
+      });
+    }
   }
   return anchors;
 }

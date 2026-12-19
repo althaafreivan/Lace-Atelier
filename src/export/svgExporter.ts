@@ -45,6 +45,7 @@ export function exportCleanClippedSvg(
   const baked = bakeTopDownKnockout({
     nodes: rootNodes,
     allNodes: doc.nodes,
+    symbolDefs: doc.symbolDefs,
     tileWidth: W,
     tileHeight: H,
     symmetryMode: doc.symmetry.mode,

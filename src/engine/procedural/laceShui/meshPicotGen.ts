@@ -7,7 +7,7 @@ import type {
 } from './grammarTypes';
 import { createDeterministicIdGen } from './prng';
 import { normalizeArchetypeId } from './presets';
-import { pointInPolygon } from './skeletonGen';
+import { generateGroundNet } from '../shared/groundNetGen';
 
 export interface MeshPicotOutput {
   tulleLayer: GeneratedSubLayer | null;
@@ -131,121 +131,6 @@ function sampleEnvelopeY(frame: SilhouetteFrame, x: number, tileWidth: number): 
 }
 
 /**
- * Clips a segment [a, b] vertically into [yTop, yBottom(x)] using O(1) sampled envelope
- * instead of testing every segment against hundreds of polygon edges.
- */
-function clipSegmentToLaceFieldFast(
-  a: Vec2,
-  b: Vec2,
-  yTop: number,
-  frame: SilhouetteFrame,
-  tileWidth: number,
-): [Vec2, Vec2] | null {
-  let p0 = a;
-  let p1 = b;
-
-  // Clip horizontally inside [0, tileWidth] so no dangling hex struts protrude past tile edges
-  if (p0.x < 0 && p1.x < 0) return null;
-  if (p0.x < 0) {
-    const t = (0 - p0.x) / (p1.x - p0.x || 1e-9);
-    p0 = { x: 0, y: p0.y + (p1.y - p0.y) * t };
-  } else if (p1.x < 0) {
-    const t = (0 - p0.x) / (p1.x - p0.x || 1e-9);
-    p1 = { x: 0, y: p0.y + (p1.y - p0.y) * t };
-  }
-  if (p0.x > tileWidth && p1.x > tileWidth) return null;
-  if (p0.x > tileWidth) {
-    const t = (tileWidth - p0.x) / (p1.x - p0.x || 1e-9);
-    p0 = { x: tileWidth, y: p0.y + (p1.y - p0.y) * t };
-  } else if (p1.x > tileWidth) {
-    const t = (tileWidth - p0.x) / (p1.x - p0.x || 1e-9);
-    p1 = { x: tileWidth, y: p0.y + (p1.y - p0.y) * t };
-  }
-
-  // Clip against horizontal top selvedge line y = yTop
-  if (p0.y < yTop && p1.y < yTop) return null;
-  if (p0.y < yTop) {
-    const t = (yTop - p0.y) / (p1.y - p0.y || 1e-9);
-    p0 = { x: p0.x + (p1.x - p0.x) * t, y: yTop };
-  } else if (p1.y < yTop) {
-    const t = (yTop - p0.y) / (p1.y - p0.y || 1e-9);
-    p1 = { x: p0.x + (p1.x - p0.x) * t, y: yTop };
-  }
-
-  const env0 = sampleEnvelopeY(frame, p0.x, tileWidth) - 2;
-  const env1 = sampleEnvelopeY(frame, p1.x, tileWidth) - 2;
-
-  if (p0.y <= env0 && p1.y <= env1) {
-    return [p0, p1];
-  }
-  if (p0.y > env0 && p1.y > env1) {
-    return null;
-  }
-
-  // Binary search intersection parameter against monotonic bottom envelope along short segment
-  let lo = 0;
-  let hi = 1;
-  const p0Inside = p0.y <= env0;
-  for (let iter = 0; iter < 6; iter++) {
-    const mid = (lo + hi) * 0.5;
-    const mx = p0.x + (p1.x - p0.x) * mid;
-    const my = p0.y + (p1.y - p0.y) * mid;
-    const menv = sampleEnvelopeY(frame, mx, tileWidth) - 2;
-    if ((my <= menv) === p0Inside) {
-      lo = mid;
-    } else {
-      hi = mid;
-    }
-  }
-  const tCut = (lo + hi) * 0.5;
-  const cutPt = { x: p0.x + (p1.x - p0.x) * tCut, y: p0.y + (p1.y - p0.y) * tCut };
-  return p0Inside ? [p0, cutPt] : [cutPt, p1];
-}
-
-/**
- * Keeps only exterior pieces of segment [a, b] that lie strictly OUTSIDE closed polygon `poly`.
- */
-function subtractSegmentByPolygon(a: Vec2, b: Vec2, poly: Vec2[]): Array<[Vec2, Vec2]> {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const ts: number[] = [0, 1];
-
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const p1 = poly[j];
-    const p2 = poly[i];
-    const ex = p2.x - p1.x;
-    const ey = p2.y - p1.y;
-    const denom = dx * ey - dy * ex;
-    if (Math.abs(denom) < 1e-9) continue;
-
-    const qpx = p1.x - a.x;
-    const qpy = p1.y - a.y;
-    const t = (qpx * ey - qpy * ex) / denom;
-    const u = (qpx * dy - qpy * dx) / denom;
-    if (t > 1e-5 && t < 1 - 1e-5 && u >= -1e-5 && u <= 1 + 1e-5) {
-      ts.push(t);
-    }
-  }
-
-  ts.sort((x, y) => x - y);
-  const out: Array<[Vec2, Vec2]> = [];
-  for (let k = 0; k < ts.length - 1; k++) {
-    const t0 = ts[k];
-    const t1 = ts[k + 1];
-    if (t1 - t0 < 1e-4) continue;
-    const tMid = (t0 + t1) * 0.5;
-    const mid = { x: a.x + dx * tMid, y: a.y + dy * tMid };
-    if (!pointInPolygon(mid, poly)) {
-      out.push([
-        { x: a.x + dx * t0, y: a.y + dy * t0 },
-        { x: a.x + dx * t1, y: a.y + dy * t1 },
-      ]);
-    }
-  }
-  return out;
-}
-
-/**
  * L5: Continuous Tier-3 Clipped Honeycomb Bobbinet Ground Net (elevation: 0.25),
  *     Crisp Scallop Lip Picots (0.85), & Broderie Openwork Eyelet Cutouts + Satin Binding Rings.
  */
@@ -260,113 +145,51 @@ export function generateMeshPicotLayers(
   const wScale = params.threadWeight;
 
   // Law 1 & Law 3: Continuous Honeycomb Ground Net filling ALL space between Top Selvedge and Bottom Scallop
-  let tulleLayer: GeneratedSubLayer | null = null;
   const meshMix = Math.max(0.25, params.bridgeTulleMix);
-  const tulleSubPaths: Array<{ closed: boolean; anchors: BezierAnchor[] }> = [];
-
   const hexRadius =
     archetype === 'chantilly-sheer-blossom'
       ? Math.max(15, 19 - (meshMix - 0.5) * 4)
       : archetype === 'venise-guipure-relief'
         ? 23
         : Math.max(17, Math.min(22, 22 - meshMix * 4));
-  const dxCol = hexRadius * 1.5;
-  const dyRow = hexRadius * Math.sqrt(3);
-
   const minY = frame.yHeadingBottom;
-  const maxY = Math.min(tileHeight, tileHeight - 18);
-  const cols = Math.ceil(tileWidth / dxCol) + 1;
-  const rows = Math.ceil((maxY - minY) / dyRow) + 1;
   const petalEnvelopes = (frame.fanPetalPolys ?? []).filter(
     (env) => env.bbox.maxX >= 0 && env.bbox.minX <= tileWidth,
   );
 
-  const pushClippedMeshSegment = (
-    a: Vec2,
-    b: Vec2,
-    rowEnvelopes: typeof petalEnvelopes,
-  ) => {
-    const fieldSeg = clipSegmentToLaceFieldFast(a, b, minY, frame, tileWidth);
-    if (!fieldSeg) return;
-    let remaining: Array<[Vec2, Vec2]> = [fieldSeg];
+  const net = generateGroundNet({
+    pattern: 'hex-honeycomb',
+    tileWidth,
+    tileHeight,
+    cellScale: hexRadius / 0.9,
+    periodicY: false,
+    yTopAt: () => minY,
+    yBotAt: (x) => Math.min(tileHeight - 18, sampleEnvelopeY(frame, x, tileWidth) - 2),
+    excludePolygons: petalEnvelopes,
+    minSegmentLengthPx: 4.5,
+    idGen: nextId,
+  });
 
-    // Exclude dense gauze petal interiors cleanly using row-filtered BBox pre-filtering
-    if (rowEnvelopes.length > 0) {
-      for (let p = 0; p < rowEnvelopes.length; p++) {
-        const env = rowEnvelopes[p];
-        const nextRem: Array<[Vec2, Vec2]> = [];
-        for (let rIdx = 0; rIdx < remaining.length; rIdx++) {
-          const [sA, sB] = remaining[rIdx];
-          const sMinX = sA.x < sB.x ? sA.x : sB.x;
-          const sMaxX = sA.x > sB.x ? sA.x : sB.x;
-          if (sMaxX < env.bbox.minX || sMinX > env.bbox.maxX) {
-            nextRem.push([sA, sB]);
-            continue;
-          }
-          const sMinY = sA.y < sB.y ? sA.y : sB.y;
-          const sMaxY = sA.y > sB.y ? sA.y : sB.y;
-          if (sMaxY < env.bbox.minY || sMinY > env.bbox.maxY) {
-            nextRem.push([sA, sB]);
-          } else {
-            nextRem.push(...subtractSegmentByPolygon(sA, sB, env.poly));
-          }
-        }
-        remaining = nextRem;
-        if (remaining.length === 0) break;
-      }
-    }
-
-    for (const [p0, p1] of remaining) {
-      const dx = p1.x - p0.x;
-      const dy = p1.y - p0.y;
-      if (dx * dx + dy * dy < 20.25) continue;
-      tulleSubPaths.push({
-        closed: false,
-        anchors: [
-          { id: nextId('tl'), pos: p0, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
-          { id: nextId('tl'), pos: p1, handleIn: { x: 0, y: 0 }, handleOut: { x: 0, y: 0 }, mode: 'corner' },
-        ],
-      });
-    }
-  };
-
-  for (let r = 0; r <= rows; r++) {
-    const rowYMin = minY + r * dyRow - dyRow * 0.6;
-    const rowYMax = minY + r * dyRow + dyRow * 1.1;
-    if (rowYMin > maxY) continue;
-    const rowEnvelopes = petalEnvelopes.filter(
-      (env) => env.bbox.maxY >= rowYMin && env.bbox.minY <= rowYMax,
-    );
-    for (let c = -1; c <= cols; c++) {
-      const cx = c * dxCol;
-      const yOffset = (c & 1) !== 0 ? dyRow * 0.5 : 0;
-      const cy = minY + r * dyRow + yOffset;
-      if (cy - dyRow * 0.5 > maxY) continue;
-      const v0 = { x: cx - hexRadius * 0.5, y: cy - dyRow * 0.5 };
-      const v1 = { x: cx + hexRadius * 0.5, y: cy - dyRow * 0.5 };
-      const v2 = { x: cx + hexRadius, y: cy };
-      const v3 = { x: cx + hexRadius * 0.5, y: cy + dyRow * 0.5 };
-      pushClippedMeshSegment(v0, v1, rowEnvelopes);
-      pushClippedMeshSegment(v1, v2, rowEnvelopes);
-      pushClippedMeshSegment(v2, v3, rowEnvelopes);
-    }
-  }
-
-  if (tulleSubPaths.length > 0) {
+  let tulleLayer: GeneratedSubLayer | null = null;
+  if (net.lines.length > 0) {
     tulleLayer = {
       id: nextId('layerTulle'),
       name: 'L5a: Honeycomb Ground Net',
       role: 'mesh-picots',
       booleanOp: 'add',
+      semanticRole: 'fond',
+      knockoutBelow: false,
+      punchThroughFond: false,
       elevation: 0.25,
       threadRoundness: 0.80,
       fillEnabled: false,
       fillColor: '#F5F0E6',
+      fillOpacity: 0,
       strokeEnabled: true,
       strokeColor: '#EFEAE0',
       strokeWidth: Math.max(1.6, (archetype === 'chantilly-sheer-blossom' ? 1.8 : 2.3) * wScale),
       opacity: archetype === 'venise-guipure-relief' ? 0.84 : 0.94,
-      subPaths: tulleSubPaths,
+      subPaths: net.lines,
     };
   }
 
@@ -402,6 +225,8 @@ export function generateMeshPicotLayers(
     name: 'L5b: Multi-Lobed Edge Picots',
     role: 'mesh-picots',
     booleanOp: 'add',
+    semanticRole: 'motif',
+    knockoutBelow: false,
     elevation: 0.85,
     threadRoundness: 0.92,
     fillEnabled: false,
@@ -497,6 +322,8 @@ export function generateMeshPicotLayers(
           name: 'L5c: Eyelet Satin Binding Rings',
           role: 'mesh-picots',
           booleanOp: 'add',
+          semanticRole: 'motif',
+          knockoutBelow: false,
           elevation: 0.96,
           threadRoundness: 0.95,
           fillEnabled: false,
@@ -516,6 +343,9 @@ export function generateMeshPicotLayers(
           name: 'L5d: Openwork Broderie Eyelets',
           role: 'mesh-picots',
           booleanOp: 'subtract',
+          semanticRole: 'hole',
+          knockoutBelow: false,
+          punchThroughFond: true,
           elevation: 0.0,
           threadRoundness: 0.8,
           fillEnabled: true,
