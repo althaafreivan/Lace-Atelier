@@ -35,6 +35,7 @@ import { ContextMenuHost } from './chrome/ContextMenuHost';
 import { FloatingToast } from './chrome/FloatingToast';
 import { ShortcutCheatSheet } from './chrome/ShortcutCheatSheet';
 import { getBotanicalBridge, getViewport3DBridge } from './chrome/studioActionBridge';
+import { useGlassSurface, vibrancyController } from './motion';
 
 export function AppShell() {
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -82,7 +83,9 @@ export function AppShell() {
   useEffect(() => {
     persistenceManager.start();
     void hydrateRecoveredDocument();
+    const detachVibrancy = vibrancyController.attachToDocument();
     return () => {
+      detachVibrancy();
       persistenceManager.stop();
     };
   }, [hydrateRecoveredDocument]);
@@ -509,6 +512,7 @@ export function AppShell() {
 
   const is2DVisible = workspaceMode !== '3d-lookdev';
   const isPiP = workspaceMode === '2d-design';
+  const pipGlass = useGlassSurface('pip-minimized', isPiP && pipMinimized);
   const pipShortLabel =
     displayMode === 'ruffle-petticoat'
       ? 'Tier'
@@ -599,8 +603,8 @@ export function AppShell() {
                       width: '210px',
                       height: '240px',
                       zIndex: 'var(--z-floating)',
-                      backgroundColor: 'var(--bg-panel)',
-                      border: '1px solid var(--border-default)',
+                      backgroundColor: 'var(--surface-solid-1)',
+                      boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
                       borderRadius: 'var(--radius-lg)',
                     }
                 : workspaceMode === 'split'
@@ -620,8 +624,8 @@ export function AppShell() {
                 onPointerDown={startPipDrag}
                 style={{
                   height: '24px',
-                  backgroundColor: 'var(--bg-panel)',
-                  borderBottom: '1px solid var(--border-subtle)',
+                  backgroundColor: 'var(--surface-solid-1)',
+                  boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
                   color: 'var(--text-secondary)',
                 }}
                 className="flex shrink-0 cursor-grab items-center justify-between px-2 text-[10px] select-none active:cursor-grabbing"
@@ -702,12 +706,12 @@ export function AppShell() {
                 right: '12px',
                 bottom: '12px',
                 zIndex: 'var(--z-floating)',
-                backgroundColor: 'var(--bg-elevated)',
-                border: '1px solid var(--border-default)',
+                backgroundColor: pipGlass ? undefined : 'var(--surface-solid-2)',
+                boxShadow: pipGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
                 borderRadius: 'var(--radius-md)',
                 color: 'var(--text-primary)',
               }}
-              className="ui-control ui-btn-press absolute flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]"
+              className={`${pipGlass ? 'glass-surface ' : ''}ui-control ui-btn-press absolute flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-control-hover)]`}
             >
               <Maximize2 size={12} strokeWidth={1.5} />
               <span>3D Preview</span>

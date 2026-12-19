@@ -81,7 +81,7 @@ export function LaceShuiDrawer() {
       style={{
         width: '264px',
         backgroundColor: 'var(--bg-panel)',
-        borderRight: '1px solid var(--border-subtle)',
+        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
         zIndex: 'var(--z-panels)',
       }}
       className="flex h-full shrink-0 flex-col overflow-hidden"
@@ -90,7 +90,7 @@ export function LaceShuiDrawer() {
       <div
         style={{
           height: '32px',
-          borderBottom: '1px solid var(--border-subtle)',
+          boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         }}
         className="flex shrink-0 items-center justify-between px-3"
       >
@@ -163,9 +163,9 @@ export function LaceShuiDrawer() {
                   onClick={() => selectLaceShuiArchetype(preset.id, insertMode)}
                   style={{
                     backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                    border: active
-                      ? '1px solid var(--accent-border)'
-                      : '1px solid transparent',
+                    boxShadow: active
+                      ? 'inset 0 0 0 1px var(--accent-border)'
+                      : 'none',
                     borderRadius: 'var(--radius-sm)',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}
@@ -203,7 +203,7 @@ export function LaceShuiDrawer() {
               style={{
                 height: '22px',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -220,7 +220,7 @@ export function LaceShuiDrawer() {
         )}
 
         <div
-          style={{ borderTop: '1px solid var(--border-subtle)' }}
+          style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}
           className="flex flex-col gap-1.5 pt-2"
         >
           {/* 1. Seed + Roll Seed */}
@@ -243,7 +243,7 @@ export function LaceShuiDrawer() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-default)',
+                boxShadow: 'var(--specular-hairline)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -355,9 +355,9 @@ export function LaceShuiDrawer() {
               style={{
                 height: '24px',
                 backgroundColor: flowAlignedHatch ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                border: flowAlignedHatch
-                  ? '1px solid var(--accent-border)'
-                  : '1px solid var(--border-subtle)',
+                boxShadow: flowAlignedHatch
+                  ? 'inset 0 0 0 1px var(--accent-border)'
+                  : 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: flowAlignedHatch ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
@@ -373,9 +373,9 @@ export function LaceShuiDrawer() {
               style={{
                 height: '24px',
                 backgroundColor: openworkHoles ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                border: openworkHoles
-                  ? '1px solid var(--accent-border)'
-                  : '1px solid var(--border-subtle)',
+                boxShadow: openworkHoles
+                  ? 'inset 0 0 0 1px var(--accent-border)'
+                  : 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: openworkHoles ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
@@ -403,7 +403,7 @@ export function LaceShuiDrawer() {
       {/* Footer */}
       <div
         style={{
-          borderTop: '1px solid var(--border-subtle)',
+          boxShadow: 'inset 0 1px 0 var(--menu-divider)',
           backgroundColor: 'var(--bg-panel)',
         }}
         className="flex shrink-0 flex-col gap-1.5 p-2.5"
@@ -429,7 +429,7 @@ export function LaceShuiDrawer() {
           style={{
             height: 'var(--control-h)',
             backgroundColor: 'var(--bg-control)',
-            border: '1px solid var(--border-default)',
+            boxShadow: 'var(--specular-hairline)',
             borderRadius: 'var(--radius-sm)',
             color: 'var(--text-primary)',
           }}

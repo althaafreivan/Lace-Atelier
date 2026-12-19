@@ -52,6 +52,7 @@ import {
   type ContextMenuItem,
 } from './contextMenuBuilder';
 import { getBotanicalBridge, getViewport3DBridge } from './studioActionBridge';
+import { SPRING_SNAPPY, SpringPresence, useGlassSurface } from '../motion';
 
 const SUBMENU_HOVER_INTENT_MS = 160;
 const MENU_WIDTH = 228;
@@ -185,6 +186,12 @@ export const ContextMenuHost = memo(function ContextMenuHost({
     width: number;
   } | null>(null);
   const [subActiveIndex, setSubActiveIndex] = useState<number>(-1);
+  const useContextGlass = useGlassSurface('context-menu', Boolean(contextMenu));
+  const lastSnapshotRef = useRef<{
+    x: number;
+    y: number;
+    items: ContextMenuItem[];
+  } | null>(null);
 
   const clearHoverTimer = useCallback(() => {
     if (hoverTimerRef.current !== null) {
@@ -472,18 +479,25 @@ export const ContextMenuHost = memo(function ContextMenuHost({
     };
   }, [contextMenu, items, activeIndex, openSubmenuId, activeSubmenuItem, subActiveIndex, closeContextMenu]);
 
-  if (!contextMenu || items.length === 0) return null;
+  if (contextMenu && items.length > 0) {
+    lastSnapshotRef.current = { x: contextMenu.x, y: contextMenu.y, items };
+  }
+
+  const isMenuOpen = Boolean(contextMenu && items.length > 0);
+  const displaySnapshot = isMenuOpen ? { x: contextMenu!.x, y: contextMenu!.y, items } : lastSnapshotRef.current;
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
-  const mainPos = clampMenuPosition(
-    contextMenu.x,
-    contextMenu.y,
-    MENU_WIDTH,
-    estimateMenuHeight(items),
-    vw,
-    vh,
-  );
+  const mainPos = displaySnapshot
+    ? clampMenuPosition(
+        displaySnapshot.x,
+        displaySnapshot.y,
+        MENU_WIDTH,
+        estimateMenuHeight(displaySnapshot.items),
+        vw,
+        vh,
+      )
+    : { left: 0, top: 0 };
   const subPos =
     activeSubmenuItem && submenuAnchor
       ? computeSubmenuPosition(
@@ -570,7 +584,7 @@ export const ContextMenuHost = memo(function ContextMenuHost({
               highlighted || isOpenSub ? 'rgba(255, 255, 255, 0.10)' : 'transparent',
             color: textColor,
           }}
-          className="flex w-full items-center justify-between gap-3 px-2.5 text-left text-[12px] font-normal transition-colors disabled:cursor-default"
+          className="ui-control flex w-full items-center justify-between gap-3 px-2.5 text-left text-[12px] font-normal disabled:cursor-default"
         >
           <span className="flex min-w-0 items-center gap-2">
             {item.kind === 'action' && item.checked !== undefined ? (
@@ -599,47 +613,49 @@ export const ContextMenuHost = memo(function ContextMenuHost({
   return (
     <div
       ref={rootMenuRef}
-      data-focus-scope="context-menu"
-      data-testid="context-menu-host"
+      data-focus-scope={isMenuOpen ? 'context-menu' : undefined}
       style={{ zIndex: 'var(--z-context-menu)' }}
       className="pointer-events-none fixed inset-0"
     >
-      <div
+      <SpringPresence
+        present={isMenuOpen}
+        spring={SPRING_SNAPPY}
+        from={{ x: 0, y: -4, scale: 0.95, opacity: 0 }}
+        dataTestId="context-menu-host"
         role="menu"
         style={{
           left: `${mainPos.left}px`,
           top: `${mainPos.top}px`,
           width: `${MENU_WIDTH}px`,
-          backgroundColor: 'var(--surface-elev-3)',
+          backgroundColor: useContextGlass ? undefined : 'var(--surface-solid-3)',
+          boxShadow: useContextGlass ? undefined : 'var(--shadow-float-lg), var(--specular-hairline)',
+          borderRadius: '12px',
+          pointerEvents: isMenuOpen ? 'auto' : 'none',
+        }}
+        className={`${useContextGlass ? 'glass-surface-elevated ' : ''}fixed flex flex-col p-1.5`}
+      >
+        {displaySnapshot ? renderMenuList(displaySnapshot.items, activeIndex, false) : null}
+      </SpringPresence>
+
+      <SpringPresence
+        present={isMenuOpen && Boolean(activeSubmenuItem && subPos)}
+        spring={SPRING_SNAPPY}
+        from={{ x: -4, y: 0, scale: 0.96, opacity: 0 }}
+        dataTestId={activeSubmenuItem ? `context-submenu-${activeSubmenuItem.id}` : undefined}
+        role="menu"
+        style={{
+          left: `${subPos?.left ?? 0}px`,
+          top: `${subPos?.top ?? 0}px`,
+          width: `${SUBMENU_WIDTH}px`,
+          backgroundColor: 'var(--surface-solid-3)',
           boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
           borderRadius: '12px',
-          backdropFilter: 'blur(18px) saturate(160%)',
-          WebkitBackdropFilter: 'blur(18px) saturate(160%)',
+          pointerEvents: isMenuOpen && activeSubmenuItem ? 'auto' : 'none',
         }}
-        className="ui-context-menu pointer-events-auto fixed flex flex-col p-1.5"
+        className="fixed flex flex-col p-1.5"
       >
-        {renderMenuList(items, activeIndex, false)}
-      </div>
-
-      {activeSubmenuItem && subPos && (
-        <div
-          role="menu"
-          data-testid={`context-submenu-${activeSubmenuItem.id}`}
-          style={{
-            left: `${subPos.left}px`,
-            top: `${subPos.top}px`,
-            width: `${SUBMENU_WIDTH}px`,
-            backgroundColor: 'var(--surface-elev-3)',
-            boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
-            borderRadius: '12px',
-            backdropFilter: 'blur(18px) saturate(160%)',
-            WebkitBackdropFilter: 'blur(18px) saturate(160%)',
-          }}
-          className="ui-context-menu pointer-events-auto fixed flex flex-col p-1.5"
-        >
-          {renderMenuList(activeSubmenuItem.items, subActiveIndex, true)}
-        </div>
-      )}
+        {activeSubmenuItem ? renderMenuList(activeSubmenuItem.items, subActiveIndex, true) : null}
+      </SpringPresence>
     </div>
   );
 });

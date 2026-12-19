@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import { Download, FileCode2, FolderOpen, Save, X } from 'lucide-react';
+import { SPRING_SHEET, SpringPresence } from './motion';
 import {
   createDefaultExportOptions,
   estimateExportSizeMB,
@@ -37,8 +38,6 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
   const [options, setOptions] = useState<ExportOptions>(() => createDefaultExportOptions(doc));
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-
-  if (!open) return null;
 
   const handleExportZip = async () => {
     if (!pipeline) return;
@@ -86,21 +85,24 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
   };
 
   return (
-    <div
-      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.72)' }}
+    <SpringPresence
+      present={open}
+      spring={SPRING_SHEET}
+      from={{ x: 0, y: 10, scale: 0.97, opacity: 0 }}
+      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.56)' }}
       className="fixed inset-0 flex items-center justify-center p-4"
     >
       <div
         style={{
-          backgroundColor: 'var(--bg-elevated)',
-          border: '1px solid var(--border-default)',
-          borderRadius: 'var(--radius-lg)',
+          backgroundColor: 'var(--surface-solid-3)',
+          boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
+          borderRadius: '16px',
           color: 'var(--text-primary)',
         }}
-        className="ui-popover w-full max-w-lg p-4 text-[12px]"
+        className="w-full max-w-lg p-4 text-[12px]"
       >
         <div
-          style={{ borderBottom: '1px solid var(--border-subtle)' }}
+          style={{ boxShadow: 'inset 0 -1px 0 var(--menu-divider)' }}
           className="mb-3 flex items-center justify-between pb-2.5"
         >
           <h2 className="text-[13px] font-semibold">Production Export & Project I/O</h2>
@@ -130,9 +132,9 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
                   style={{
                     height: '28px',
                     backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                    border: active
-                      ? '1px solid var(--accent-border)'
-                      : '1px solid var(--border-subtle)',
+                    boxShadow: active
+                      ? 'inset 0 0 0 1px var(--accent-border)'
+                      : 'var(--specular-hairline-subtle)',
                     borderRadius: 'var(--radius-sm)',
                     color: active ? 'var(--accent)' : 'var(--text-primary)',
                   }}
@@ -162,9 +164,9 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
                     style={{
                       height: 'var(--control-h)',
                       backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                      border: active
-                        ? '1px solid var(--accent-border)'
-                        : '1px solid var(--border-subtle)',
+                      boxShadow: active
+                        ? 'inset 0 0 0 1px var(--accent-border)'
+                        : 'var(--specular-hairline-subtle)',
                       borderRadius: 'var(--radius-sm)',
                       color: active ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
@@ -192,9 +194,9 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
                     style={{
                       height: 'var(--control-h)',
                       backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                      border: active
-                        ? '1px solid var(--accent-border)'
-                        : '1px solid var(--border-subtle)',
+                      boxShadow: active
+                        ? 'inset 0 0 0 1px var(--accent-border)'
+                        : 'var(--specular-hairline-subtle)',
                       borderRadius: 'var(--radius-sm)',
                       color: active ? 'var(--accent)' : 'var(--text-secondary)',
                     }}
@@ -221,7 +223,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
           <div
             style={{
               backgroundColor: 'var(--bg-panel)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
             }}
             className="grid grid-cols-2 gap-1.5 p-2 text-[11px]"
@@ -270,7 +272,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -286,7 +288,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -309,7 +311,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -325,7 +327,7 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
           <div
             style={{
               backgroundColor: 'var(--bg-panel)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--semantic-success)',
             }}
@@ -335,6 +337,6 @@ export function ExportModal({ open, pipeline, onClose }: ExportModalProps) {
           </div>
         )}
       </div>
-    </div>
+    </SpringPresence>
   );
 }

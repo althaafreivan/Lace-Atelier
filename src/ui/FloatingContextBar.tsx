@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/useAppStore';
+import { SPRING_SNAPPY, SpringPresence, useGlassSurface, type MotionValues } from './motion';
+
+function composeBottomBarTransform(v: MotionValues): string {
+  return `translate3d(-50%, ${v.y.toFixed(2)}px, 0) scale3d(${v.scaleX.toFixed(4)}, ${v.scaleY.toFixed(4)}, 1)`;
+}
 
 export const FloatingContextBar = memo(function FloatingContextBar() {
   const {
@@ -36,18 +41,25 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
     })),
   );
 
-  if (workspaceMode === '3d-lookdev' || selectedIds.length === 0) return null;
+  const visible = workspaceMode !== '3d-lookdev' && selectedIds.length > 0;
+  const useBarGlass = useGlassSurface('floating-context-bar', visible);
 
   return (
-    <div
+    <SpringPresence
+      present={visible}
+      spring={SPRING_SNAPPY}
+      from={{ x: 0, y: 8, scale: 0.96, opacity: 0 }}
+      composeTransform={composeBottomBarTransform}
       style={{
         bottom: '12px',
+        left: '50%',
         zIndex: 'var(--z-floating)',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border-default)',
-        borderRadius: 'var(--radius-md)',
+        backgroundColor: useBarGlass ? undefined : 'var(--surface-solid-2)',
+        boxShadow: useBarGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
+        borderRadius: '10px',
+        pointerEvents: visible ? 'auto' : 'none',
       }}
-      className="ui-popover pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center gap-1 px-1.5 py-1 text-[11px]"
+      className={`${useBarGlass ? 'glass-surface ' : ''}absolute flex items-center gap-1 px-1.5 py-1 text-[11px]`}
     >
       <button
         type="button"
@@ -65,7 +77,7 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
         <span>{isSubtract ? 'Hole ON' : 'Hole'}</span>
       </button>
 
-      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--menu-divider)' }} />
 
       <button
         type="button"
@@ -121,7 +133,7 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
         </button>
       )}
 
-      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--border-subtle)' }} />
+      <div className="h-3.5 w-px" style={{ backgroundColor: 'var(--menu-divider)' }} />
 
       <button
         type="button"
@@ -132,6 +144,6 @@ export const FloatingContextBar = memo(function FloatingContextBar() {
       >
         <Trash2 size={12} strokeWidth={1.5} />
       </button>
-    </div>
+    </SpringPresence>
   );
 });

@@ -82,7 +82,7 @@ export function NodeInspector() {
             style={{
               width: '26px',
               height: '20px',
-              border: '1px solid var(--border-default)',
+              boxShadow: 'var(--specular-hairline)',
               borderRadius: 'var(--radius-sm)',
             }}
             className="cursor-pointer bg-transparent p-0"
@@ -121,7 +121,7 @@ export function NodeInspector() {
             style={{
               width: '26px',
               height: '20px',
-              border: '1px solid var(--border-default)',
+              boxShadow: 'var(--specular-hairline)',
               borderRadius: 'var(--radius-sm)',
             }}
             className="cursor-pointer bg-transparent p-0"
@@ -447,14 +447,14 @@ export function NodeInspector() {
       )}
 
       {isProcedural && (
-        <div className="p-3" style={{ borderTop: '1px solid var(--border-subtle)' }}>
+        <div className="p-3" style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}>
           <button
             type="button"
             onClick={convertSelectedProceduralToPath}
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-default)',
+              boxShadow: 'var(--specular-hairline)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}

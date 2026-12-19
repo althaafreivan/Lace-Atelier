@@ -469,7 +469,7 @@ export function BotanicalStudioDrawer() {
       style={{
         width: '320px',
         backgroundColor: 'var(--bg-panel)',
-        borderRight: '1px solid var(--border-default)',
+        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
         color: 'var(--text-primary)',
       }}
       className="flex h-full shrink-0 flex-col overflow-hidden select-none"
@@ -478,7 +478,7 @@ export function BotanicalStudioDrawer() {
       <div
         style={{
           height: '38px',
-          borderBottom: '1px solid var(--border-subtle)',
+          boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         }}
         className="flex shrink-0 items-center justify-between px-3"
       >
@@ -516,7 +516,8 @@ export function BotanicalStudioDrawer() {
           onDrop={handleDrop}
           style={{
             backgroundColor: isDraggingFile ? 'var(--accent-subtle)' : 'var(--bg-well)',
-            border: `1px dashed ${isDraggingFile ? 'var(--accent)' : 'var(--border-default)'}`,
+            outline: `1px dashed ${isDraggingFile ? 'var(--accent)' : 'rgba(255,255,255,0.16)'}`,
+            outlineOffset: '-1px',
             borderRadius: 'var(--radius-md)',
           }}
           className="flex flex-col gap-1.5 p-2"
@@ -539,7 +540,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: '26px',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -564,7 +565,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: '24px',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-secondary)',
               }}
@@ -580,7 +581,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: '24px',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-secondary)',
               }}
@@ -616,7 +617,7 @@ export function BotanicalStudioDrawer() {
           <div
             style={{
               backgroundColor: 'var(--bg-well)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-md)',
             }}
             className="flex items-center justify-center overflow-hidden p-1.5"
@@ -661,7 +662,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: '24px',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-secondary)',
               }}
@@ -813,7 +814,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -829,7 +830,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -950,7 +951,7 @@ export function BotanicalStudioDrawer() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}

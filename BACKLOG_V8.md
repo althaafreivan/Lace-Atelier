@@ -61,19 +61,21 @@ Baseline V7: `BACKLOG_V7.md` (29 test files / 126 tests passing)
 ## FASE 3: GPU-Only Spring Physics Motion System & Controlled Vibrancy Tokens
 
 ### 3.1 Analytical Spring Engine (`src/ui/motion/spring.ts`)
-- [ ] Implementasikan damped harmonic oscillator analitis (underdamped, critically damped, overdamped, `dt <= 0.064s`, velocity-preserving retargeting).
-- [ ] Sediakan preset `SPRING_SNAPPY`, `SPRING_FLUID`, `SPRING_GENTLE`, `SPRING_DETENT`, dan `SPRING_SHEET`.
+- [x] Implementasikan damped harmonic oscillator analitis (underdamped, critically damped, overdamped, `dt <= 0.064s`, velocity-preserving retargeting).
+- [x] Sediakan preset `SPRING_SNAPPY`, `SPRING_FLUID`, `SPRING_GENTLE`, `SPRING_DETENT`, dan `SPRING_SHEET`.
 
 ### 3.2 Direct-DOM Motion Primitives (`src/ui/motion/`)
-- [ ] Bangun `motionDriver.ts` (single centralized `rAF` loop, auto-idle, direct `ref.style.transform`/`opacity`, dynamic `will-change`).
-- [ ] Bangun `SharedPillIndicator.tsx` (FLIP `translate3d` + `scale`).
-- [ ] Bangun `SpringPresence.tsx` (mount/unmount dengan exit `pointer-events: none` & `aria-hidden="true"`).
-- [ ] Tambahkan `useReducedMotion()` dan bersihkan konflik CSS `transition` vs JS spring.
+- [x] Bangun `motionDriver.ts` (single centralized `rAF` loop, auto-idle, direct `ref.style.transform`/`opacity`, dynamic `will-change`).
+- [x] Bangun `SharedPillIndicator.tsx` (FLIP `translate3d` + `scale3d`).
+- [x] Bangun `SpringPresence.tsx` (mount/unmount dengan exit `pointer-events: none` & `aria-hidden="true"`).
+- [x] Tambahkan `useReducedMotion()` dan bersihkan konflik CSS `transition` vs JS spring (`SegmentedControl`, `CollapsibleSection`, `ProTooltip`, `ContextMenuHost`, `FloatingToast`, `FloatingContextBar`, `ShortcutCheatSheet`, `CommandPalette`, `ExportModal`).
 
 ### 3.3 Borderless Elevation & Controlled Backdrop Blur (`src/ui/tokens.css`, `vibrancy.ts`)
-- [ ] Perbarui palet netral tinted-charcoal, soft shadow, inset specular hairline (Zero Hard Border Ban).
-- [ ] Terapkan budget `.glass-surface` maks 4 permukaan terluar bersamaan + auto-degrade guard `> 28 ms`.
-- [ ] Unit test `src/engine/__tests__/springMotion.test.ts`.
+- [x] Perbarui palet netral tinted-charcoal, soft shadow, inset specular hairline (Zero Hard Border Ban di seluruh `src/ui/`).
+- [x] Terapkan budget `.glass-surface` / `.glass-surface-elevated` maks 4 permukaan terluar bersamaan + zero nested blur guard + `prefers-reduced-transparency` + auto-degrade guard `> 28 ms` (`vibrancy.ts`).
+- [x] Unit test `src/engine/__tests__/springMotion.test.ts` (10 tests) & `src/engine/__tests__/uiHygieneV8.test.ts` (5 tests).
+- [x] Lulus `npx tsc --noEmit` (`exit code 0`), `npx vitest run --maxWorkers=1` (**33 test files / 153 tests passed**), dan `npm run build` (`exit code 0`, 1.15s).
+- [x] Commit: `feat(v8-phase3): add gpu-only analytical spring physics and controlled vibrancy tokens`.
 
 ---
 

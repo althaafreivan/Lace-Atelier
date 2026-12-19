@@ -30,7 +30,7 @@ export function CollapsibleSection({
   };
 
   return (
-    <section style={{ borderTop: '1px solid var(--border-subtle)' }}>
+    <section style={{ boxShadow: 'inset 0 1px 0 var(--menu-divider)' }}>
       <div className="flex h-[30px] items-center justify-between px-3">
         <button
           type="button"
@@ -52,15 +52,8 @@ export function CollapsibleSection({
         {rightSlot ? <div className="ml-2 shrink-0">{rightSlot}</div> : null}
       </div>
 
-      <div
-        style={{
-          gridTemplateRows: isOpen ? '1fr' : '0fr',
-        }}
-        className="ui-section-grid"
-      >
-        <div className="overflow-hidden">
-          <div className="flex flex-col gap-2 px-3 pb-3">{children}</div>
-        </div>
+      <div hidden={!isOpen} className="overflow-hidden">
+        <div className="flex flex-col gap-2 px-3 pb-3">{children}</div>
       </div>
     </section>
   );

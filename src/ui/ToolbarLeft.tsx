@@ -160,22 +160,24 @@ export function ToolbarLeft() {
           borderRadius: 'var(--radius-sm)',
           backgroundColor: active ? 'var(--accent-subtle)' : 'transparent',
           color: active ? 'var(--accent)' : 'var(--text-secondary)',
-          border: active ? '1px solid var(--accent-border)' : '1px solid transparent',
+          boxShadow: active ? 'inset 0 0 0 1px var(--accent-border)' : 'none',
         }}
         className="ui-control ui-btn-press relative flex items-center justify-center hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
       >
         <Icon size={16} strokeWidth={1.5} />
         {flyout && (
-          <span
+          <svg
             aria-hidden="true"
-            style={{
-              width: 0,
-              height: 0,
-              borderLeft: '4px solid transparent',
-              borderBottom: `4px solid ${active ? 'var(--accent)' : 'var(--text-muted)'}`,
-            }}
+            width="4"
+            height="4"
+            viewBox="0 0 4 4"
             className="pointer-events-none absolute right-[3px] bottom-[3px]"
-          />
+          >
+            <polygon
+              points="4,0 4,4 0,4"
+              fill={active ? 'var(--accent)' : 'var(--text-muted)'}
+            />
+          </svg>
         )}
       </button>
     </ProTooltip>
@@ -186,9 +188,9 @@ export function ToolbarLeft() {
     top: `${flyoutPos.top}px`,
     left: `${flyoutPos.left}px`,
     zIndex: 'var(--z-popover)',
-    backgroundColor: 'var(--bg-elevated)',
-    border: '1px solid var(--border-default)',
-    borderRadius: 'var(--radius-md)',
+    backgroundColor: 'var(--surface-solid-3)',
+    boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
+    borderRadius: '10px',
   };
 
   const renderFlyoutPortal = () => {
@@ -200,7 +202,7 @@ export function ToolbarLeft() {
           ref={portalMenuRef}
           data-testid="flyout-menu-pen"
           style={flyoutStyle}
-          className="ui-popover flex w-44 flex-col p-1 text-[11px]"
+          className="flex w-44 flex-col p-1 text-[11px]"
         >
           <button
             type="button"
@@ -247,7 +249,7 @@ export function ToolbarLeft() {
           ref={portalMenuRef}
           data-testid="flyout-menu-shapes"
           style={flyoutStyle}
-          className="ui-popover flex w-44 flex-col p-1 text-[11px]"
+          className="flex w-44 flex-col p-1 text-[11px]"
         >
           {(
             [
@@ -286,7 +288,7 @@ export function ToolbarLeft() {
         ref={portalMenuRef}
         data-testid="flyout-menu-generators"
         style={flyoutStyle}
-        className="ui-popover flex w-48 flex-col p-1 text-[11px]"
+        className="flex w-48 flex-col p-1 text-[11px]"
       >
         <button
           type="button"
@@ -354,8 +356,8 @@ export function ToolbarLeft() {
     <aside
       style={{
         width: '44px',
-        backgroundColor: 'var(--bg-panel)',
-        borderRight: '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--surface-solid-1)',
+        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
         zIndex: 'var(--z-panels)',
       }}
       className="relative flex shrink-0 flex-col items-center gap-[4px] py-2"

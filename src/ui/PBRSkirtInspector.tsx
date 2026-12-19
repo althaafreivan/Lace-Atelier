@@ -122,7 +122,7 @@ export function PBRSkirtInspector() {
                 style={{
                   width: '28px',
                   height: '20px',
-                  border: '1px solid var(--border-default)',
+                  boxShadow: 'var(--specular-hairline)',
                   borderRadius: 'var(--radius-sm)',
                 }}
                 className="cursor-pointer bg-transparent p-0"
@@ -139,9 +139,9 @@ export function PBRSkirtInspector() {
             style={{
               height: 'var(--control-h)',
               backgroundColor: showFabricLining ? 'var(--accent-subtle)' : 'var(--bg-control)',
-              border: showFabricLining
-                ? '1px solid var(--accent-border)'
-                : '1px solid var(--border-subtle)',
+              boxShadow: showFabricLining
+                ? 'inset 0 0 0 1px var(--accent-border)'
+                : 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: showFabricLining ? 'var(--accent)' : 'var(--text-secondary)',
             }}
@@ -165,9 +165,9 @@ export function PBRSkirtInspector() {
                 style={{
                   height: 'var(--control-h)',
                   backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                  border: active
-                    ? '1px solid var(--accent-border)'
-                    : '1px solid transparent',
+                  boxShadow: active
+                    ? 'inset 0 0 0 1px var(--accent-border)'
+                    : 'none',
                   borderRadius: 'var(--radius-sm)',
                   color: active ? 'var(--accent)' : 'var(--text-primary)',
                 }}
@@ -177,7 +177,7 @@ export function PBRSkirtInspector() {
                   className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
                   style={{
                     backgroundColor: preset.skirtColor,
-                    border: '1px solid var(--border-strong)',
+                    boxShadow: 'inset 0 0 0 1px rgba(255, 255, 255, 0.18)',
                   }}
                 />
                 <span className="truncate">{preset.label.split(' ')[0]}</span>
@@ -203,7 +203,7 @@ export function PBRSkirtInspector() {
               style={{
                 width: '28px',
                 height: '20px',
-                border: '1px solid var(--border-default)',
+                boxShadow: 'var(--specular-hairline)',
                 borderRadius: 'var(--radius-sm)',
               }}
               className="cursor-pointer bg-transparent p-0"
@@ -409,9 +409,9 @@ export function PBRSkirtInspector() {
                 style={{
                   height: '22px',
                   backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                  border: active
-                    ? '1px solid var(--accent-border)'
-                    : '1px solid var(--border-subtle)',
+                  boxShadow: active
+                    ? 'inset 0 0 0 1px var(--accent-border)'
+                    : 'var(--specular-hairline-subtle)',
                   borderRadius: 'var(--radius-sm)',
                   color: active ? 'var(--accent)' : 'var(--text-secondary)',
                 }}

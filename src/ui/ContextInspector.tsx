@@ -239,7 +239,7 @@ export const ContextInspector = memo(function ContextInspector() {
         style={{
           width: '260px',
           backgroundColor: 'var(--bg-panel)',
-          borderLeft: '1px solid var(--border-subtle)',
+          boxShadow: 'inset 1px 0 0 var(--menu-divider)',
           zIndex: 'var(--z-panels)',
         }}
         className="flex h-full shrink-0 flex-col overflow-y-auto"
@@ -258,9 +258,9 @@ export const ContextInspector = memo(function ContextInspector() {
       style={{
         height: 'var(--control-h)',
         backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-        border: active
-          ? '1px solid var(--accent-border)'
-          : '1px solid transparent',
+        boxShadow: active
+          ? 'inset 0 0 0 1px var(--accent-border)'
+          : 'none',
         borderRadius: 'var(--radius-sm)',
         color: active ? 'var(--accent)' : 'var(--text-secondary)',
       }}
@@ -504,9 +504,9 @@ export const ContextInspector = memo(function ContextInspector() {
                     style={{
                       height: 'var(--control-h)',
                       backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
-                      border: active
-                        ? '1px solid var(--accent-border)'
-                        : '1px solid transparent',
+                      boxShadow: active
+                        ? 'inset 0 0 0 1px var(--accent-border)'
+                        : 'none',
                       borderRadius: 'var(--radius-sm)',
                       color: active ? 'var(--accent)' : 'var(--text-primary)',
                     }}
@@ -556,7 +556,7 @@ export const ContextInspector = memo(function ContextInspector() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -657,7 +657,7 @@ export const ContextInspector = memo(function ContextInspector() {
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'rgba(239, 68, 68, 0.14)',
-              border: '1px solid rgba(239, 68, 68, 0.35)',
+              boxShadow: 'inset 0 0 0 1px rgba(239, 68, 68, 0.35)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--semantic-danger)',
             }}
@@ -698,7 +698,7 @@ export const ContextInspector = memo(function ContextInspector() {
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}
@@ -753,7 +753,7 @@ export const ContextInspector = memo(function ContextInspector() {
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}
@@ -769,7 +769,7 @@ export const ContextInspector = memo(function ContextInspector() {
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}
@@ -898,7 +898,7 @@ export const ContextInspector = memo(function ContextInspector() {
                 style={{
                   height: '24px',
                   backgroundColor: 'var(--bg-control)',
-                  border: '1px solid var(--border-subtle)',
+                  boxShadow: 'var(--specular-hairline-subtle)',
                   borderRadius: 'var(--radius-sm)',
                   color: 'var(--text-primary)',
                 }}
@@ -931,7 +931,7 @@ export const ContextInspector = memo(function ContextInspector() {
                 style={{
                   width: '26px',
                   height: '20px',
-                  border: '1px solid var(--border-default)',
+                  boxShadow: 'var(--specular-hairline)',
                   borderRadius: 'var(--radius-sm)',
                 }}
                 className="cursor-pointer bg-transparent p-0"
@@ -1032,7 +1032,7 @@ export const ContextInspector = memo(function ContextInspector() {
               style={{
                 width: '26px',
                 height: '20px',
-                border: '1px solid var(--border-default)',
+                boxShadow: 'var(--specular-hairline)',
                 borderRadius: 'var(--radius-sm)',
               }}
               className="cursor-pointer bg-transparent p-0"
@@ -1071,7 +1071,7 @@ export const ContextInspector = memo(function ContextInspector() {
               style={{
                 height: 'var(--control-h)',
                 backgroundColor: 'var(--bg-control)',
-                border: '1px solid var(--border-subtle)',
+                boxShadow: 'var(--specular-hairline-subtle)',
                 borderRadius: 'var(--radius-sm)',
                 color: 'var(--text-primary)',
               }}
@@ -1308,7 +1308,7 @@ export const ContextInspector = memo(function ContextInspector() {
       style={{
         width: '260px',
         backgroundColor: 'var(--bg-panel)',
-        borderLeft: '1px solid var(--border-subtle)',
+        boxShadow: 'inset 1px 0 0 var(--menu-divider)',
         zIndex: 'var(--z-panels)',
       }}
       className="flex h-full shrink-0 flex-col overflow-y-auto"

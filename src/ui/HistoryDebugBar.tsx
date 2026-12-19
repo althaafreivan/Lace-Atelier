@@ -142,7 +142,7 @@ export function HistoryDebugBar({
       style={{
         height: '40px',
         backgroundColor: 'var(--bg-panel)',
-        borderBottom: '1px solid var(--border-subtle)',
+        boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         zIndex: 'var(--z-panels)',
       }}
       className="relative flex shrink-0 items-center justify-between px-3 text-[12px]"
@@ -157,7 +157,7 @@ export function HistoryDebugBar({
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}
@@ -178,10 +178,10 @@ export function HistoryDebugBar({
                   left: `${fileMenuPos.left}px`,
                   zIndex: 'var(--z-popover)',
                   backgroundColor: 'var(--bg-elevated)',
-                  border: '1px solid var(--border-default)',
+                  boxShadow: 'var(--specular-hairline)',
                   borderRadius: 'var(--radius-md)',
                 }}
-                className="ui-popover flex w-48 flex-col py-1"
+                className="flex w-48 flex-col py-1"
               >
                 <button
                   type="button"
@@ -278,7 +278,7 @@ export function HistoryDebugBar({
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--accent)',
+              boxShadow: 'inset 0 0 0 1px var(--accent)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-primary)',
             }}
@@ -373,9 +373,9 @@ export function HistoryDebugBar({
           style={{
             height: 'var(--control-h)',
             backgroundColor: laceShuiOpen ? 'var(--accent-subtle)' : 'var(--bg-control)',
-            border: laceShuiOpen
-              ? '1px solid var(--accent-border)'
-              : '1px solid var(--border-subtle)',
+            boxShadow: laceShuiOpen
+              ? 'inset 0 0 0 1px var(--accent-border)'
+              : 'var(--specular-hairline-subtle)',
             borderRadius: 'var(--radius-sm)',
             color: laceShuiOpen ? 'var(--accent)' : 'var(--text-primary)',
           }}
@@ -392,9 +392,9 @@ export function HistoryDebugBar({
           style={{
             height: 'var(--control-h)',
             backgroundColor: botanicalOpen ? 'var(--accent-subtle)' : 'var(--bg-control)',
-            border: botanicalOpen
-              ? '1px solid var(--accent-border)'
-              : '1px solid var(--border-subtle)',
+            boxShadow: botanicalOpen
+              ? 'inset 0 0 0 1px var(--accent-border)'
+              : 'var(--specular-hairline-subtle)',
             borderRadius: 'var(--radius-sm)',
             color: botanicalOpen ? 'var(--accent)' : 'var(--text-primary)',
           }}
@@ -414,7 +414,7 @@ export function HistoryDebugBar({
             style={{
               height: 'var(--control-h)',
               backgroundColor: 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: 'var(--text-secondary)',
             }}
@@ -434,7 +434,7 @@ export function HistoryDebugBar({
               height: 'var(--control-h)',
               width: '28px',
               backgroundColor: inspectorOpen ? 'var(--bg-control-active)' : 'var(--bg-control)',
-              border: '1px solid var(--border-subtle)',
+              boxShadow: 'var(--specular-hairline-subtle)',
               borderRadius: 'var(--radius-sm)',
               color: inspectorOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}

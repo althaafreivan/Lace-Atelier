@@ -242,15 +242,15 @@ export const CanvasRulers = memo(function CanvasRulers({ children }: CanvasRuler
       {/* Top 20px Ruler Row */}
       <div
         style={{
-          backgroundColor: 'var(--bg-panel)',
-          borderBottom: '1px solid var(--border-subtle)',
+          backgroundColor: 'var(--surface-solid-1)',
+          boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
           zIndex: 'var(--z-rulers)',
         }}
         className="flex h-5 shrink-0"
       >
         <div
           style={{
-            borderRight: '1px solid var(--border-subtle)',
+            boxShadow: 'inset -1px 0 0 var(--menu-divider)',
             color: 'var(--text-muted)',
             fontFamily: 'var(--font-mono)',
           }}
@@ -276,8 +276,8 @@ export const CanvasRulers = memo(function CanvasRulers({ children }: CanvasRuler
           onPointerDown={(e) => startGuideDrag('x', e)}
           title="Drag right to add Vertical Guide"
           style={{
-            backgroundColor: 'var(--bg-panel)',
-            borderRight: '1px solid var(--border-subtle)',
+            backgroundColor: 'var(--surface-solid-1)',
+            boxShadow: 'inset -1px 0 0 var(--menu-divider)',
             zIndex: 'var(--z-rulers)',
           }}
           className="w-5 shrink-0 cursor-ew-resize select-none"

@@ -191,11 +191,11 @@ export function FillSlider({
         height: 'var(--control-h)',
         backgroundColor: 'var(--bg-control)',
         borderRadius: 'var(--radius-sm)',
-        border: editing
-          ? '1px solid var(--accent)'
+        boxShadow: editing
+          ? 'inset 0 0 0 1px var(--accent)'
           : hovered || scrubbing
-            ? '1px solid var(--border-default)'
-            : '1px solid transparent',
+            ? 'var(--specular-hairline), inset 0 0 0 1px rgba(255, 255, 255, 0.08)'
+            : 'var(--specular-hairline-subtle)',
       }}
       className={`ui-control relative flex items-center justify-between overflow-hidden px-2 select-none ${
         editing ? 'cursor-text' : 'cursor-ew-resize'

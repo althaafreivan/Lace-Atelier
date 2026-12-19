@@ -115,8 +115,8 @@ export const StatusBar = memo(function StatusBar({ fps, floatFboActive }: Status
     <footer
       style={{
         height: '24px',
-        backgroundColor: 'var(--bg-panel)',
-        borderTop: '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--surface-solid-1)',
+        boxShadow: 'inset 0 1px 0 var(--menu-divider)',
         color: 'var(--text-secondary)',
         zIndex: 'var(--z-panels)',
       }}
@@ -141,7 +141,7 @@ export const StatusBar = memo(function StatusBar({ fps, floatFboActive }: Status
                 <kbd
                   style={{
                     backgroundColor: 'var(--bg-control)',
-                    border: '1px solid var(--border-subtle)',
+                    boxShadow: 'var(--specular-hairline-subtle)',
                     borderRadius: '3px',
                     color: 'var(--text-primary)',
                     fontFamily: 'var(--font-mono)',

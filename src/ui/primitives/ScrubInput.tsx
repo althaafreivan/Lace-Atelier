@@ -168,11 +168,11 @@ export function ScrubInput({
         height: 'var(--control-h)',
         backgroundColor: scrubbing ? 'var(--bg-control-hover)' : 'var(--bg-control)',
         borderRadius: 'var(--radius-sm)',
-        border: editing
-          ? '1px solid var(--accent)'
+        boxShadow: editing
+          ? 'inset 0 0 0 1px var(--accent)'
           : hovered || scrubbing
-            ? '1px solid var(--border-default)'
-            : '1px solid transparent',
+            ? 'var(--specular-hairline), inset 0 0 0 1px rgba(255, 255, 255, 0.08)'
+            : 'var(--specular-hairline-subtle)',
         padding: '0 6px',
       }}
       className={`ui-control flex items-center justify-between gap-1 select-none ${

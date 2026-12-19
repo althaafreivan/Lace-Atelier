@@ -207,7 +207,7 @@ export const LayerPanel = memo(function LayerPanel() {
             paddingLeft: `${8 + depth * 12}px`,
             paddingRight: '6px',
             backgroundColor: isSelected ? 'var(--accent-subtle)' : 'transparent',
-            borderBottom: '1px solid transparent',
+            boxShadow: 'inset 0 -1px 0 transparent',
             color: isSelected ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
           className="group ui-control flex items-center gap-1.5 text-[11px] hover:bg-[var(--bg-control)] hover:text-[var(--text-primary)]"
@@ -227,7 +227,7 @@ export const LayerPanel = memo(function LayerPanel() {
               height: '18px',
               borderRadius: '3px',
               backgroundColor: roleMeta.bg,
-              border: `1px solid ${roleMeta.border}`,
+              boxShadow: `inset 0 0 0 0.5px ${roleMeta.border}`,
               color: roleMeta.color,
             }}
             className="flex shrink-0 items-center justify-center hover:brightness-110"
@@ -313,7 +313,7 @@ export const LayerPanel = memo(function LayerPanel() {
             }}
             title={node.locked ? 'Unlock' : 'Lock'}
             style={{ color: node.locked ? 'var(--semantic-hem)' : 'var(--text-muted)' }}
-            className={`shrink-0 transition-opacity ${
+            className={`shrink-0 ${
               node.locked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]'
             }`}
           >
@@ -328,7 +328,7 @@ export const LayerPanel = memo(function LayerPanel() {
             }}
             title={node.visible ? 'Hide' : 'Show'}
             style={{ color: node.visible ? 'var(--text-secondary)' : 'var(--text-muted)' }}
-            className={`shrink-0 transition-opacity ${
+            className={`shrink-0 ${
               !node.visible ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]'
             }`}
           >
@@ -351,8 +351,8 @@ export const LayerPanel = memo(function LayerPanel() {
       data-focus-scope="layers"
       style={{
         width: '216px',
-        backgroundColor: 'var(--bg-panel)',
-        borderRight: '1px solid var(--border-subtle)',
+        backgroundColor: 'var(--surface-solid-1)',
+        boxShadow: 'inset -1px 0 0 var(--menu-divider)',
         zIndex: 'var(--z-panels)',
       }}
       className="flex h-full shrink-0 flex-col"
@@ -360,7 +360,7 @@ export const LayerPanel = memo(function LayerPanel() {
       <div
         style={{
           height: '32px',
-          borderBottom: '1px solid var(--border-subtle)',
+          boxShadow: 'inset 0 -1px 0 var(--menu-divider)',
         }}
         className="flex shrink-0 items-center justify-between px-2.5"
       >

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
+import { SPRING_SHEET, SpringPresence } from './motion';
 
 export interface PaletteCommand {
   id: string;
@@ -57,8 +58,6 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
       .map((entry) => entry.cmd);
   }, [commands, query]);
 
-  if (!open) return null;
-
   const execute = (cmd: PaletteCommand | undefined) => {
     if (!cmd) return;
     onClose();
@@ -66,25 +65,31 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
   };
 
   return (
-    <div
-      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.65)' }}
+    <SpringPresence
+      present={open}
+      spring={SPRING_SHEET}
+      from={{ x: 0, y: 10, scale: 0.97, opacity: 0 }}
+      style={{ zIndex: 'var(--z-modal)', backgroundColor: 'rgba(0, 0, 0, 0.56)' }}
       className="fixed inset-0 flex items-start justify-center pt-20"
-      onClick={onClose}
     >
       <div
-        style={{
-          backgroundColor: 'var(--bg-elevated)',
-          border: '1px solid var(--border-default)',
-          borderRadius: 'var(--radius-lg)',
-          color: 'var(--text-primary)',
-        }}
-        className="ui-popover w-full max-w-md overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
+        className="flex h-full w-full items-start justify-center"
+        onClick={onClose}
       >
         <div
-          style={{ borderBottom: '1px solid var(--border-subtle)' }}
-          className="flex items-center gap-2 px-3 py-2.5"
+          style={{
+            backgroundColor: 'var(--surface-solid-3)',
+            boxShadow: 'var(--shadow-float-lg), var(--specular-hairline)',
+            borderRadius: '16px',
+            color: 'var(--text-primary)',
+          }}
+          className="w-full max-w-md overflow-hidden"
+          onClick={(e) => e.stopPropagation()}
         >
+          <div
+            style={{ boxShadow: 'inset 0 -1px 0 var(--menu-divider)' }}
+            className="flex items-center gap-2 px-3 py-2.5"
+          >
           <Search size={14} strokeWidth={1.5} style={{ color: 'var(--text-secondary)' }} />
           <input
             ref={inputRef}
@@ -164,7 +169,8 @@ export function CommandPalette({ open, commands, onClose }: CommandPaletteProps)
             );
           })}
         </div>
+        </div>
       </div>
-    </div>
+    </SpringPresence>
   );
 }

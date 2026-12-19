@@ -1,0 +1,145 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const SRC_ROOT = resolve(process.cwd(), 'src');
+const UI_ROOT = resolve(SRC_ROOT, 'ui');
+
+function walkFiles(dir: string, exts: string[], skipTests = false): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      if (skipTests && entry === '__tests__') continue;
+      results.push(...walkFiles(full, exts, skipTests));
+    } else if (exts.some((ext) => entry.endsWith(ext))) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function relPath(abs: string): string {
+  return abs.replace(SRC_ROOT, 'src').replace(/\\/g, '/');
+}
+
+describe('V8 UI Hygiene & GPU-Only Motion Guardrails', () => {
+  it('contains zero transition: all or transition-all in src/ui/', () => {
+    const files = walkFiles(UI_ROOT, ['.ts', '.tsx', '.css']);
+    const hits: string[] = [];
+
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8');
+      if (/transition\s*:\s*all\b/i.test(content) || /\btransition-all\b/.test(content)) {
+        hits.push(relPath(file));
+      }
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it('contains zero forbidden CSS layout/paint property transitions in src/ui/', () => {
+    const cssFiles = walkFiles(UI_ROOT, ['.css', '.tsx', '.ts']);
+    const forbiddenProps = [
+      'width',
+      'height',
+      'top',
+      'left',
+      'right',
+      'bottom',
+      'margin',
+      'padding',
+      'border-radius',
+      'box-shadow',
+      'backdrop-filter',
+      'grid-template-rows',
+    ];
+    const propRegex = new RegExp(`transition\\s*:[^;{}]*\\b(${forbiddenProps.join('|')})\\b`, 'i');
+    const hits: string[] = [];
+
+    for (const file of cssFiles) {
+      const content = readFileSync(file, 'utf8');
+      const m = content.match(propRegex);
+      if (m) {
+        hits.push(`${relPath(file)}: ${m[0].trim()}`);
+      }
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it('enforces Zero Hard Border Ban (no 1px solid panel/control borders) in src/ui/', () => {
+    const files = walkFiles(UI_ROOT, ['.ts', '.tsx', '.css']);
+    const hits: string[] = [];
+
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8');
+      const lines = content.split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) return;
+        if (/1px\s+solid\b/i.test(line)) {
+          hits.push(`${relPath(file)}:${idx + 1}: ${trimmed}`);
+        }
+      });
+    }
+
+    expect(hits).toEqual([]);
+  });
+
+  it('enforces controlled backdrop blur rules in TSX and tokens.css', () => {
+    const tsxFiles = walkFiles(UI_ROOT, ['.tsx']);
+    const inlineBlurHits: string[] = [];
+
+    for (const file of tsxFiles) {
+      const content = readFileSync(file, 'utf8');
+      if (/\b(backdropFilter|WebkitBackdropFilter)\s*:/.test(content)) {
+        inlineBlurHits.push(relPath(file));
+      }
+    }
+
+    expect(inlineBlurHits).toEqual([]);
+
+    const tokensCss = readFileSync(join(UI_ROOT, 'tokens.css'), 'utf8');
+    expect(tokensCss).toContain('.glass-surface');
+    expect(tokensCss).toContain('.glass-surface .glass-surface');
+    expect(tokensCss).toContain('prefers-reduced-transparency: reduce');
+    expect(tokensCss).toContain('data-vibrancy-degraded="true"');
+
+    // Verify blur radii stay strictly <= 20px
+    const blurMatches = Array.from(tokensCss.matchAll(/--glass-blur(?:-[a-z]+)?\s*:\s*(\d+)px/g));
+    expect(blurMatches.length).toBeGreaterThanOrEqual(1);
+    for (const match of blurMatches) {
+      const px = Number(match[1]);
+      expect(px).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it('maintains zero global V8 ban-list violations across non-test src/', () => {
+    const files = walkFiles(SRC_ROOT, ['.ts', '.tsx', '.css'], true);
+    const rules: Array<{ name: string; regex: RegExp }> = [
+      { name: '@ts-ignore', regex: /@ts-ignore/ },
+      { name: '@ts-expect-error', regex: /@ts-expect-error/ },
+      { name: 'as any', regex: /\bas\s+any\b/ },
+      { name: 'input type="range"', regex: /type=["']range["']/ },
+      { name: 'input type="number"', regex: /type=["']number["']/ },
+      { name: 'bg-slate-*', regex: /\bbg-slate-/ },
+      { name: 'Math.random()', regex: /Math\.random\s*\(/ },
+      { name: 'console.log()', regex: /console\.log\s*\(/ },
+      { name: 'empty catch {}', regex: /catch\s*\{\s*\}/ },
+    ];
+
+    const hits: string[] = [];
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8');
+      for (const rule of rules) {
+        if (rule.regex.test(content)) {
+          hits.push(`${rule.name} in ${relPath(file)}`);
+        }
+      }
+    }
+
+    expect(hits).toEqual([]);
+  });
+});

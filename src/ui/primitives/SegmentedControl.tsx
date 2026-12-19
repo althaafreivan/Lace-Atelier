@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useRef } from 'react';
+import { SPRING_SNAPPY, SharedPillIndicator } from '../motion';
 
 export interface SegmentedOption<T extends string> {
   id: T;
@@ -24,40 +25,11 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const [thumb, setThumb] = useState<{ left: number; width: number; ready: boolean }>({
-    left: 0,
-    width: 0,
-    ready: false,
-  });
 
   const activeIdx = Math.max(
     0,
     options.findIndex((o) => o.id === value),
   );
-
-  const measureThumb = () => {
-    const btn = btnRefs.current[activeIdx];
-    if (!btn) return;
-    const nextLeft = btn.offsetLeft;
-    const nextWidth = btn.offsetWidth;
-    setThumb((prev) =>
-      prev.ready && prev.left === nextLeft && prev.width === nextWidth
-        ? prev
-        : { left: nextLeft, width: nextWidth, ready: true },
-    );
-  };
-
-  useLayoutEffect(() => {
-    measureThumb();
-  }, [activeIdx, options.length, size]);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measureThumb());
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeIdx, options.length]);
 
   const heightPx = size === 'sm' ? '24px' : '26px';
 
@@ -68,7 +40,7 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       style={{
         backgroundColor: 'var(--bg-well)',
-        border: '1px solid var(--border-subtle)',
+        boxShadow: 'inset 0 1px 2px rgba(0, 0, 0, 0.32), var(--specular-hairline-subtle)',
         padding: '2px',
         borderRadius: 'var(--radius-md)',
       }}
@@ -76,21 +48,17 @@ export function SegmentedControl<T extends string>({
         fullWidth ? 'w-full' : ''
       }`}
     >
-      {thumb.ready && thumb.width > 0 && (
-        <div
-          aria-hidden="true"
-          style={{
-            width: `${thumb.width}px`,
-            height: `calc(${heightPx} - 4px)`,
-            transform: `translate3d(${thumb.left - 2}px, 0, 0)`,
-            backgroundColor: 'var(--bg-control-active)',
-            borderRadius: 'var(--radius-sm)',
-            transition:
-              'transform var(--dur-spatial) var(--ease-crisp), width var(--dur-spatial) var(--ease-crisp)',
-          }}
-          className="pointer-events-none absolute top-[2px] left-[2px]"
-        />
-      )}
+      <SharedPillIndicator
+        activeKey={value}
+        containerRef={containerRef}
+        getActiveElement={() => btnRefs.current[activeIdx]}
+        spring={SPRING_SNAPPY}
+        style={{
+          backgroundColor: 'var(--bg-control-active)',
+          boxShadow: 'var(--specular-hairline)',
+          borderRadius: 'var(--radius-sm)',
+        }}
+      />
 
       {options.map((opt, idx) => {
         const active = opt.id === value;

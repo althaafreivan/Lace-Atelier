@@ -7,6 +7,7 @@ import {
   type SymmetryMode,
 } from '../engine/document/schema';
 import { useAppStore } from '../store/useAppStore';
+import { useGlassSurface } from './motion';
 import { SegmentedControl } from './primitives';
 
 const DOMAIN_OPTIONS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
@@ -31,6 +32,7 @@ interface CanvasMiniBarProps {
 }
 
 export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMiniBarProps) {
+  const useBarGlass = useGlassSurface('canvas-minibar', true);
   const {
     mode,
     patternDomainRaw,
@@ -71,11 +73,11 @@ export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMi
         top: '10px',
         height: '30px',
         zIndex: 'var(--z-floating)',
-        backgroundColor: 'var(--bg-elevated)',
-        border: '1px solid var(--border-default)',
-        borderRadius: 'var(--radius-md)',
+        backgroundColor: useBarGlass ? undefined : 'var(--surface-solid-2)',
+        boxShadow: useBarGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
+        borderRadius: '10px',
       }}
-      className="pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]"
+      className={`${useBarGlass ? 'glass-surface ' : ''}pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center gap-1.5 px-2 text-[11px]`}
     >
       <div data-testid="domain-switcher-minibar" className="shrink-0">
         <SegmentedControl
@@ -96,11 +98,11 @@ export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMi
         style={{
           height: '22px',
           backgroundColor: 'var(--bg-control)',
-          border: '1px solid var(--border-subtle)',
+          boxShadow: 'var(--specular-hairline-subtle)',
           borderRadius: 'var(--radius-sm)',
           color: 'var(--text-primary)',
         }}
-        className="px-1.5 text-[11px] outline-none focus:border-[var(--accent)]"
+        className="px-1.5 text-[11px] outline-none"
       >
         {SYMMETRY_OPTIONS.map((opt) => (
           <option key={opt.mode} value={opt.mode}>
@@ -123,9 +125,9 @@ export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMi
         style={{
           height: '22px',
           backgroundColor: seamOffset50 ? 'var(--accent-subtle)' : 'var(--bg-control)',
-          border: seamOffset50
-            ? '1px solid var(--accent-border)'
-            : '1px solid var(--border-subtle)',
+          boxShadow: seamOffset50
+            ? 'inset 0 0 0 1px var(--accent-border)'
+            : 'var(--specular-hairline-subtle)',
           borderRadius: 'var(--radius-sm)',
           color: seamOffset50 ? 'var(--semantic-seam)' : 'var(--text-secondary)',
         }}
@@ -144,9 +146,9 @@ export const CanvasMiniBar = memo(function CanvasMiniBar({ onFitView }: CanvasMi
           style={{
             height: '22px',
             backgroundColor: showHemLine ? 'rgba(245, 158, 11, 0.14)' : 'var(--bg-control)',
-            border: showHemLine
-              ? '1px solid rgba(245, 158, 11, 0.45)'
-              : '1px solid var(--border-subtle)',
+            boxShadow: showHemLine
+              ? 'inset 0 0 0 1px rgba(245, 158, 11, 0.45)'
+              : 'var(--specular-hairline-subtle)',
             borderRadius: 'var(--radius-sm)',
             color: showHemLine ? 'var(--semantic-hem)' : 'var(--text-secondary)',
           }}
