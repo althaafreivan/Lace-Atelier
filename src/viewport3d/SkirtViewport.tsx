@@ -384,7 +384,20 @@ export function SkirtViewport({
         resolvePatternDomain(state.doc) === 'pattern-2d',
     };
 
+    let contextLost = false;
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+    };
+    const handleContextRestored = () => {
+      contextLost = false;
+      renderer.render(scene, camera);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
     const resizeObs = new ResizeObserver(() => {
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
       camera.aspect = w / h;
@@ -411,6 +424,9 @@ export function SkirtViewport({
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
+      if (contextLost || container.clientWidth === 0 || container.clientHeight === 0) {
+        return;
+      }
       controls.update();
       renderer.render(scene, camera);
 
@@ -427,6 +443,8 @@ export function SkirtViewport({
     return () => {
       cancelAnimationFrame(rafId);
       resizeObs.disconnect();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       controls.dispose();
       rig.dispose();
 

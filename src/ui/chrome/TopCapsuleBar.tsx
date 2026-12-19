@@ -1,17 +1,23 @@
 import { memo, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  Box,
   ChevronDown,
   Command,
   Download,
   FilePlus2,
   FileUp,
+  Folder,
   FolderOpen,
   Keyboard,
+  Leaf,
   PanelRight,
+  PenTool,
   Redo2,
   RotateCcw,
   Save,
+  Sparkles,
   Undo2,
+  type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { decompressProjectBytes, downloadProjectFile } from '../../export/projectIO';
@@ -26,11 +32,16 @@ import { ProTooltip } from '../primitives';
 
 export type HeroStudioMode = 'canvas' | 'lace' | 'botanical' | '3d';
 
-const HERO_MODES: ReadonlyArray<{ id: HeroStudioMode; label: string; testId: string }> = [
-  { id: 'canvas', label: 'Canvas', testId: 'mode-tab-canvas' },
-  { id: 'lace', label: 'Lace', testId: 'mode-tab-lace' },
-  { id: 'botanical', label: 'Botanical', testId: 'mode-tab-botanical' },
-  { id: '3d', label: '3D', testId: 'mode-tab-3d' },
+const HERO_MODES: ReadonlyArray<{
+  id: HeroStudioMode;
+  label: string;
+  testId: string;
+  icon: LucideIcon;
+}> = [
+  { id: 'canvas', label: 'Canvas', testId: 'mode-tab-canvas', icon: PenTool },
+  { id: 'lace', label: 'Lace', testId: 'mode-tab-lace', icon: Sparkles },
+  { id: 'botanical', label: 'Botanical', testId: 'mode-tab-botanical', icon: Leaf },
+  { id: '3d', label: '3D', testId: 'mode-tab-3d', icon: Box },
 ];
 
 interface TopCapsuleBarProps {
@@ -192,21 +203,30 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         top: '12px',
         left: '12px',
         right: '12px',
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr) auto minmax(0, 1fr)',
+        alignItems: 'center',
+        columnGap: '12px',
         zIndex: 'var(--z-panels)',
         pointerEvents: 'none',
       }}
-      className="flex items-center justify-between gap-3 select-none"
+      className="select-none"
     >
       {/* Left Floating Capsule: [Logo · File · Undo/Redo ▾] */}
-      <div ref={leftClusterRef} className="pointer-events-auto relative flex items-center">
+      <div
+        ref={leftClusterRef}
+        data-testid="top-left-capsule"
+        style={{ justifySelf: 'start', minWidth: 0, maxWidth: '100%' }}
+        className="pointer-events-auto relative flex items-center"
+      >
         <div
           style={{
-            height: '40px',
-            borderRadius: '20px',
+            height: '38px',
+            borderRadius: '19px',
             backgroundColor: 'var(--surface-solid-2)',
             boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
           }}
-          className="flex items-center gap-1 px-2"
+          className="flex min-w-0 items-center gap-1 px-2"
         >
           {/* Minimal Geometric Lace Monogram */}
           <div
@@ -228,24 +248,28 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
           <div className="h-4 w-px shrink-0" style={{ backgroundColor: 'var(--menu-divider)' }} />
 
           {/* File Dropdown Trigger */}
-          <button
-            type="button"
-            data-testid="btn-file-menu"
-            onClick={() => {
-              setHistoryOpen(false);
-              setFileOpen((o) => !o);
-            }}
-            style={{
-              height: '28px',
-              borderRadius: '14px',
-              backgroundColor: fileOpen ? 'var(--bg-control-active)' : 'transparent',
-              color: 'var(--text-primary)',
-            }}
-            className="ui-control ui-btn-press flex items-center gap-1 px-2.5 text-[12px] font-medium hover:bg-[var(--bg-control)]"
-          >
-            <span>File</span>
-            <ChevronDown size={12} strokeWidth={1.6} style={{ color: 'var(--text-secondary)' }} />
-          </button>
+          <ProTooltip label="File">
+            <button
+              type="button"
+              data-testid="btn-file-menu"
+              aria-label="File"
+              onClick={() => {
+                setHistoryOpen(false);
+                setFileOpen((o) => !o);
+              }}
+              style={{
+                height: '28px',
+                borderRadius: '14px',
+                backgroundColor: fileOpen ? 'var(--bg-control-active)' : 'transparent',
+                color: 'var(--text-primary)',
+              }}
+              className="ui-control ui-btn-press flex shrink-0 items-center gap-1 px-2 text-[12px] font-medium hover:bg-[var(--bg-control)]"
+            >
+              <Folder size={13} strokeWidth={1.6} style={{ color: 'var(--text-secondary)' }} />
+              <span className="topbar-compact-label">File</span>
+              <ChevronDown size={12} strokeWidth={1.6} style={{ color: 'var(--text-secondary)' }} />
+            </button>
+          </ProTooltip>
 
           {/* Compact Inline Project Name (Desktop) */}
           {editingName ? (
@@ -635,10 +659,12 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         ref={modeTabListRef}
         role="tablist"
         aria-label="Hero Studio Mode"
+        data-testid="top-mode-capsule"
         style={{
-          height: '40px',
+          justifySelf: 'center',
+          height: '38px',
           padding: '4px',
-          borderRadius: '20px',
+          borderRadius: '19px',
           backgroundColor: useCenterGlass ? undefined : 'var(--surface-solid-2)',
           boxShadow: useCenterGlass ? undefined : 'var(--shadow-float-sm), var(--specular-hairline)',
         }}
@@ -657,6 +683,7 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
         />
         {HERO_MODES.map((m, idx) => {
           const active = heroMode === m.id;
+          const Icon = m.icon;
           return (
             <button
               key={m.id}
@@ -669,23 +696,30 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
               aria-selected={active}
               onClick={() => onSelectMode(m.id)}
               style={{
-                height: '32px',
+                height: '30px',
+                padding: '0 12px',
+                gap: '6px',
                 borderRadius: '15px',
                 color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
               }}
-              className="ui-control relative z-10 flex items-center justify-center whitespace-nowrap px-3.5 text-[12.5px] font-medium hover:text-[var(--text-primary)]"
+              className="ui-control tabular-nums relative z-10 flex items-center justify-center whitespace-nowrap text-[12.5px] font-medium hover:text-[var(--text-primary)]"
             >
-              {m.label}
+              <Icon size={14} strokeWidth={1.65} className="shrink-0" />
+              <span>{m.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Right Floating Capsule: [Export] [Inspector Toggle] */}
+      {/* Right Floating Capsule: [Command] [Export] [Inspector Toggle] */}
       <div
+        data-testid="top-right-capsule"
         style={{
-          height: '40px',
-          borderRadius: '20px',
+          justifySelf: 'end',
+          minWidth: 0,
+          maxWidth: '100%',
+          height: '38px',
+          borderRadius: '19px',
           padding: '4px 5px',
           backgroundColor: 'var(--surface-solid-2)',
           boxShadow: 'var(--shadow-float-sm), var(--specular-hairline)',
@@ -709,20 +743,24 @@ export const TopCapsuleBar = memo(function TopCapsuleBar({
           </button>
         </ProTooltip>
 
-        <button
-          type="button"
-          onClick={onOpenExport}
-          style={{
-            height: '30px',
-            borderRadius: '15px',
-            backgroundColor: 'var(--accent)',
-            color: '#FFFFFF',
-          }}
-          className="ui-control ui-btn-press flex items-center gap-1.5 px-3 text-[12px] font-semibold hover:bg-[var(--accent-hover)]"
-        >
-          <Download size={13} strokeWidth={1.8} />
-          <span>Export</span>
-        </button>
+        <ProTooltip label="Export">
+          <button
+            type="button"
+            data-testid="btn-export"
+            aria-label="Export"
+            onClick={onOpenExport}
+            style={{
+              height: '30px',
+              borderRadius: '15px',
+              backgroundColor: 'var(--accent)',
+              color: '#FFFFFF',
+            }}
+            className="ui-control ui-btn-press flex shrink-0 items-center gap-1.5 px-2.5 text-[12px] font-semibold hover:bg-[var(--accent-hover)]"
+          >
+            <Download size={13} strokeWidth={1.8} className="shrink-0" />
+            <span className="topbar-compact-label">Export</span>
+          </button>
+        </ProTooltip>
 
         <ProTooltip label="Toggle Inspector" shortcut="Tab">
           <button

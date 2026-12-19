@@ -31,10 +31,33 @@ export interface BotanicalWorkerClientOptions {
   cancelFrame?: (id: number) => void;
 }
 
-function closePreviewBitmap(res: BotanicalWorkerResponse | undefined): void {
-  if (res?.previewBitmap && typeof res.previewBitmap.close === 'function') {
-    res.previewBitmap.close();
+const closedBitmaps = new WeakSet<ImageBitmap>();
+
+export function isImageBitmapUsable(
+  bmp: ImageBitmap | null | undefined,
+): bmp is ImageBitmap {
+  if (!bmp || closedBitmaps.has(bmp)) return false;
+  try {
+    return bmp.width > 0 && bmp.height > 0;
+  } catch {
+    return false;
   }
+}
+
+export function safeCloseImageBitmap(bmp: ImageBitmap | null | undefined): void {
+  if (!bmp || closedBitmaps.has(bmp)) return;
+  closedBitmaps.add(bmp);
+  if (typeof bmp.close === 'function') {
+    try {
+      bmp.close();
+    } catch {
+      // Already detached by browser/worker transfer
+    }
+  }
+}
+
+function closePreviewBitmap(res: BotanicalWorkerResponse | undefined): void {
+  safeCloseImageBitmap(res?.previewBitmap);
 }
 
 export class BotanicalWorkerClient {
@@ -78,22 +101,37 @@ export class BotanicalWorkerClient {
       this.worker.onmessage = (e: MessageEvent<BotanicalWorkerResponse>) => {
         this.handleJobComplete(e.data);
       };
+      this.worker.onerror = (err: ErrorEvent) => {
+        console.warn('Botanical worker error:', err.message || err);
+        const active = this.activeJob;
+        this.activeJob = null;
+        if (active) {
+          active.resolve({ cancelled: true });
+        }
+        if (this.queuedJob) {
+          this.scheduleDispatch();
+        }
+      };
     }
     return this.worker;
   }
 
   private handleJobComplete(res: BotanicalWorkerResponse): void {
     const active = this.activeJob;
+    if (!active || res.jobId !== active.jobId) {
+      // Ignore stale/out-of-order worker response and release any attached bitmap
+      closePreviewBitmap(res);
+      return;
+    }
+
     this.activeJob = null;
 
-    if (active) {
-      if (this.queuedJob) {
-        // A newer job superseded this one while it was in-flight
-        closePreviewBitmap(res);
-        active.resolve({ cancelled: true });
-      } else {
-        active.resolve({ cancelled: false, result: res });
-      }
+    if (this.queuedJob) {
+      // A newer job superseded this one while it was in-flight
+      closePreviewBitmap(res);
+      active.resolve({ cancelled: true });
+    } else {
+      active.resolve({ cancelled: false, result: res });
     }
 
     if (this.queuedJob) {

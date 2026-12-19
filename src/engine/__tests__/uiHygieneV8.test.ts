@@ -177,4 +177,20 @@ describe('V8 UI Hygiene & GPU-Only Motion Guardrails', () => {
     expect(floatingDock).toContain('GENE_KEYS');
     expect(floatingDock).toContain('rollFreeformGene');
   });
+
+  it('enforces V8.1 Phase A ErrorBoundary coverage and true-center TopCapsuleBar grid', () => {
+    const errorBoundary = readFileSync(join(UI_ROOT, 'chrome', 'ErrorBoundary.tsx'), 'utf8');
+    const mainTsx = readFileSync(join(SRC_ROOT, 'main.tsx'), 'utf8');
+    const appShell = readFileSync(join(UI_ROOT, 'AppShell.tsx'), 'utf8');
+    const topCapsule = readFileSync(join(UI_ROOT, 'chrome', 'TopCapsuleBar.tsx'), 'utf8');
+    const botanicalHero = readFileSync(join(UI_ROOT, 'BotanicalHeroViewport.tsx'), 'utf8');
+
+    expect(errorBoundary).toContain('export class ErrorBoundary');
+    expect(errorBoundary).toContain('export function ViewportErrorBoundary');
+    expect(mainTsx).toContain('<ErrorBoundary');
+    expect(appShell).toContain('<ViewportErrorBoundary');
+    expect(topCapsule).toContain('minmax(0, 1fr) auto minmax(0, 1fr)');
+    expect(botanicalHero).not.toContain('activePreviewBitmapRef');
+    expect(botanicalHero).toContain('isImageBitmapUsable');
+  });
 });

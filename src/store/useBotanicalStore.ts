@@ -18,7 +18,10 @@ import {
   type BotanicalExtractionParams,
 } from '../engine/document/schema';
 import type { BotanicalWorkerResponse } from '../workers/botanicalWorker';
-import { botanicalWorkerClient } from '../workers/botanicalWorkerClient';
+import {
+  botanicalWorkerClient,
+  safeCloseImageBitmap,
+} from '../workers/botanicalWorkerClient';
 import { useAppStore } from './useAppStore';
 
 function rgbaToDataUrl(width: number, height: number, data: Uint8ClampedArray): string {
@@ -123,6 +126,7 @@ interface BotanicalStoreState {
   heroPan: { x: number; y: number };
   isProcessing: boolean;
   workerResult: BotanicalWorkerResponse | null;
+  bitmapGenerationId: number;
   uploadTriggerNonce: number;
 
   loadSample: (sampleId: BotanicalSampleId) => void;
@@ -151,6 +155,7 @@ interface BotanicalStoreState {
 }
 
 const initialSample = createSampleBotanicalPlate('orchid-lithograph', 420, 520);
+let latestExtractionRequestId = 0;
 
 export const useBotanicalStore = create<BotanicalStoreState>((set, get) => ({
   sampleName: 'Orchid Lithograph',
@@ -170,9 +175,11 @@ export const useBotanicalStore = create<BotanicalStoreState>((set, get) => ({
   heroPan: { x: 0, y: 0 },
   isProcessing: false,
   workerResult: null,
+  bitmapGenerationId: 0,
   uploadTriggerNonce: 0,
 
   loadSample: (sampleId) => {
+    latestExtractionRequestId += 1;
     const img = createSampleBotanicalPlate(sampleId, 420, 520);
     set((s) => ({
       sampleName:
@@ -188,6 +195,7 @@ export const useBotanicalStore = create<BotanicalStoreState>((set, get) => ({
 
   handleFileUpload: async (file) => {
     if (!file.type.startsWith('image/')) return;
+    latestExtractionRequestId += 1;
     const { image, sourceDataUrl } = await decodeFileToRawRgba(file, 2048);
     set((s) => ({
       sampleName: file.name.replace(/\.[^.]+$/, '') || 'Botanical Scan',
@@ -262,6 +270,7 @@ export const useBotanicalStore = create<BotanicalStoreState>((set, get) => ({
   resetHeroView: () => set({ heroZoom: 1, heroPan: { x: 0, y: 0 } }),
 
   runExtraction: async (quality = 'preview') => {
+    const requestId = ++latestExtractionRequestId;
     const { sourceImage, extraction, deltaMask } = get();
     set({ isProcessing: true });
     const outcome = await botanicalWorkerClient.runLatest({
@@ -272,14 +281,26 @@ export const useBotanicalStore = create<BotanicalStoreState>((set, get) => ({
       manualDeltaMask: deltaMask,
       quality,
     });
-    if (!outcome.cancelled) {
-      set({
-        workerResult: outcome.result,
-        isProcessing: false,
-      });
-      return outcome.result;
+    if (outcome.cancelled) {
+      if (requestId === latestExtractionRequestId) {
+        set({ isProcessing: false });
+      }
+      return null;
     }
-    return null;
+    if (requestId !== latestExtractionRequestId) {
+      safeCloseImageBitmap(outcome.result.previewBitmap);
+      return null;
+    }
+    const prevBitmap = get().workerResult?.previewBitmap;
+    set((s) => ({
+      workerResult: outcome.result,
+      bitmapGenerationId: s.bitmapGenerationId + 1,
+      isProcessing: false,
+    }));
+    if (prevBitmap && prevBitmap !== outcome.result.previewBitmap) {
+      safeCloseImageBitmap(prevBitmap);
+    }
+    return outcome.result;
   },
 
   exportPng: async () => {

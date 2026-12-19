@@ -74,13 +74,17 @@ export function SpringPresence({
   const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState<boolean>(present);
   const hasEnteredRef = useRef<boolean>(false);
+  const presentRef = useRef<boolean>(present);
+  presentRef.current = present;
+  const transitionGenRef = useRef<number>(0);
   const onExitCompleteRef = useRef(onExitComplete);
   onExitCompleteRef.current = onExitComplete;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (present) {
       setMounted(true);
     } else if (reducedMotion) {
+      transitionGenRef.current += 1;
       setMounted(false);
       hasEnteredRef.current = false;
       onExitCompleteRef.current?.();
@@ -91,6 +95,7 @@ export function SpringPresence({
     const el = ref.current;
     if (!mounted || !el) return;
 
+    const gen = ++transitionGenRef.current;
     const enterPose = normalizePose(from);
     const exitPose = normalizePose(exit ?? from);
 
@@ -100,6 +105,7 @@ export function SpringPresence({
     });
 
     if (present) {
+      el.style.pointerEvents = '';
       hasEnteredRef.current = true;
       motionDriver.animateTo(
         id,
@@ -111,6 +117,7 @@ export function SpringPresence({
         spring,
         reducedMotion,
         onSettle: () => {
+          if (gen !== transitionGenRef.current || presentRef.current) return;
           hasEnteredRef.current = false;
           setMounted(false);
           onExitCompleteRef.current?.();

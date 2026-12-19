@@ -9,7 +9,7 @@ import {
 import { Columns2, Maximize2, Minimize2, Move } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { resolvePatternDomain } from '../engine/document/schema';
-import { focusScopeManager } from '../engine/input/focusScope';
+import { focusScopeManager, isTextInputElement } from '../engine/input/focusScope';
 import { ShortcutManager } from '../engine/input/shortcutManager';
 import {
   LACE_CLIPBOARD_MIME,
@@ -32,6 +32,7 @@ import { LaceShuiDrawer } from './LaceShuiDrawer';
 import { LayerPanel } from './LayerPanel';
 import { Viewport2DHost, type Viewport2DHostHandle } from './Viewport2DHost';
 import { ContextMenuHost } from './chrome/ContextMenuHost';
+import { ViewportErrorBoundary } from './chrome/ErrorBoundary';
 import { FloatingDock } from './chrome/FloatingDock';
 import { FloatingToast } from './chrome/FloatingToast';
 import { ShortcutCheatSheet } from './chrome/ShortcutCheatSheet';
@@ -248,8 +249,15 @@ export function AppShell() {
     }
   }, []);
 
-  // Keep FocusScope aligned with active Hero Mode
+  // Keep FocusScope aligned with active Hero Mode and clear dangling transient scopes
   useEffect(() => {
+    if (useAppStore.getState().contextMenu) {
+      useAppStore.getState().closeContextMenu();
+    }
+    focusScopeManager.setContextMenuOpen(false);
+    if (!(document.activeElement && isTextInputElement(document.activeElement))) {
+      focusScopeManager.setTextInputFocused(false);
+    }
     if (heroMode === '3d') {
       focusScopeManager.setBaseScope('viewport-3d');
     } else if (heroMode === 'lace' || heroMode === 'botanical') {
@@ -773,22 +781,34 @@ export function AppShell() {
                 : 'relative flex h-full min-w-0 flex-1 flex-col overflow-hidden'
           }
         >
-          {showRulers && heroMode === 'canvas' ? (
-            <CanvasRulers>
-              <Viewport2DHost ref={viewportHostRef} focusScope="canvas-2d" />
-            </CanvasRulers>
-          ) : (
-            <Viewport2DHost
-              ref={viewportHostRef}
-              focusScope={heroMode === 'lace' ? 'studio-preview' : 'canvas-2d'}
-            />
-          )}
+          <ViewportErrorBoundary
+            title={heroMode === 'lace' ? 'Lace Studio Viewport' : '2D Canvas Viewport'}
+            resetKey={heroMode}
+            onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+          >
+            {showRulers && heroMode === 'canvas' ? (
+              <CanvasRulers>
+                <Viewport2DHost ref={viewportHostRef} focusScope="canvas-2d" />
+              </CanvasRulers>
+            ) : (
+              <Viewport2DHost
+                ref={viewportHostRef}
+                focusScope={heroMode === 'lace' ? 'studio-preview' : 'canvas-2d'}
+              />
+            )}
+          </ViewportErrorBoundary>
         </div>
 
         {/* Full-Resolution Botanical Studio Split-Wipe Hero Viewport */}
         {heroMode === 'botanical' && (
           <div className="relative h-full w-full overflow-hidden">
-            <BotanicalHeroViewport />
+            <ViewportErrorBoundary
+              title="Botanical Studio Viewport"
+              resetKey={heroMode}
+              onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+            >
+              <BotanicalHeroViewport />
+            </ViewportErrorBoundary>
           </div>
         )}
 
@@ -902,14 +922,20 @@ export function AppShell() {
           )}
 
           <div className="relative min-h-0 flex-1">
-            <SkirtViewport
-              pipeline={pbrPipeline}
-              canvases={pbrCanvases}
-              pbrVersion={pbrVersion}
-              resetSignal={reset3DSignal}
-              compact={isPiP}
-              onFpsUpdate={handleFpsUpdate}
-            />
+            <ViewportErrorBoundary
+              title="3D LookDev Viewport"
+              resetKey={heroMode}
+              onSwitchToCanvas={() => handleSelectHeroMode('canvas')}
+            >
+              <SkirtViewport
+                pipeline={pbrPipeline}
+                canvases={pbrCanvases}
+                pbrVersion={pbrVersion}
+                resetSignal={reset3DSignal}
+                compact={isPiP}
+                onFpsUpdate={handleFpsUpdate}
+              />
+            </ViewportErrorBoundary>
           </div>
         </div>
 
