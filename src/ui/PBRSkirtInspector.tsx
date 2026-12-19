@@ -392,14 +392,36 @@ export function PBRSkirtInspector() {
           fullWidth
         />
 
-        <SegmentedControl
-          ariaLabel="Channel Inspector"
-          options={CHANNELS}
-          value={channel === 'wireframe' ? 'final' : channel}
-          onChange={setViewport3DChannel}
-          size="sm"
-          fullWidth
-        />
+        <div
+          role="radiogroup"
+          aria-label="Channel Inspector"
+          className="grid grid-cols-3 gap-1"
+        >
+          {CHANNELS.map((ch) => {
+            const active = (channel === 'wireframe' ? 'final' : channel) === ch.id;
+            return (
+              <button
+                key={ch.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setViewport3DChannel(ch.id)}
+                style={{
+                  height: '22px',
+                  backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                  border: active
+                    ? '1px solid var(--accent-border)'
+                    : '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+                className="ui-control ui-btn-press px-1 text-[10px] font-medium hover:text-[var(--text-primary)]"
+              >
+                {ch.id === 'roughness' ? 'Roughness' : ch.label}
+              </button>
+            );
+          })}
+        </div>
       </CollapsibleSection>
     </div>
   );

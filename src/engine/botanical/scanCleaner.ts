@@ -22,8 +22,63 @@ const D65_X = 0.95047;
 const D65_Y = 1.0;
 const D65_Z = 1.08883;
 
+// Precomputed 4096-entry LUTs for cube-root labF and linear->sRGB to avoid Math.cbrt/pow in pixel loops
+const LAB_F_LUT_SIZE = 4096;
+const LAB_F_LUT = new Float32Array(LAB_F_LUT_SIZE + 1);
+for (let i = 0; i <= LAB_F_LUT_SIZE; i++) {
+  const t = i / LAB_F_LUT_SIZE;
+  LAB_F_LUT[i] = t > LAB_EPSILON ? Math.cbrt(t) : (LAB_KAPPA * t + 16) / 116;
+}
+
+const LIN_TO_SRGB_LUT_SIZE = 4096;
+const LIN_TO_SRGB_LUT = new Uint8Array(LIN_TO_SRGB_LUT_SIZE + 1);
+for (let i = 0; i <= LIN_TO_SRGB_LUT_SIZE; i++) {
+  const c = i / LIN_TO_SRGB_LUT_SIZE;
+  const s = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  LIN_TO_SRGB_LUT[i] = Math.max(0, Math.min(255, Math.round(s * 255)));
+}
+
+const BILATERAL_RANGE_LUT_SIZE = 256;
+const BILATERAL_RANGE_LUT = new Float32Array(BILATERAL_RANGE_LUT_SIZE + 1);
+let cachedRangeLutSigma = -1;
+
+function ensureBilateralRangeLut(sigmaR: number): Float32Array {
+  if (Math.abs(cachedRangeLutSigma - sigmaR) < 1e-6) return BILATERAL_RANGE_LUT;
+  cachedRangeLutSigma = sigmaR;
+  const inv2s2 = 1 / (2 * sigmaR * sigmaR);
+  // Cover rangeDist2 in [0, 0.25] (distance ~ 0.5 in normalized CIELAB)
+  for (let i = 0; i <= BILATERAL_RANGE_LUT_SIZE; i++) {
+    const d2 = (i / BILATERAL_RANGE_LUT_SIZE) * 0.25;
+    BILATERAL_RANGE_LUT[i] = Math.exp(-d2 * inv2s2);
+  }
+  return BILATERAL_RANGE_LUT;
+}
+
+// Reusable scratch pool grown only when input image exceeds previous capacity
+const cleanerScratch = {
+  capacity: 0,
+  bilTmpL: new Float32Array(0),
+  bilTmpA: new Float32Array(0),
+  bilTmpB: new Float32Array(0),
+  cand: new Uint8Array(0),
+  compIds: new Int32Array(0),
+  queue: new Int32Array(0),
+  ensure(size: number) {
+    if (size <= this.capacity) return;
+    this.capacity = size;
+    this.bilTmpL = new Float32Array(size);
+    this.bilTmpA = new Float32Array(size);
+    this.bilTmpB = new Float32Array(size);
+    this.cand = new Uint8Array(size);
+    this.compIds = new Int32Array(size);
+    this.queue = new Int32Array(size);
+  },
+};
+
 function labF(t: number): number {
-  return t > LAB_EPSILON ? Math.cbrt(t) : (LAB_KAPPA * t + 16) / 116;
+  if (t <= 0) return LAB_F_LUT[0];
+  if (t >= 1) return t > 1.0001 ? Math.cbrt(t) : LAB_F_LUT[LAB_F_LUT_SIZE];
+  return LAB_F_LUT[(t * LAB_F_LUT_SIZE + 0.5) | 0];
 }
 
 function labFInv(ft: number): number {
@@ -36,9 +91,9 @@ function clamp01(v: number): number {
 }
 
 function linearToSrgbByte(lin: number): number {
-  const c = clamp01(lin);
-  const s = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
-  return Math.max(0, Math.min(255, Math.round(s * 255)));
+  if (lin <= 0) return 0;
+  if (lin >= 1) return 255;
+  return LIN_TO_SRGB_LUT[(lin * LIN_TO_SRGB_LUT_SIZE + 0.5) | 0];
 }
 
 export function rgbBytesToLab(
@@ -146,7 +201,7 @@ function estimateBasePaper(
 ): { lab: [number, number, number]; rgb: [number, number, number] } {
   const borderPx = Math.max(2, Math.min(16, Math.floor(Math.min(width, height) * 0.08)));
   const samples: BorderSample[] = [];
-  const step = width * height > 400_000 ? 2 : 1;
+  const step = Math.max(1, Math.floor(Math.max(width, height) / 64));
 
   for (let y = 0; y < height; y += step) {
     const isTopOrBot = y < borderPx || y >= height - borderPx;
@@ -400,10 +455,12 @@ export function cleanBotanicalScan(
         const nr = clamp01(SRGB_TO_LINEAR_LUT[data[cIdx]] / pr);
         const ng = clamp01(SRGB_TO_LINEAR_LUT[data[cIdx + 1]] / pg);
         const nb = clamp01(SRGB_TO_LINEAR_LUT[data[cIdx + 2]] / pb);
-        const [l, a, bLab] = linearRgbToLab(nr, ng, nb);
-        lBuf[pIdx] = l / 100;
-        aBuf[pIdx] = a / 100;
-        bBuf[pIdx] = bLab / 100;
+        const lfx = labF((0.4124564 * nr + 0.3575761 * ng + 0.1804375 * nb) / D65_X);
+        const lfy = labF((0.2126729 * nr + 0.7151522 * ng + 0.0721750 * nb) / D65_Y);
+        const lfz = labF((0.0193339 * nr + 0.1191920 * ng + 0.9503041 * nb) / D65_Z);
+        lBuf[pIdx] = (116 * lfy - 16) * 0.01;
+        aBuf[pIdx] = 5 * (lfx - lfy);
+        bBuf[pIdx] = 2 * (lfy - lfz);
       }
     }
   } else {
@@ -415,14 +472,20 @@ export function cleanBotanicalScan(
         bBuf[i] = 0;
         continue;
       }
-      const [l, a, bLab] = rgbBytesToLab(data[cIdx], data[cIdx + 1], data[cIdx + 2]);
-      lBuf[i] = l / 100;
-      aBuf[i] = a / 100;
-      bBuf[i] = bLab / 100;
+      const r = SRGB_TO_LINEAR_LUT[data[cIdx]];
+      const g = SRGB_TO_LINEAR_LUT[data[cIdx + 1]];
+      const b = SRGB_TO_LINEAR_LUT[data[cIdx + 2]];
+      const fx = labF((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / D65_X);
+      const fy = labF((0.2126729 * r + 0.7151522 * g + 0.0721750 * b) / D65_Y);
+      const fz = labF((0.0193339 * r + 0.1191920 * g + 0.0721750 * b) / D65_Z);
+      lBuf[i] = (116 * fy - 16) * 0.01;
+      aBuf[i] = 5 * (fx - fy);
+      bBuf[i] = 2 * (fy - fz);
     }
   }
 
-  // 1.2.1 Edge-Preserving CIELAB Bilateral Filter (sigma_s = 2.0)
+  // 1.2.1 Edge-Preserving CIELAB Separable 2-Pass Bilateral Filter (LUT accelerated)
+  cleanerScratch.ensure(totalPixels);
   const denoiseStrength = clamp01(params.denoiseStrength);
   let lNorm = lBuf;
   let aNorm = aBuf;
@@ -432,20 +495,23 @@ export function cleanBotanicalScan(
     lNorm = new Float32Array(totalPixels);
     aNorm = new Float32Array(totalPixels);
     bNorm = new Float32Array(totalPixels);
+    const tmpL = cleanerScratch.bilTmpL;
+    const tmpA = cleanerScratch.bilTmpA;
+    const tmpB = cleanerScratch.bilTmpB;
+
     const sigmaS = 2.0;
     const sigmaR = 0.03 + 0.08 * denoiseStrength;
     const inv2SigmaS2 = 1 / (2 * sigmaS * sigmaS);
-    const inv2SigmaR2 = 1 / (2 * sigmaR * sigmaR);
-    const radius = 2;
-
-    const spatialW = new Float32Array(25);
-    let swIdx = 0;
-    for (let dy = -radius; dy <= radius; dy++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        spatialW[swIdx++] = Math.exp(-(dx * dx + dy * dy) * inv2SigmaS2);
-      }
+    const rangeLut = ensureBilateralRangeLut(sigmaR);
+    const radius = params.quality === 'preview' ? 1 : 2;
+    const kLen = radius * 2 + 1;
+    const spatial1D = new Float32Array(kLen);
+    for (let d = -radius; d <= radius; d++) {
+      spatial1D[d + radius] = Math.exp(-(d * d) * inv2SigmaS2);
     }
+    const lutScale = BILATERAL_RANGE_LUT_SIZE / 0.25;
 
+    // Pass 1: Horizontal 5-tap bilateral (fast-skip pure flat white paper pixels)
     for (let y = 0; y < height; y++) {
       const rowOff = y * width;
       for (let x = 0; x < width; x++) {
@@ -453,27 +519,68 @@ export function cleanBotanicalScan(
         const lc = lBuf[cIdx];
         const ac = aBuf[cIdx];
         const bc = bBuf[cIdx];
+        if (lc > 0.96 && ac > -0.02 && ac < 0.02 && bc > -0.02 && bc < 0.02) {
+          tmpL[cIdx] = lc;
+          tmpA[cIdx] = ac;
+          tmpB[cIdx] = bc;
+          continue;
+        }
         let sumL = 0;
         let sumA = 0;
         let sumB = 0;
         let wSum = 0;
-        let wi = 0;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = x + dx < 0 ? 0 : x + dx >= width ? width - 1 : x + dx;
+          const nIdx = rowOff + nx;
+          const dl = lBuf[nIdx] - lc;
+          const da = aBuf[nIdx] - ac;
+          const db = bBuf[nIdx] - bc;
+          const d2 = dl * dl + da * da + db * db;
+          const rIdx = d2 >= 0.25 ? BILATERAL_RANGE_LUT_SIZE : ((d2 * lutScale) | 0);
+          const w = spatial1D[dx + radius] * rangeLut[rIdx];
+          sumL += lBuf[nIdx] * w;
+          sumA += aBuf[nIdx] * w;
+          sumB += bBuf[nIdx] * w;
+          wSum += w;
+        }
+        const invW = 1 / Math.max(1e-6, wSum);
+        tmpL[cIdx] = sumL * invW;
+        tmpA[cIdx] = sumA * invW;
+        tmpB[cIdx] = sumB * invW;
+      }
+    }
+
+    // Pass 2: Vertical 5-tap bilateral (fast-skip pure flat white paper pixels)
+    for (let y = 0; y < height; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const cIdx = rowOff + x;
+        const lc = tmpL[cIdx];
+        const ac = tmpA[cIdx];
+        const bc = tmpB[cIdx];
+        if (lc > 0.96 && ac > -0.02 && ac < 0.02 && bc > -0.02 && bc < 0.02) {
+          lNorm[cIdx] = lc;
+          aNorm[cIdx] = ac;
+          bNorm[cIdx] = bc;
+          continue;
+        }
+        let sumL = 0;
+        let sumA = 0;
+        let sumB = 0;
+        let wSum = 0;
         for (let dy = -radius; dy <= radius; dy++) {
           const ny = y + dy < 0 ? 0 : y + dy >= height ? height - 1 : y + dy;
-          const nRow = ny * width;
-          for (let dx = -radius; dx <= radius; dx++) {
-            const nx = x + dx < 0 ? 0 : x + dx >= width ? width - 1 : x + dx;
-            const nIdx = nRow + nx;
-            const dl = lBuf[nIdx] - lc;
-            const da = aBuf[nIdx] - ac;
-            const db = bBuf[nIdx] - bc;
-            const rangeDist2 = dl * dl + da * da + db * db;
-            const w = spatialW[wi++] * Math.exp(-rangeDist2 * inv2SigmaR2);
-            sumL += lBuf[nIdx] * w;
-            sumA += aBuf[nIdx] * w;
-            sumB += bBuf[nIdx] * w;
-            wSum += w;
-          }
+          const nIdx = ny * width + x;
+          const dl = tmpL[nIdx] - lc;
+          const da = tmpA[nIdx] - ac;
+          const db = tmpB[nIdx] - bc;
+          const d2 = dl * dl + da * da + db * db;
+          const rIdx = d2 >= 0.25 ? BILATERAL_RANGE_LUT_SIZE : ((d2 * lutScale) | 0);
+          const w = spatial1D[dy + radius] * rangeLut[rIdx];
+          sumL += tmpL[nIdx] * w;
+          sumA += tmpA[nIdx] * w;
+          sumB += tmpB[nIdx] * w;
+          wSum += w;
         }
         const invW = 1 / Math.max(1e-6, wSum);
         lNorm[cIdx] = sumL * invW;
@@ -486,7 +593,8 @@ export function cleanBotanicalScan(
   // 1.2.2 Chroma-Luminance Foreground Score & Foxing Suppression
   const foxing = clamp01(params.foxingRemoval);
   const foregroundScore = new Float32Array(totalPixels);
-  const cand = new Uint8Array(totalPixels);
+  const cand = cleanerScratch.cand;
+  cand.fill(0, 0, totalPixels);
   const wL = 1.0;
   const wC = 1.35;
   const tauPaper = 0.045 + 0.135 * foxing;
@@ -510,8 +618,9 @@ export function cleanBotanicalScan(
   }
 
   // 1.2.3 Iterative 8-Connected Component Labeling
-  const compIds = new Int32Array(totalPixels);
-  const queue = new Int32Array(totalPixels);
+  const compIds = cleanerScratch.compIds;
+  compIds.fill(0, 0, totalPixels);
+  const queue = cleanerScratch.queue;
   interface CompStats {
     id: number;
     area: number;
@@ -698,14 +807,15 @@ export function cleanBotanicalScan(
     const cIdx = i * 4;
     if (kept) {
       foregroundMask[i] = 255;
-      const [rB, gB, bB] = labToSrgbBytes(
-        lNorm[i] * 100,
-        aNorm[i] * 100,
-        bNorm[i] * 100,
-      );
-      cleanedRgba[cIdx] = rB;
-      cleanedRgba[cIdx + 1] = gB;
-      cleanedRgba[cIdx + 2] = bB;
+      const fy = (lNorm[i] * 100 + 16) / 116;
+      const fx = aNorm[i] * 0.2 + fy;
+      const fz = fy - bNorm[i] * 0.5;
+      const xr = labFInv(fx) * D65_X;
+      const yr = labFInv(fy) * D65_Y;
+      const zr = labFInv(fz) * D65_Z;
+      cleanedRgba[cIdx] = linearToSrgbByte(3.2404542 * xr - 1.5371385 * yr - 0.4985314 * zr);
+      cleanedRgba[cIdx + 1] = linearToSrgbByte(-0.9692660 * xr + 1.8760108 * yr + 0.0415560 * zr);
+      cleanedRgba[cIdx + 2] = linearToSrgbByte(0.0556434 * xr - 0.2040259 * yr + 1.0572252 * zr);
       cleanedRgba[cIdx + 3] = 255;
     } else {
       foregroundMask[i] = 0;

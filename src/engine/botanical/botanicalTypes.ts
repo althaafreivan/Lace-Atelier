@@ -16,6 +16,7 @@ export interface ScanCleanerParams {
   autoRemoveCaption: boolean;
   minSpeckleAreaRatio?: number; // default 0.0003 (0.03%)
   manualDeltaMask?: Int8Array; // 1 = force keep, -1 = force erase, 0 = auto
+  quality?: 'preview' | 'full';
 }
 
 export interface CleanedScanResult {
@@ -44,6 +45,8 @@ export interface BotanicalExtractOptions {
   transparentBg: boolean;
   opaquePaperBacking?: boolean;
   threadColor?: string;
+  /** 'preview' uses faster coarse contour simplification for interactive slider scrubs. */
+  quality?: 'preview' | 'full';
 }
 
 export interface BotanicalExtractResult {

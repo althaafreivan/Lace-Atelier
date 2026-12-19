@@ -20,6 +20,8 @@ export interface GroundNetOptions {
   tileHeight: number;
   cellScale: number;
   periodicY?: boolean;
+  /** When true, snaps hex column count to a multiple of 4 so half-drop +0.5W X shifts remain seamless. */
+  halfDropPeriodic?: boolean;
   yTopAt?: (x: number) => number;
   yBotAt?: (x: number) => number;
   clipPolygons?: Vec2[][];
@@ -356,6 +358,7 @@ export function generateGroundNet(opts: GroundNetOptions): GroundNetResult {
     tileWidth,
     tileHeight,
     periodicY = false,
+    halfDropPeriodic = false,
     yTopAt,
     yBotAt,
     clipPolygons,
@@ -548,8 +551,11 @@ export function generateGroundNet(opts: GroundNetOptions): GroundNetResult {
   } else {
     // 'hex-honeycomb' and 'point-de-paris': exact column-offset flat-top hex lattice
     // Choose EVEN cols so column parity matches seamlessly across x = 0 <-> x = tileWidth.
+    // When halfDropPeriodic is true, snap cols to a multiple of 4 so +0.5*W shifts preserve parity.
     const targetDx = s * 1.35;
-    const cols = 2 * Math.max(4, Math.round(tileWidth / (2 * targetDx)));
+    const cols = halfDropPeriodic
+      ? 4 * Math.max(2, Math.round(tileWidth / (4 * targetDx)))
+      : 2 * Math.max(4, Math.round(tileWidth / (2 * targetDx)));
     const dxCol = tileWidth / cols;
     const hexRadius = dxCol / 1.5;
     const dyRowTarget = hexRadius * Math.sqrt(3);

@@ -218,30 +218,24 @@ export class SemanticCompositor {
       };
 
       if (geo.layers && geo.layers.length > 0) {
-        const allSp = flattenEvaluatedSubPaths(geo);
-        let maxPad = sem.knockoutGapPx;
-        for (const sl of geo.layers) {
-          if (sl.strokeEnabled) {
-            maxPad = Math.max(
-              maxPad,
-              computeStyleStrokePad(
-                {
-                  strokeEnabled: sl.strokeEnabled,
-                  strokeAlign: sl.strokeAlign,
-                  doubleOutline: sl.doubleOutline,
-                  doubleOutlineGap: sl.doubleOutlineGap,
-                  doubleOutlineWidth: sl.doubleOutlineWidth,
-                },
-                sl.strokeWidth,
-              ) + (sl.knockoutGapPx ?? sem.knockoutGapPx),
-            );
-          }
-        }
-        const sharedMatrices = nodeMatricesForBox(computeEvaluatedBBox(allSp, maxPad));
-        if (sharedMatrices.length === 0) return;
-
         for (const subLayer of geo.layers) {
           if (subLayer.subPaths.length === 0) continue;
+          const subPad =
+            (subLayer.strokeEnabled
+              ? computeStyleStrokePad(
+                  {
+                    strokeEnabled: subLayer.strokeEnabled,
+                    strokeAlign: subLayer.strokeAlign,
+                    doubleOutline: subLayer.doubleOutline,
+                    doubleOutlineGap: subLayer.doubleOutlineGap,
+                    doubleOutlineWidth: subLayer.doubleOutlineWidth,
+                  },
+                  subLayer.strokeWidth,
+                )
+              : 0) + (subLayer.knockoutGapPx ?? sem.knockoutGapPx);
+          const subMatrices = nodeMatricesForBox(computeEvaluatedBBox(subLayer.subPaths, subPad));
+          if (subMatrices.length === 0) continue;
+
           const role: LayerRole = nodeIsHole
             ? 'hole'
             : subLayer.semanticRole ??
@@ -300,7 +294,7 @@ export class SemanticCompositor {
             },
             maskFillColor: maskColor,
             maskStrokeColor: maskColor,
-            matrices: sharedMatrices,
+            matrices: subMatrices,
           });
         }
         return;

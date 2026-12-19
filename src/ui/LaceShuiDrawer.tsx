@@ -1,17 +1,30 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Dices, Layers, Sparkles, Wand2, X } from 'lucide-react';
 import {
   resolvePatternDomain,
   type PatternDomain,
 } from '../engine/document/schema';
+import type { LaceShuiArchetypeId } from '../engine/procedural/laceShui/grammarTypes';
 import { generateLaceShuiLayers } from '../engine/procedural/laceShui/laceShuiEngine';
-import { LACE_SHUI_ARCHETYPES, normalizeArchetypeId } from '../engine/procedural/laceShui/presets';
+import {
+  LACE_SHUI_ARCHETYPES,
+  V7_PATTERN2D_PRESETS,
+  V7_TRIM1D_PRESETS,
+  normalizeArchetypeId,
+} from '../engine/procedural/laceShui/presets';
 import { useAppStore } from '../store/useAppStore';
 import { FillSlider, ScrubInput, SegmentedControl } from './primitives';
 
 const STUDIO_DOMAINS: ReadonlyArray<{ id: PatternDomain; label: string }> = [
-  { id: 'trim-1d', label: '1D Trim' },
-  { id: 'pattern-2d', label: '2D Pattern' },
+  { id: 'trim-1d', label: '1D Trim (5)' },
+  { id: 'pattern-2d', label: '2D Pattern (4)' },
+];
+
+type InsertMode = 'replace' | 'add-layer';
+
+const INSERT_MODE_OPTIONS: ReadonlyArray<{ id: InsertMode; label: string }> = [
+  { id: 'replace', label: 'Replace Canvas' },
+  { id: 'add-layer', label: 'Add as Layer' },
 ];
 
 export function LaceShuiDrawer() {
@@ -22,6 +35,8 @@ export function LaceShuiDrawer() {
   const patternDomainRaw = useAppStore((s) => s.doc.patternDomain);
   const symmetry = useAppStore((s) => s.doc.symmetry);
   const patternDomain = resolvePatternDomain({ patternDomain: patternDomainRaw, symmetry });
+
+  const [insertMode, setInsertMode] = useState<InsertMode>('replace');
 
   const beginHistoryScrub = useAppStore((s) => s.beginHistoryScrub);
   const commitHistoryScrub = useAppStore((s) => s.commitHistoryScrub);
@@ -41,12 +56,21 @@ export function LaceShuiDrawer() {
 
   if (!laceShuiOpen) return null;
 
+  const activePresets =
+    patternDomain === 'pattern-2d' ? V7_PATTERN2D_PRESETS : V7_TRIM1D_PRESETS;
+  const activeCanonical = normalizeArchetypeId(params.archetype);
+  const organicImperfectionPct = Math.round((params.organicImperfection ?? 0.45) * 100);
+  const fondMeshScale = params.fondMeshScale ?? 24;
+  const knockoutGapPx = params.knockoutGapPx ?? 1.5;
+  const flowAlignedHatch = params.flowAlignedHatch ?? true;
+  const openworkHoles = params.openworkHoles ?? true;
+
   return (
     <aside
       aria-label="Lace-Shui Procedural Studio"
       data-testid="lace-shui-dock"
       style={{
-        width: '260px',
+        width: '264px',
         backgroundColor: 'var(--bg-panel)',
         borderRight: '1px solid var(--border-subtle)',
         zIndex: 'var(--z-panels)',
@@ -64,7 +88,7 @@ export function LaceShuiDrawer() {
         <div className="flex items-center gap-1.5">
           <Sparkles size={13} strokeWidth={1.5} style={{ color: 'var(--accent)' }} />
           <h2 style={{ color: 'var(--text-primary)' }} className="text-[11px] font-medium">
-            Lace-Shui Studio
+            Artisan Lace Studio
           </h2>
         </div>
         <div className="flex items-center gap-2">
@@ -104,18 +128,30 @@ export function LaceShuiDrawer() {
           />
         </div>
 
+        <div data-testid="studio-insert-mode">
+          <SegmentedControl
+            ariaLabel="Preset Insert Mode"
+            options={INSERT_MODE_OPTIONS}
+            value={insertMode}
+            onChange={setInsertMode}
+            size="sm"
+            fullWidth
+          />
+        </div>
+
         <div className="flex flex-col gap-1">
           <span style={{ color: 'var(--text-secondary)' }} className="text-[11px] font-medium">
-            Archetype Presets
+            {patternDomain === 'pattern-2d' ? '2D All-Over Presets' : '1D Artisan Trim Presets'}
           </span>
           <div className="flex flex-col gap-1">
-            {LACE_SHUI_ARCHETYPES.map((preset) => {
-              const active = normalizeArchetypeId(params.archetype) === preset.id;
+            {activePresets.map((preset) => {
+              const active = activeCanonical === preset.id;
               return (
                 <button
                   key={preset.id}
                   type="button"
-                  onClick={() => selectLaceShuiArchetype(preset.id)}
+                  data-testid={`preset-card-${preset.id}`}
+                  onClick={() => selectLaceShuiArchetype(preset.id, insertMode)}
                   style={{
                     backgroundColor: active ? 'var(--accent-subtle)' : 'var(--bg-control)',
                     border: active
@@ -137,6 +173,42 @@ export function LaceShuiDrawer() {
             })}
           </div>
         </div>
+
+        {patternDomain === 'trim-1d' && (
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: 'var(--text-muted)' }} className="text-[10px]">
+              Legacy V4
+            </span>
+            <select
+              aria-label="Legacy V4 Presets"
+              value={
+                LACE_SHUI_ARCHETYPES.some((p) => p.id === activeCanonical)
+                  ? activeCanonical
+                  : ''
+              }
+              onChange={(e) => {
+                if (e.target.value) {
+                  selectLaceShuiArchetype(e.target.value as LaceShuiArchetypeId, insertMode);
+                }
+              }}
+              style={{
+                height: '22px',
+                backgroundColor: 'var(--bg-control)',
+                border: '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: 'var(--text-primary)',
+              }}
+              className="flex-1 px-1.5 text-[10px] outline-none focus:border-[var(--accent)]"
+            >
+              <option value="">Select legacy preset…</option>
+              {LACE_SHUI_ARCHETYPES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div
           style={{ borderTop: '1px solid var(--border-subtle)' }}
@@ -173,76 +245,77 @@ export function LaceShuiDrawer() {
             </button>
           </div>
 
-          {/* 2. Arch Count */}
+          {/* 2. Repeat / Scale */}
           <FillSlider
-            label="Arch Count"
+            label={patternDomain === 'pattern-2d' ? 'Repeat / Scale' : 'Repeat Count'}
             value={params.archCount}
-            min={1}
-            max={8}
+            min={patternDomain === 'pattern-2d' ? 1 : 2}
+            max={patternDomain === 'pattern-2d' ? 4 : 8}
             step={1}
-            defaultValue={4}
-            onScrubStart={() => beginHistoryScrub('Adjust Arch Count')}
+            defaultValue={patternDomain === 'pattern-2d' ? 2 : 3}
+            onScrubStart={() => beginHistoryScrub('Adjust Repeat Count')}
             onChange={(archCount) => updateLaceShuiParams({ archCount })}
             onScrubEnd={commitHistoryScrub}
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 3. Arch Pointiness (alpha) */}
+          {/* 3. Motif Density */}
           <FillSlider
-            label="Arch Pointiness (α)"
-            value={params.archPointiness}
-            min={0.45}
-            max={1.55}
-            step={0.05}
-            precision={2}
-            defaultValue={1.0}
-            onScrubStart={() => beginHistoryScrub('Adjust Arch Pointiness')}
-            onChange={(archPointiness) => updateLaceShuiParams({ archPointiness })}
-            onScrubEnd={commitHistoryScrub}
-            onScrubCancel={cancelHistoryScrub}
-          />
-
-          {/* 4. Floral Density */}
-          <FillSlider
-            label="Floral Density"
+            label="Motif Density"
             value={params.floralDensity}
             min={0.15}
             max={1.0}
             step={0.01}
-            defaultValue={0.72}
+            defaultValue={0.8}
             formatValue={(v) => `${Math.round(v * 100)}%`}
-            onScrubStart={() => beginHistoryScrub('Adjust Floral Density')}
+            onScrubStart={() => beginHistoryScrub('Adjust Motif Density')}
             onChange={(floralDensity) => updateLaceShuiParams({ floralDensity })}
             onScrubEnd={commitHistoryScrub}
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 5. Vine Complexity */}
+          {/* 4. Organic Imperfection (%) */}
           <FillSlider
-            label="Vine Complexity"
-            value={params.vineComplexity}
+            label="Organic Imperfection (%)"
+            value={organicImperfectionPct}
             min={0}
-            max={1}
-            step={0.01}
-            defaultValue={0.68}
-            formatValue={(v) => `${Math.round(v * 100)}%`}
-            onScrubStart={() => beginHistoryScrub('Adjust Vine Complexity')}
-            onChange={(vineComplexity) => updateLaceShuiParams({ vineComplexity })}
+            max={100}
+            step={1}
+            unit="%"
+            defaultValue={45}
+            onScrubStart={() => beginHistoryScrub('Adjust Organic Imperfection')}
+            onChange={(pct) => updateLaceShuiParams({ organicImperfection: pct / 100 })}
             onScrubEnd={commitHistoryScrub}
             onScrubCancel={cancelHistoryScrub}
           />
 
-          {/* 6. Bridge / Tulle Mix */}
+          {/* 5. Fond Mesh Scale */}
           <FillSlider
-            label="Bridge / Tulle Mix"
-            value={params.bridgeTulleMix}
+            label="Fond Mesh Scale"
+            value={fondMeshScale}
+            min={14}
+            max={48}
+            step={1}
+            unit="px"
+            defaultValue={24}
+            onScrubStart={() => beginHistoryScrub('Adjust Fond Mesh Scale')}
+            onChange={(val) => updateLaceShuiParams({ fondMeshScale: val })}
+            onScrubEnd={commitHistoryScrub}
+            onScrubCancel={cancelHistoryScrub}
+          />
+
+          {/* 6. Knockout Gap */}
+          <FillSlider
+            label="Knockout Gap"
+            value={knockoutGapPx}
             min={0}
-            max={1}
-            step={0.01}
-            defaultValue={0.62}
-            formatValue={(v) => (v <= 0.1 ? 'Guipure' : `${Math.round(v * 100)}%`)}
-            onScrubStart={() => beginHistoryScrub('Adjust Bridge / Tulle Mix')}
-            onChange={(bridgeTulleMix) => updateLaceShuiParams({ bridgeTulleMix })}
+            max={6}
+            step={0.5}
+            precision={1}
+            unit="px"
+            defaultValue={1.5}
+            onScrubStart={() => beginHistoryScrub('Adjust Knockout Gap')}
+            onChange={(val) => updateLaceShuiParams({ knockoutGapPx: val })}
             onScrubEnd={commitHistoryScrub}
             onScrubCancel={cancelHistoryScrub}
           />
@@ -262,6 +335,46 @@ export function LaceShuiDrawer() {
             onScrubEnd={commitHistoryScrub}
             onScrubCancel={cancelHistoryScrub}
           />
+
+          {/* 8. Feature Toggles */}
+          <div className="grid grid-cols-2 gap-1.5 pt-1">
+            <button
+              type="button"
+              data-testid="toggle-flow-hatch"
+              aria-pressed={flowAlignedHatch}
+              onClick={() => updateLaceShuiParams({ flowAlignedHatch: !flowAlignedHatch })}
+              style={{
+                height: '24px',
+                backgroundColor: flowAlignedHatch ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                border: flowAlignedHatch
+                  ? '1px solid var(--accent-border)'
+                  : '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: flowAlignedHatch ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium"
+            >
+              Flow-Aligned Hatch
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-openwork-holes"
+              aria-pressed={openworkHoles}
+              onClick={() => updateLaceShuiParams({ openworkHoles: !openworkHoles })}
+              style={{
+                height: '24px',
+                backgroundColor: openworkHoles ? 'var(--accent-subtle)' : 'var(--bg-control)',
+                border: openworkHoles
+                  ? '1px solid var(--accent-border)'
+                  : '1px solid var(--border-subtle)',
+                borderRadius: 'var(--radius-sm)',
+                color: openworkHoles ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+              className="ui-control ui-btn-press px-1.5 text-[10px] font-medium"
+            >
+              Openwork Holes
+            </button>
+          </div>
         </div>
 
         <div
@@ -288,6 +401,7 @@ export function LaceShuiDrawer() {
       >
         <button
           type="button"
+          data-testid="btn-bake-laceshui"
           onClick={bakeLaceShuiToLayers}
           style={{
             height: '28px',

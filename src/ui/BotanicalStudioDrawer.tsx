@@ -172,7 +172,8 @@ export function BotanicalStudioDrawer() {
       img: RawRgbaImage,
       ext: BotanicalExtractionParams,
       mask: Int8Array,
-    ) => {
+      quality: 'preview' | 'full' = 'preview',
+    ): Promise<BotanicalWorkerResponse | null> => {
       setIsProcessing(true);
       const outcome = await botanicalWorkerClient.runLatest({
         width: img.width,
@@ -180,17 +181,20 @@ export function BotanicalStudioDrawer() {
         rgbaData: img.data,
         extraction: ext,
         manualDeltaMask: mask,
+        quality,
       });
       if (!outcome.cancelled) {
         setWorkerResult(outcome.result);
         setIsProcessing(false);
+        return outcome.result;
       }
+      return null;
     },
     [],
   );
 
   useEffect(() => {
-    void runExtraction(sourceImage, extraction, deltaMask);
+    void runExtraction(sourceImage, extraction, deltaMask, 'preview');
   }, [sourceImage, extraction, deltaMask, runExtraction]);
 
   // Draw live preview onto canvas
@@ -235,14 +239,17 @@ export function BotanicalStudioDrawer() {
       }
     }
 
+    const rw = workerResult.width;
+    const rh = workerResult.height;
     const colorBytes = new Uint8ClampedArray(workerResult.colorBuffer.slice(0));
+    if (colorBytes.byteLength !== rw * rh * 4) return;
     const tmp = document.createElement('canvas');
-    tmp.width = w;
-    tmp.height = h;
+    tmp.width = rw;
+    tmp.height = rh;
     const tCtx = tmp.getContext('2d');
     if (tCtx) {
-      tCtx.putImageData(new ImageData(colorBytes, w, h), 0, 0);
-      ctx.drawImage(tmp, 0, 0);
+      tCtx.putImageData(new ImageData(colorBytes, rw, rh), 0, 0);
+      ctx.drawImage(tmp, 0, 0, w, h);
     }
   }, [sourceImage, workerResult, previewView, extraction.transparentBg, extraction.extractionMode]);
 
@@ -258,7 +265,7 @@ export function BotanicalStudioDrawer() {
 
   const handleFileUpload = async (file: File) => {
     if (!file.type.startsWith('image/')) return;
-    const { image, sourceDataUrl: url } = await decodeFileToRawRgba(file, 768);
+    const { image, sourceDataUrl: url } = await decodeFileToRawRgba(file, 2048);
     setSampleName(file.name.replace(/\.[^.]+$/, '') || 'Botanical Scan');
     setSourceImage(image);
     setSourceDataUrl(url);
@@ -293,29 +300,34 @@ export function BotanicalStudioDrawer() {
     setDeltaMask(nextMask);
   };
 
-  const buildExtractResult = (): BotanicalExtractResult | null => {
-    if (!workerResult) return null;
-    return {
-      width: workerResult.width,
-      height: workerResult.height,
-      extractionMode: extraction.extractionMode,
-      colorRgba: new Uint8ClampedArray(workerResult.colorBuffer),
-      elevationBuffer: new Uint8Array(workerResult.elevationBuffer),
-      inkDensity: new Float32Array(workerResult.width * workerResult.height),
-      silhouetteMask: new Uint8Array(workerResult.silhouetteMaskBuffer),
-      silhouettePolygons: workerResult.silhouettePolygons,
-      vectorLayers: workerResult.vectorLayers,
-      svgMarkup: workerResult.svgMarkup,
-    };
+  const ensureFullResult = async (): Promise<BotanicalWorkerResponse | null> => {
+    if (workerResult && workerResult.quality === 'full' && workerResult.width === sourceImage.width) {
+      return workerResult;
+    }
+    return runExtraction(sourceImage, extraction, deltaMask, 'full');
   };
 
-  const handleExportPng = () => {
-    if (!workerResult || workerResult.colorBuffer.byteLength === 0) return;
+  const buildExtractResult = (res: BotanicalWorkerResponse): BotanicalExtractResult => ({
+    width: res.width,
+    height: res.height,
+    extractionMode: extraction.extractionMode,
+    colorRgba: new Uint8ClampedArray(res.colorBuffer),
+    elevationBuffer: new Uint8Array(res.elevationBuffer),
+    inkDensity: new Float32Array(res.width * res.height),
+    silhouetteMask: new Uint8Array(res.silhouetteMaskBuffer),
+    silhouettePolygons: res.silhouettePolygons,
+    vectorLayers: res.vectorLayers,
+    svgMarkup: res.svgMarkup,
+  });
+
+  const handleExportPng = async () => {
+    const full = await ensureFullResult();
+    if (!full || full.colorBuffer.byteLength === 0) return;
     const bytes = encodeEngravePng(
       {
-        width: workerResult.width,
-        height: workerResult.height,
-        data: new Uint8ClampedArray(workerResult.colorBuffer),
+        width: full.width,
+        height: full.height,
+        data: new Uint8ClampedArray(full.colorBuffer),
       },
       8,
     );
@@ -327,17 +339,19 @@ export function BotanicalStudioDrawer() {
     );
   };
 
-  const handleExportSvg = () => {
-    if (!workerResult || !workerResult.svgMarkup) return;
+  const handleExportSvg = async () => {
+    const full = await ensureFullResult();
+    if (!full || !full.svgMarkup) return;
     triggerDownload(
-      new Blob([workerResult.svgMarkup], { type: 'image/svg+xml' }),
+      new Blob([full.svgMarkup], { type: 'image/svg+xml' }),
       `${sampleName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-engrave.svg`,
     );
   };
 
-  const handleApplyToCanvas = (bakeEditable: boolean) => {
-    const res = buildExtractResult();
-    if (!res) return;
+  const handleApplyToCanvas = async (bakeEditable: boolean) => {
+    const full = await ensureFullResult();
+    if (!full) return;
+    const res = buildExtractResult(full);
 
     if (laceParams.architecture === 'none') {
       const colorUrl = rgbaToDataUrl(res.width, res.height, res.colorRgba);

@@ -8,6 +8,18 @@ import type {
 } from '../../document/schema';
 
 export type LaceShuiArchetypeId =
+  // V7 Dual-Domain 1D Trim Presets (trim1d/)
+  | 'trim-spoked-wheel'
+  | 'trim-scalloped-shell'
+  | 'trim-double-rail-vine'
+  | 'trim-venetian-scroll'
+  | 'trim-raschel-lotus'
+  // V7 Dual-Domain 2D Pattern Presets (pattern2d/)
+  | 'pat2d-chantilly-ogee'
+  | 'pat2d-guipure-lotus'
+  | 'pat2d-baroque-damask'
+  | 'pat2d-swiss-eyelet'
+  // Legacy V4 Presets
   | 'raschel-floral-lotus'
   | 'chantilly-sheer-blossom'
   | 'venise-guipure-relief'
@@ -35,6 +47,16 @@ export interface LaceShuiParams {
   bridgeTulleMix: number;
   /** Base thread weight multiplier (0.5 .. 1.8) */
   threadWeight: number;
+  /** V7 artisan perturbation strength (0..1, default 0.45) */
+  organicImperfection?: number;
+  /** V7 canonical ground net cell scale in px (14..48, default 24) */
+  fondMeshScale?: number;
+  /** V7 auto-knockout clearance gap in px (0..6, default 1.5) */
+  knockoutGapPx?: number;
+  /** V7 toggle flow-aligned curvilinear hatching (default true) */
+  flowAlignedHatch?: boolean;
+  /** V7 toggle openwork eyelet/vein hole cutouts (default true) */
+  openworkHoles?: boolean;
 }
 
 export interface ArchetypePreset {

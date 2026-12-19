@@ -52,37 +52,82 @@ function bilinearSample(
   );
 }
 
-function buildGaussianKernel1D(sigma: number): Float32Array {
-  const radius = Math.max(1, Math.ceil(sigma * 2.5));
-  const len = radius * 2 + 1;
-  const k = new Float32Array(len);
-  const inv2s2 = 1 / (2 * sigma * sigma);
-  let sum = 0;
-  for (let i = -radius; i <= radius; i++) {
-    const w = Math.exp(-(i * i) * inv2s2);
-    k[i + radius] = w;
-    sum += w;
+// Precomputed 5-tap binomial Gaussian kernel replaces runtime buildGaussianKernel1D
+
+// Reusable typed-array scratch pool avoiding per-frame allocations on 2048x2048 images
+const extractorScratch = {
+  capacity: 0,
+  jxx: new Float32Array(0),
+  jxy: new Float32Array(0),
+  jyy: new Float32Array(0),
+  sxx: new Float32Array(0),
+  sxy: new Float32Array(0),
+  syy: new Float32Array(0),
+  convTmp: new Float32Array(0),
+  tx: new Float32Array(0),
+  ty: new Float32Array(0),
+  lic: new Float32Array(0),
+  xdog: new Float32Array(0),
+  dilTmp: new Uint8Array(0),
+  dil: new Uint8Array(0),
+  erTmp: new Uint8Array(0),
+  closed: new Uint8Array(0),
+  exterior: new Uint8Array(0),
+  bfsQueue: new Int32Array(0),
+  ensure(size: number) {
+    if (size <= this.capacity) return;
+    this.capacity = size;
+    this.jxx = new Float32Array(size);
+    this.jxy = new Float32Array(size);
+    this.jyy = new Float32Array(size);
+    this.sxx = new Float32Array(size);
+    this.sxy = new Float32Array(size);
+    this.syy = new Float32Array(size);
+    this.convTmp = new Float32Array(size);
+    this.tx = new Float32Array(size);
+    this.ty = new Float32Array(size);
+    this.lic = new Float32Array(size);
+    this.xdog = new Float32Array(size);
+    this.dilTmp = new Uint8Array(size);
+    this.dil = new Uint8Array(size);
+    this.erTmp = new Uint8Array(size);
+    this.closed = new Uint8Array(size);
+    this.exterior = new Uint8Array(size);
+    this.bfsQueue = new Int32Array(size);
+  },
+};
+
+const GAMMA_LUT_SIZE = 1023;
+const GAMMA_LUT = new Float32Array(GAMMA_LUT_SIZE + 1);
+let cachedGammaValue = -1;
+
+function ensureGammaLut(gamma: number): Float32Array {
+  if (Math.abs(cachedGammaValue - gamma) < 1e-6) return GAMMA_LUT;
+  cachedGammaValue = gamma;
+  for (let i = 0; i <= GAMMA_LUT_SIZE; i++) {
+    GAMMA_LUT[i] = Math.pow(i / GAMMA_LUT_SIZE, gamma);
   }
-  for (let i = 0; i < len; i++) k[i] /= sum;
-  return k;
+  return GAMMA_LUT;
 }
 
-function convolveSeparable(
+function convolveSeparableInto(
   src: Float32Array,
+  tmp: Float32Array,
+  dst: Float32Array,
   width: number,
   height: number,
   kernel: Float32Array,
-): Float32Array {
+): void {
   const radius = (kernel.length - 1) >> 1;
-  const tmp = new Float32Array(width * height);
-  const dst = new Float32Array(width * height);
+  const wMax = width - 1;
+  const hMax = height - 1;
 
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       let acc = 0;
       for (let k = -radius; k <= radius; k++) {
-        const nx = clamp(x + k, 0, width - 1);
+        const nx = x + k < 0 ? 0 : x + k > wMax ? wMax : x + k;
         acc += src[row + nx] * kernel[k + radius];
       }
       tmp[row + x] = acc;
@@ -94,40 +139,47 @@ function convolveSeparable(
     for (let x = 0; x < width; x++) {
       let acc = 0;
       for (let k = -radius; k <= radius; k++) {
-        const ny = clamp(y + k, 0, height - 1);
+        const ny = y + k < 0 ? 0 : y + k > hMax ? hMax : y + k;
         acc += tmp[ny * width + x] * kernel[k + radius];
       }
       dst[row + x] = acc;
     }
   }
-  return dst;
 }
 
 // ============================================================================
-// Structure Tensor & Tangent Flow Field
+// Structure Tensor & Tangent Flow Field (Zero-Allocation Scratch Pool)
 // ============================================================================
 
-interface FlowFieldResult {
-  tx: Float32Array;
-  ty: Float32Array;
-  coherence: Float32Array;
-}
+const TENSOR_KERNEL = new Float32Array([1 / 16, 4 / 16, 6 / 16, 4 / 16, 1 / 16]);
 
-function computeStructureTensorFlow(
+function computeStructureTensorFlowInto(
   lNorm: Float32Array,
   width: number,
   height: number,
-): FlowFieldResult {
+): { tx: Float32Array; ty: Float32Array } {
   const n = width * height;
-  const jxx = new Float32Array(n);
-  const jxy = new Float32Array(n);
-  const jyy = new Float32Array(n);
+  const { jxx, jxy, jyy, sxx, sxy, syy, convTmp, tx, ty } = extractorScratch;
+  jxx.fill(0, 0, n);
+  jxy.fill(0, 0, n);
+  jyy.fill(0, 0, n);
 
   for (let y = 1; y < height - 1; y++) {
     const r0 = (y - 1) * width;
     const r1 = y * width;
     const r2 = (y + 1) * width;
     for (let x = 1; x < width - 1; x++) {
+      const idx = r1 + x;
+      const c = lNorm[idx];
+      if (
+        c > 0.999 &&
+        lNorm[idx - 1] > 0.999 &&
+        lNorm[idx + 1] > 0.999 &&
+        lNorm[r0 + x] > 0.999 &&
+        lNorm[r2 + x] > 0.999
+      ) {
+        continue;
+      }
       const ix =
         -lNorm[r0 + x - 1] +
         lNorm[r0 + x + 1] -
@@ -142,37 +194,32 @@ function computeStructureTensorFlow(
         lNorm[r2 + x - 1] +
         2 * lNorm[r2 + x] +
         lNorm[r2 + x + 1];
-      const idx = r1 + x;
       jxx[idx] = ix * ix;
       jxy[idx] = ix * iy;
       jyy[idx] = iy * iy;
     }
   }
 
-  const kernel = buildGaussianKernel1D(2.5);
-  const sxx = convolveSeparable(jxx, width, height, kernel);
-  const sxy = convolveSeparable(jxy, width, height, kernel);
-  const syy = convolveSeparable(jyy, width, height, kernel);
-
-  const tx = new Float32Array(n);
-  const ty = new Float32Array(n);
-  const coherence = new Float32Array(n);
+  convolveSeparableInto(jxx, convTmp, sxx, width, height, TENSOR_KERNEL);
+  convolveSeparableInto(jxy, convTmp, sxy, width, height, TENSOR_KERNEL);
+  convolveSeparableInto(jyy, convTmp, syy, width, height, TENSOR_KERNEL);
 
   for (let i = 0; i < n; i++) {
     const a = sxx[i];
-    const b = sxy[i];
     const c = syy[i];
+    if (a + c < 1e-8) {
+      tx[i] = 1;
+      ty[i] = 0;
+      continue;
+    }
+    const b = sxy[i];
     const diff = a - c;
     const disc = Math.sqrt(diff * diff + 4 * b * b);
-    const trace = a + c;
-    coherence[i] = trace > 1e-6 ? clamp(disc / (trace + 1e-6), 0, 1) : 0;
 
-    // Minor eigenvector (tangent along ridges/veins)
     if (disc < 1e-7) {
       tx[i] = 1;
       ty[i] = 0;
     } else {
-      // Major eigenvector is (2*b, disc - diff) or (diff + disc, 2*b)
       let gx: number;
       let gy: number;
       if (diff >= 0) {
@@ -183,17 +230,16 @@ function computeStructureTensorFlow(
         gy = disc - diff;
       }
       const gLen = Math.hypot(gx, gy) || 1;
-      // Rotate 90 deg for tangent
       tx[i] = -gy / gLen;
       ty[i] = gx / gLen;
     }
   }
 
-  return { tx, ty, coherence };
+  return { tx, ty };
 }
 
 // ============================================================================
-// Morphological Closing & Interior Hole Fill for Outer Knockout Silhouette
+// Morphological Closing & Interior Hole Fill (O(1) Rolling Window Counts)
 // ============================================================================
 
 function computeClosedOuterSilhouette(
@@ -204,85 +250,76 @@ function computeClosedOuterSilhouette(
 ): Uint8Array {
   const n = width * height;
   const r = Math.max(2, Math.min(6, Math.round(radius)));
-  const dil = new Uint8Array(n);
-  const closed = new Uint8Array(n);
+  const { dilTmp, dil, erTmp, closed, exterior, bfsQueue } = extractorScratch;
 
-  // Separable-style box-circle dilation
-  const tmpDil = new Uint8Array(n);
+  // Separable dilation with O(1) horizontal & vertical rolling sums
   for (let y = 0; y < height; y++) {
     const row = y * width;
+    let count = 0;
+    for (let x = 0; x <= Math.min(width - 1, r); x++) {
+      if (fgMask[row + x] > 0) count++;
+    }
     for (let x = 0; x < width; x++) {
-      let on = 0;
-      const x0 = Math.max(0, x - r);
-      const x1 = Math.min(width - 1, x + r);
-      for (let xx = x0; xx <= x1; xx++) {
-        if (fgMask[row + xx] > 0) {
-          on = 255;
-          break;
-        }
-      }
-      tmpDil[row + x] = on;
+      dilTmp[row + x] = count > 0 ? 255 : 0;
+      const outX = x - r;
+      if (outX >= 0 && fgMask[row + outX] > 0) count--;
+      const inX = x + r + 1;
+      if (inX < width && fgMask[row + inX] > 0) count++;
     }
   }
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    const y0 = Math.max(0, y - r);
-    const y1 = Math.min(height - 1, y + r);
-    for (let x = 0; x < width; x++) {
-      let on = 0;
-      for (let yy = y0; yy <= y1; yy++) {
-        if (tmpDil[yy * width + x] > 0) {
-          on = 255;
-          break;
-        }
-      }
-      dil[row + x] = on;
+  for (let x = 0; x < width; x++) {
+    let count = 0;
+    for (let y = 0; y <= Math.min(height - 1, r); y++) {
+      if (dilTmp[y * width + x] > 0) count++;
+    }
+    for (let y = 0; y < height; y++) {
+      dil[y * width + x] = count > 0 ? 255 : 0;
+      const outY = y - r;
+      if (outY >= 0 && dilTmp[outY * width + x] > 0) count--;
+      const inY = y + r + 1;
+      if (inY < height && dilTmp[inY * width + x] > 0) count++;
     }
   }
 
-  // Erosion back to true outer boundary
-  const tmpEr = new Uint8Array(n);
+  // Separable erosion with O(1) rolling zero counts
   for (let y = 0; y < height; y++) {
     const row = y * width;
+    let zeros = 0;
+    for (let x = 0; x <= Math.min(width - 1, r); x++) {
+      if (dil[row + x] === 0) zeros++;
+    }
     for (let x = 0; x < width; x++) {
-      let allOn = 255;
-      const x0 = Math.max(0, x - r);
-      const x1 = Math.min(width - 1, x + r);
-      for (let xx = x0; xx <= x1; xx++) {
-        if (dil[row + xx] === 0) {
-          allOn = 0;
-          break;
-        }
-      }
-      tmpEr[row + x] = allOn;
+      erTmp[row + x] = zeros === 0 ? 255 : 0;
+      const outX = x - r;
+      if (outX >= 0 && dil[row + outX] === 0) zeros--;
+      const inX = x + r + 1;
+      if (inX < width && dil[row + inX] === 0) zeros++;
     }
   }
-  for (let y = 0; y < height; y++) {
-    const row = y * width;
-    const y0 = Math.max(0, y - r);
-    const y1 = Math.min(height - 1, y + r);
-    for (let x = 0; x < width; x++) {
-      let allOn = 255;
-      for (let yy = y0; yy <= y1; yy++) {
-        if (tmpEr[yy * width + x] === 0) {
-          allOn = 0;
-          break;
-        }
-      }
-      closed[row + x] = allOn || fgMask[row + x];
+  for (let x = 0; x < width; x++) {
+    let zeros = 0;
+    for (let y = 0; y <= Math.min(height - 1, r); y++) {
+      if (erTmp[y * width + x] === 0) zeros++;
+    }
+    for (let y = 0; y < height; y++) {
+      const idx = y * width + x;
+      closed[idx] = zeros === 0 || fgMask[idx] > 0 ? 255 : 0;
+      const outY = y - r;
+      if (outY >= 0 && erTmp[outY * width + x] === 0) zeros--;
+      const inY = y + r + 1;
+      if (inY < height && erTmp[inY * width + x] === 0) zeros++;
     }
   }
 
   // Flood-fill exterior 0s from image edges to fill interior holes cleanly
-  const exterior = new Uint8Array(n);
-  const queue = new Int32Array(n);
+  exterior.fill(0, 0, n);
   let qHead = 0;
   let qTail = 0;
 
   const tryPush = (idx: number) => {
     if (closed[idx] === 0 && exterior[idx] === 0) {
       exterior[idx] = 1;
-      queue[qTail++] = idx;
+      bfsQueue[qTail++] = idx;
     }
   };
 
@@ -296,7 +333,7 @@ function computeClosedOuterSilhouette(
   }
 
   while (qHead < qTail) {
-    const p = queue[qHead++];
+    const p = bfsQueue[qHead++];
     const px = p % width;
     const py = (p - px) / width;
     if (px > 0) tryPush(p - 1);
@@ -432,24 +469,47 @@ export function extractBotanicalMotif(
 ): BotanicalExtractResult {
   const { width, height, lNorm, foregroundMask } = cleaned;
   const totalPixels = width * height;
+  const isPreview = options.quality === 'preview';
+  extractorScratch.ensure(totalPixels);
 
   // 2.1.1 Structure Tensor & Tangent Flow Field
-  const { tx, ty } = computeStructureTensorFlow(lNorm, width, height);
+  const { tx, ty } = computeStructureTensorFlowInto(lNorm, width, height);
 
-  // 2.1.2 Flow-Guided XDoG (LIC along tangent flow + orthogonal DoG)
-  const lic = new Float32Array(totalPixels);
+  // 2.1.2 Flow-Guided XDoG (LIC along tangent flow + orthogonal DoG, inlined bilinear sampling)
+  const lic = extractorScratch.lic;
+  const wMax = width - 1;
+  const hMax = height - 1;
+  const flowRad = isPreview ? 2 : 3;
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const idx = row + x;
+      if (foregroundMask[idx] === 0) {
+        lic[idx] = lNorm[idx];
+        continue;
+      }
       const vx = tx[idx];
       const vy = ty[idx];
       let sum = lNorm[idx] * 2;
       let wSum = 2;
-      for (let s = -3; s <= 3; s++) {
+      for (let s = -flowRad; s <= flowRad; s++) {
         if (s === 0) continue;
-        const w = 1 - Math.abs(s) / 4;
-        sum += bilinearSample(lNorm, width, height, x + vx * s, y + vy * s) * w;
+        const w = 1 - Math.abs(s) * 0.25;
+        let sx = x + vx * s;
+        let sy = y + vy * s;
+        if (sx < 0) sx = 0; else if (sx > wMax) sx = wMax;
+        if (sy < 0) sy = 0; else if (sy > hMax) sy = hMax;
+        const x0 = sx | 0;
+        const y0 = sy | 0;
+        const x1 = x0 < wMax ? x0 + 1 : wMax;
+        const y1 = y0 < hMax ? y0 + 1 : hMax;
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const r0 = y0 * width;
+        const r1 = y1 * width;
+        const top = lNorm[r0 + x0] + (lNorm[r0 + x1] - lNorm[r0 + x0]) * fx;
+        const bot = lNorm[r1 + x0] + (lNorm[r1 + x1] - lNorm[r1 + x0]) * fx;
+        sum += (top + (bot - top) * fy) * w;
         wSum += w;
       }
       lic[idx] = sum / wSum;
@@ -463,29 +523,46 @@ export function extractBotanicalMotif(
   const g2 = new Float32Array(7);
   let s1 = 0;
   let s2 = 0;
-  for (let i = -3; i <= 3; i++) {
+  for (let i = -flowRad; i <= flowRad; i++) {
     g1[i + 3] = Math.exp(-(i * i) / (2 * sigma * sigma));
     g2[i + 3] = Math.exp(-(i * i) / (2 * kSigma * kSigma));
     s1 += g1[i + 3];
     s2 += g2[i + 3];
   }
-  for (let i = 0; i < 7; i++) {
-    g1[i] /= s1;
-    g2[i] /= s2;
+  for (let i = -flowRad; i <= flowRad; i++) {
+    g1[i + 3] /= s1;
+    g2[i + 3] /= s2;
   }
 
-  const xdog = new Float32Array(totalPixels);
+  const xdog = extractorScratch.xdog;
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
       const idx = row + x;
-      // Orthogonal normal n = (-ty, tx)
+      if (foregroundMask[idx] === 0) {
+        xdog[idx] = 1;
+        continue;
+      }
       const nx = -ty[idx];
       const ny = tx[idx];
       let v1 = 0;
       let v2 = 0;
-      for (let k = -3; k <= 3; k++) {
-        const sample = bilinearSample(lic, width, height, x + nx * k, y + ny * k);
+      for (let k = -flowRad; k <= flowRad; k++) {
+        let sx = x + nx * k;
+        let sy = y + ny * k;
+        if (sx < 0) sx = 0; else if (sx > wMax) sx = wMax;
+        if (sy < 0) sy = 0; else if (sy > hMax) sy = hMax;
+        const x0 = sx | 0;
+        const y0 = sy | 0;
+        const x1 = x0 < wMax ? x0 + 1 : wMax;
+        const y1 = y0 < hMax ? y0 + 1 : hMax;
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const r0 = y0 * width;
+        const r1 = y1 * width;
+        const top = lic[r0 + x0] + (lic[r0 + x1] - lic[r0 + x0]) * fx;
+        const bot = lic[r1 + x0] + (lic[r1 + x1] - lic[r1 + x0]) * fx;
+        const sample = top + (bot - top) * fy;
         v1 += sample * g1[k + 3];
         v2 += sample * g2[k + 3];
       }
@@ -493,9 +570,10 @@ export function extractBotanicalMotif(
     }
   }
 
-  // 2.1.3 Inkwash Shadow Core & Tonal Curve -> inkDensity [0..1]
+  // 2.1.3 Inkwash Shadow Core & Tonal Curve -> inkDensity [0..1] (LUT accelerated)
   const inkDensity = new Float32Array(totalPixels);
   const gammaInk = clamp(options.inkwashDepth, 0.3, 2.5);
+  const gammaLut = ensureGammaLut(gammaInk);
   const thresh = clamp(options.inkThreshold, 0.05, 0.95);
   const tauLow = Math.max(0.02, thresh - 0.16);
   const tauHigh = Math.min(0.99, thresh + 0.16);
@@ -505,24 +583,25 @@ export function extractBotanicalMotif(
       inkDensity[i] = 0;
       continue;
     }
-    const tonal = Math.pow(clamp(lNorm[i], 0, 1), gammaInk);
+    const lv = lNorm[i];
+    const gIdx = lv <= 0 ? 0 : lv >= 1 ? GAMMA_LUT_SIZE : ((lv * GAMMA_LUT_SIZE + 0.5) | 0);
+    const tonal = gammaLut[gIdx];
     const eClamped = clamp(xdog[i], 0, 1);
     const lMod = clamp(tonal * (0.45 + 0.55 * eClamped), 0, 1);
     const ink = 1 - smoothstep(tauLow, tauHigh, lMod);
-    // Keep crisp edge strokes from strong negative XDoG edges
     const edgeBoost = xdog[i] < 0.72 ? clamp((0.72 - xdog[i]) * 1.4, 0, 1) : 0;
     inkDensity[i] = clamp(Math.max(ink, edgeBoost * 0.85), 0, 1);
   }
 
-  // Closed outer silhouette (shared by Mode A knockout & Mode B)
+  // Closed outer silhouette (shared by Mode A knockout & Mode B; skip during engrave-bw preview proxy)
   const closingR = clamp(Math.round(options.cordonnetWidthPx + 2), 3, 6);
-  const silhouetteMask = computeClosedOuterSilhouette(
-    foregroundMask,
-    width,
-    height,
-    closingR,
-  );
-  const rawSilhouetteLoops = traceIsoContours(silhouetteMask, width, height, 128);
+  const silhouetteMask =
+    isPreview && options.extractionMode === 'engrave-bw'
+      ? new Uint8Array(totalPixels)
+      : computeClosedOuterSilhouette(foregroundMask, width, height, closingR);
+  const rawSilhouetteLoops = isPreview
+    ? []
+    : traceIsoContours(silhouetteMask, width, height, 128);
   const silhouettePolygons: Vec2[][] = [];
   const silhouetteSubPaths: SubPathData[] = [];
 
@@ -556,8 +635,8 @@ export function extractBotanicalMotif(
       }
     }
 
-    // Vectorize crisp dark ink regions (Marching Squares + RDP + Cubic Bezier)
-    const inkLoops = traceIsoContours(inkDensity, width, height, 0.42);
+    // Vectorize crisp dark ink regions (skip during interactive preview proxy for < 40 ms scrubs)
+    const inkLoops = isPreview ? [] : traceIsoContours(inkDensity, width, height, 0.42);
     const inkSubPaths: SubPathData[] = [];
     for (const loop of inkLoops) {
       const simp = simplifyClosedPolygonRDP(loop, 1.1);

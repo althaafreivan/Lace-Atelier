@@ -15,6 +15,8 @@ import { generateBotanicalLayer } from './botanicalGen';
 import { generateBridgeLayer, type BridgeEndpointSample } from './bridgeGen';
 import { generateMeshPicotLayers } from './meshPicotGen';
 import { getArchetypePreset } from './presets';
+import { generateTrim1DLayers, isTrim1DPresetId } from '../trim1d';
+import { generatePattern2DLayers, isPattern2DPresetId } from '../pattern2d';
 
 const CACHE_LIMIT = 24;
 const layerSetCache = new Map<string, GeneratedLayerSet>();
@@ -29,6 +31,11 @@ function cacheKey(params: LaceShuiParams, tileWidth: number, tileHeight: number)
     params.vineComplexity.toFixed(3),
     params.bridgeTulleMix.toFixed(3),
     params.threadWeight.toFixed(3),
+    (params.organicImperfection ?? 0.45).toFixed(3),
+    (params.fondMeshScale ?? 24).toFixed(1),
+    (params.knockoutGapPx ?? 1.5).toFixed(2),
+    params.flowAlignedHatch ?? true ? 1 : 0,
+    params.openworkHoles ?? true ? 1 : 0,
     tileWidth,
     tileHeight,
   ].join('|');
@@ -36,7 +43,7 @@ function cacheKey(params: LaceShuiParams, tileWidth: number, tileHeight: number)
 
 /**
  * Master Lace-Shui procedural composition pipeline:
- * Generates deterministic L1..L5 sub-layers cleanly bounded within P_silhouette.
+ * Dispatches V7 1D (`trim1d/`), V7 2D (`pattern2d/`), or legacy V4 L1..L5 sub-layers.
  * Memoized by canonical parameters for real-time interactive sliders and live scrubbing.
  */
 export function generateLaceShuiLayers(
@@ -47,6 +54,26 @@ export function generateLaceShuiLayers(
   const key = cacheKey(params, tileWidth, tileHeight);
   const hit = layerSetCache.get(key);
   if (hit) return hit;
+
+  if (isTrim1DPresetId(params.archetype)) {
+    const result = generateTrim1DLayers(params, tileWidth, tileHeight);
+    if (layerSetCache.size >= CACHE_LIMIT) {
+      const oldest = layerSetCache.keys().next().value;
+      if (oldest !== undefined) layerSetCache.delete(oldest);
+    }
+    layerSetCache.set(key, result);
+    return result;
+  }
+
+  if (isPattern2DPresetId(params.archetype)) {
+    const result = generatePattern2DLayers(params, tileWidth, tileHeight);
+    if (layerSetCache.size >= CACHE_LIMIT) {
+      const oldest = layerSetCache.keys().next().value;
+      if (oldest !== undefined) layerSetCache.delete(oldest);
+    }
+    layerSetCache.set(key, result);
+    return result;
+  }
 
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const rng = createPRNG(params.seed);
@@ -237,10 +264,11 @@ export function bakeLaceShuiToGroup(
 
     // Emit individual PathNodes for scrolls, primary botanical petals/leaves, and subtract eyelets
     // so users can select and edit single petals, curls, or holes directly with Select / Node Edit.
+    // Always split legacy V4 `L3a` primary petals; cap dense V7 scroll/hole layers to keep the Layer Panel responsive.
     const splitPerMotif =
-      sub.role === 'scrolls' ||
       sub.name.startsWith('L3a') ||
-      sub.booleanOp === 'subtract';
+      (sub.subPaths.length <= 36 &&
+        (sub.role === 'scrolls' || sub.booleanOp === 'subtract'));
 
     if (splitPerMotif) {
       const baseLabel =

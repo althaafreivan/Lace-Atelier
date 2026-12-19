@@ -445,7 +445,7 @@ export function generateCurvilinearHatch(
   }
 
   const rawSpine = spine.length >= 2 ? spine : derivePrincipalSpine(cleanContour);
-  const steps = Math.max(10, options.stepsPerCurve ?? 18);
+  const steps = Math.max(6, options.stepsPerCurve ?? 7);
   const { points, tangents, normals, totalLength } = resamplePolylineUniform(rawSpine, steps);
   if (points.length < 2 || totalLength < 1e-4) {
     return { subPaths: [], insetPolygons, clippedPolylines: [] };

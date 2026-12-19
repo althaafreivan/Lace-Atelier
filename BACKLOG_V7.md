@@ -93,8 +93,19 @@ Baseline commit: `a0857c4` (24 test files / 94 tests passing)
 
 ## FASE 4: Full Dual-Domain Procedural Suite & V6 Upgrade
 
-- [ ] **4.1** 1D Procedural Engine v2 (`src/engine/procedural/trim1d/`): 5 arsitektur struktural berbeda.
-- [ ] **4.2** 2D Procedural Engine (`src/engine/procedural/pattern2d/`): 4 preset seamless 4-arah.
-- [ ] **4.3** Unified Studio UI (`LaceShuiDrawer.tsx`) tersinkronisasi dengan `patternDomain`.
-- [ ] **4.4** V6 Botanical Studio: proxy preview `<= 640px` (`< 40 ms`), optimasi full-res `2048px` (`< 250 ms`), dan komposisi 3-skala (`B-11`).
-- [ ] **4.5** Unit tests `artisanPrimitives.test.ts`, `v7PresetsAndBudget.test.ts`, & Live Playwright Hardening Audit.
+- [x] **4.1** 1D Procedural Engine v2 (`src/engine/procedural/trim1d/`): 5 arsitektur struktural berbeda (`Spoked Wheel Medallion`, `Scalloped Shell & Fond`, `Double-Rail Floral Vine`, `Venetian Scroll & Picot`, `Artisan Raschel Lotus`) menggunakan `groundNetGen.ts`, primitif `artisan/`, `buildPeriodicC1Scallop`, dan `Auto-Knockout`.
+- [x] **4.2** 2D Procedural Engine (`src/engine/procedural/pattern2d/`): 4 preset seamless 4-arah `1024×1024` (`Chantilly Ogee Botanical`, `Guipure Overlapping Lotus` 3-wave depth, `Baroque Damask Brocade`, `Swiss Dot & Eyelet Tulle`) dengan `periodicNoise.ts` 4D torus, `torusPoisson.ts`, `groundNetGen.ts` (`halfDropPeriodic`), dan `SemanticCompositor` per-subLayer wrap.
+- [x] **4.3** Unified Studio UI (`LaceShuiDrawer.tsx`) tersinkronisasi dengan `DocumentState.patternDomain` (`1D Trim (5)` | `2D Pattern (4)`), `Replace Canvas | Add as Layer`, `<FillSlider>` `Organic Imperfection (%)`, `Fond Mesh Scale`, `Knockout Gap`, toggle `Flow-Aligned Hatch` & `Openwork Holes`, serta `Bake to Editable Layers` dengan grup semantik `[Fond] / [Motif] / [Hole]` dan single-step Undo.
+- [x] **4.4** V6 Botanical Studio (`B-11`): jalur `quality: 'preview'` (`maxEdge 360 <= 640px`, 3-tap bilateral & fast-skip) vs `quality: 'full'` (`<= 2048px`, separable bilateral + 4096-entry LUTs + `ExtractorScratchPool` + 5-tap binomial tensor kernel + inlined Lab/sRGB/bilinear loops), serta upgrade `imageToLace.ts` (`insertion-band` & `allover-2d`) ke 3-tier scale (`0.72`, `1.0`, `1.16`) + `buildClothoidSprig` instanced fillers + `generateOrganicBride`.
+- [x] **4.5** Unit tests `v7PresetsAndBudget.test.ts` (determinisme, zero `NaN`, `C¹`, `< 150 ms`, `< 8,000` anchor untuk seluruh 5×1D + 4×2D, `< 6,000` anchor untuk 3×V6, proxy worker `< 60 ms`) & Live Playwright Hardening Audit (`1440×900` & `1280×720`, SwiftShader WebGL2, `0` console/page/WebGL errors, `0` `<input type="range">`).
+
+### Perbaikan Visual QA Fase 4
+- `venetianScroll.ts`: Memisahkan scroll kiri C, kanan C, dan tengah S ke 3 layer terpisah agar silangan tidak memicu lubang checkerboard `evenodd` dan tiap scroll melakukan `Auto-Knockout` bersih.
+- `PBRSkirtInspector.tsx`: Mengubah baris tombol channel inspect 3D menjadi grid `3×2` agar tombol `Roughness` tidak terpotong di sisi kanan.
+- `laceShuiEngine.ts` & `curvilinearHatch.ts`: Menurunkan default `stepsPerCurve` ke `7` untuk menjaga seluruh preset 1D/2D `< 8,000` anchor, sambil tetap mempertahankan split per-motif `L3a` untuk kompatibilitas `parityAndBake.test.ts`.
+
+### Verifikasi Fase 4
+- [x] Live Playwright QA (`1440×900` & `1280×720`, SwiftShader WebGL2): `0` console errors, `0` page errors, `0` WebGL errors, `0` `<input type="range">`, non-blank 2D (`1911 px`) & 3D (`1896 px`) canvases. Inspeksi visual lulus untuk seluruh 5 preset 1D + `Offset 50%`, 4 preset 2D + `Offset 50%` (4-corner seamless), zoom 300%, baked semantic groups `[Fond]/[Motif]/[Hole]`, V6 `B&W Engrave` + `Image-to-Lace` `allover-2d`, serta 3D `Draped Fabric` (`Sheer Lace` & `Opaque Brocade`) dan channel `Roughness`.
+- [x] Screenshot dan skrip QA sementara dihapus seluruhnya.
+- [x] Hygiene scan 0 hits (`HYGIENE_OK`).
+- [x] Lulus `npx tsc --noEmit` exit 0, `npm test` (**29 test files / 126 tests**), `npm run build` exit 0.

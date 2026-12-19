@@ -66,6 +66,8 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
   for (const [id, rawNode] of Object.entries(raw.nodes)) {
     const sem = resolveNodeSemantics(rawNode);
     if (rawNode.type === 'procedural-laceshui') {
+      const clampOpt = (v: unknown, lo: number, hi: number, fallback: number): number =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
       upgradedNodes[id] = {
         ...rawNode,
         ...sem,
@@ -73,6 +75,17 @@ export function migrateDocumentState(raw: unknown): DocumentState | null {
         params: {
           ...rawNode.params,
           archetype: normalizeArchetypeId(rawNode.params.archetype),
+          organicImperfection: clampOpt(rawNode.params.organicImperfection, 0, 1, 0.45),
+          fondMeshScale: clampOpt(rawNode.params.fondMeshScale, 14, 48, 24),
+          knockoutGapPx: clampOpt(rawNode.params.knockoutGapPx, 0, 6, 1.5),
+          flowAlignedHatch:
+            typeof rawNode.params.flowAlignedHatch === 'boolean'
+              ? rawNode.params.flowAlignedHatch
+              : true,
+          openworkHoles:
+            typeof rawNode.params.openworkHoles === 'boolean'
+              ? rawNode.params.openworkHoles
+              : true,
         },
       };
     } else if (rawNode.type === 'botanical-motif') {

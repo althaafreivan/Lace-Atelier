@@ -23,7 +23,9 @@ import {
   scaleMatrix,
   translateMatrix,
 } from '../geometry/transform';
+import { buildClothoidSprig, generateOrganicBride } from '../procedural/artisan';
 import { generateGroundNet, mapLegacyGroundNetPattern } from '../procedural/shared/groundNetGen';
+import { createPRNG } from '../procedural/shared/prng';
 import { simplifyClosedPolygonRDP, simplifyPolylineRDP } from './contourVectorizer';
 import type {
   BotanicalExtractResult,
@@ -1035,12 +1037,34 @@ export function synthesizeBotanicalLaceScene(
       stampMotifAt(mx, tileHeight * 0.5, targetMotifH, tiltRad, mirror, 'horizontal');
     }
 
-    // Toroidal Distance Transform -> Gap-Filling Clothoid Tendrils & 5-Petal Blossoms
+    // Toroidal Distance Transform -> 3-tier gap-filling instanced Clothoid Sprigs & organic brides
     if (params.fillerTendrils > 0.05) {
       const grid = computeToroidalDistanceGrid(tileWidth, tileHeight, placedSilhouettes, 12, false);
       const rGap = 68 - 22 * clamp(params.fillerTendrils, 0, 1);
       const placedFillers: Vec2[] = [];
-      const maxFillers = 16;
+      const maxFillers = 12;
+
+      const sprigBuilt = buildClothoidSprig({
+        center: { x: 0, y: 0 },
+        radius: 20,
+        budCount: 4,
+        curlStrength: 1.1,
+        seed: params.seed + 77,
+        organicImperfection: 0.4,
+        enableHatch: false,
+        enableHoles: false,
+      });
+      const sprigSubPaths = sprigBuilt.layers.flatMap((l) => l.subPaths);
+      const sprigSymId = createNodeId('sym_sprig');
+      if (sprigSubPaths.length > 0) {
+        symbolDefs[sprigSymId] = {
+          id: sprigSymId,
+          width: 48,
+          height: 48,
+          subPaths: sprigSubPaths,
+        };
+      }
+      const brideRng = createPRNG(params.seed + 91);
 
       for (let gy = 0; gy < grid.rows && placedFillers.length < maxFillers; gy++) {
         const py = (gy + 0.5) * grid.step;
@@ -1050,10 +1074,9 @@ export function synthesizeBotanicalLaceScene(
           if (d < rGap) continue;
           const px = (gx + 0.5) * grid.step;
 
-          // Check distance from already-placed filler blossoms (toroidal X)
           let tooClose = false;
           for (const f of placedFillers) {
-            if (Math.hypot(toroidalDelta(px, f.x, tileWidth), py - f.y) < rGap * 1.85) {
+            if (Math.hypot(toroidalDelta(px, f.x, tileWidth), py - f.y) < rGap * 1.95) {
               tooClose = true;
               break;
             }
@@ -1061,68 +1084,64 @@ export function synthesizeBotanicalLaceScene(
           if (tooClose) continue;
           placedFillers.push({ x: px, y: py });
 
-          const blossomR = 14 + rand() * 8;
-          const blossom = buildMiniBlossomSubPaths(px, py, blossomR, rand() * Math.PI * 2);
-          const tendril = buildClothoidSpiralSubPath(
-            px,
-            py,
-            rand() * Math.PI * 2,
-            24,
-            1.1,
-            rand() > 0.5 ? 1 : -1,
-          );
+          const tierScales = [0.72, 1.0, 1.16];
+          const sc = tierScales[placedFillers.length % 3];
+          const rot = rand() * Math.PI * 2;
+          if (sprigSubPaths.length > 0) {
+            pushToGroup(
+              clusterGroup,
+              createInstancePathNode(
+                'Filler Clothoid Sprig',
+                clusterGroup.id,
+                sprigSymId,
+                {
+                  x: px,
+                  y: py,
+                  rotation: rot,
+                  scaleX: placedFillers.length % 2 === 0 ? sc : -sc,
+                  scaleY: sc,
+                },
+                {
+                  layerRole: 'motif',
+                  knockoutBelow: true,
+                  knockoutGapPx: params.knockoutGapPx,
+                  fillEnabled: true,
+                  fillOpacity: 0.9,
+                  strokeEnabled: false,
+                  elevation: 0.78,
+                },
+              ),
+            );
+          }
 
-          pushToGroup(
-            clusterGroup,
-            createPathNode(
-              'Filler 5-Petal Blossom',
-              clusterGroup.id,
-              blossom.petals,
-              {
-                layerRole: 'motif',
-                knockoutBelow: true,
-                knockoutGapPx: params.knockoutGapPx,
-                fillEnabled: true,
-                fillOpacity: 0.9,
-                strokeEnabled: true,
-                strokeWidth: 1.5,
-                elevation: 0.85,
-              },
-            ),
-          );
-          pushToGroup(
-            clusterGroup,
-            createPathNode(
-              'Filler Clothoid Tendril',
-              clusterGroup.id,
-              [tendril],
-              {
-                layerRole: 'motif',
-                knockoutBelow: false,
-                fillEnabled: false,
-                strokeEnabled: true,
-                strokeWidth: 2.0,
-                elevation: 0.7,
-              },
-            ),
-          );
-          pushToGroup(
-            holeGroup,
-            createPathNode(
-              'Filler Blossom Eyelet',
-              holeGroup.id,
-              [blossom.centerHole],
-              {
-                layerRole: 'hole',
-                booleanOp: 'subtract',
-                punchThroughFond: true,
-                fillEnabled: true,
-                fillColor: '#000000',
-                strokeEnabled: false,
-                elevation: 0,
-              },
-            ),
-          );
+          if (placedFillers.length >= 2) {
+            const prev = placedFillers[placedFillers.length - 2];
+            const dx = toroidalDelta(px, prev.x, tileWidth);
+            const dy = py - prev.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 36 && dist < 240) {
+              const bride = generateOrganicBride(
+                prev,
+                { x: dx / dist, y: dy / dist * 0.4 },
+                { x: prev.x + dx, y: prev.y + dy },
+                { x: dx / dist, y: -dy / dist * 0.4 },
+                brideRng,
+                { width: 2.4, waistRatio: 0.72, picotCount: 1, samples: 8 },
+              );
+              if (bride.subPaths.length > 0) {
+                pushToGroup(
+                  clusterGroup,
+                  createPathNode('Organic Filler Bride', clusterGroup.id, bride.subPaths, {
+                    layerRole: 'motif',
+                    knockoutBelow: false,
+                    fillEnabled: true,
+                    strokeEnabled: false,
+                    elevation: 0.65,
+                  }),
+                );
+              }
+            }
+          }
         }
       }
     }
@@ -1173,21 +1192,93 @@ export function synthesizeBotanicalLaceScene(
       );
     }
   } else {
-    // Mode 3: 2D All-Over Botanical Lace (1024x1024 Toroidal Poisson-Disk)
+    // Mode 3: 2D All-Over Botanical Lace (1024x1024 Toroidal Poisson-Disk, 3-tier scale variation)
     const k = clamp(Math.round(params.repeatCount), 1, 4);
     const minDist = clamp(420 - k * 55, 195, 360);
     const centers = sampleToroidalPoissonDisk(tileWidth, tileHeight, minDist, params.seed);
-    const targetMotifH = clamp(minDist * 0.72, 160, 290);
+    const baseMotifH = clamp(minDist * 0.72, 160, 290);
+    const tierScales = [0.72, 1.0, 1.16];
 
     for (let i = 0; i < centers.length; i++) {
       const c = centers[i];
-      const tiltRad = (((i % 2 === 0 ? 1 : -1) * params.stemTiltDeg + (rand() - 0.5) * 32) * Math.PI) / 180;
+      const tierScale = tierScales[i % tierScales.length];
+      const tiltRad = (((i % 2 === 0 ? 1 : -1) * params.stemTiltDeg + (rand() - 0.5) * 36) * Math.PI) / 180;
       const mirror = params.symmetryStyle === 'p1m1' && i % 2 === 1;
-      stampMotifAt(c.x, c.y, targetMotifH, tiltRad, mirror, 'toroidal');
+      stampMotifAt(c.x, c.y, baseMotifH * tierScale, tiltRad, mirror, 'toroidal');
     }
 
-    // Connecting Ogee Vines across Toroidal Nearest Neighbors
-    const vinePaths: SubPathData[] = [];
+    // Distance-field filler clothoid sprigs (instanced symbolDefs, zero bloat)
+    const gapGrid = computeToroidalDistanceGrid(tileWidth, tileHeight, placedSilhouettes, 16, true);
+    const sprigBuilt = buildClothoidSprig({
+      center: { x: 0, y: 0 },
+      radius: 22,
+      budCount: 4,
+      curlStrength: 1.12,
+      seed: params.seed + 53,
+      organicImperfection: 0.45,
+      enableHatch: false,
+      enableHoles: false,
+    });
+    const sprigSubPaths = sprigBuilt.layers.flatMap((l) => l.subPaths);
+    if (sprigSubPaths.length > 0 && params.fillerTendrils > 0.05) {
+      const sprigSymId = createNodeId('sym_2dsprig');
+      symbolDefs[sprigSymId] = {
+        id: sprigSymId,
+        width: 52,
+        height: 52,
+        subPaths: sprigSubPaths,
+      };
+      const gapFillers: Vec2[] = [];
+      const minGapD = 72 - 20 * clamp(params.fillerTendrils, 0, 1);
+      for (let gy = 0; gy < gapGrid.rows && gapFillers.length < 10; gy++) {
+        const py = (gy + 0.5) * gapGrid.step;
+        for (let gx = 0; gx < gapGrid.cols && gapFillers.length < 10; gx++) {
+          if (gapGrid.dist[gy * gapGrid.cols + gx] < minGapD) continue;
+          const px = (gx + 0.5) * gapGrid.step;
+          if (
+            gapFillers.some(
+              (f) =>
+                Math.hypot(
+                  toroidalDelta(px, f.x, tileWidth),
+                  toroidalDelta(py, f.y, tileHeight),
+                ) < 165,
+            )
+          ) {
+            continue;
+          }
+          gapFillers.push({ x: px, y: py });
+          const sc = tierScales[gapFillers.length % tierScales.length] * 0.92;
+          pushToGroup(
+            clusterGroup,
+            createInstancePathNode(
+              'Gap Clothoid Sprig',
+              clusterGroup.id,
+              sprigSymId,
+              {
+                x: px,
+                y: py,
+                rotation: rand() * Math.PI * 2,
+                scaleX: gapFillers.length % 2 === 0 ? sc : -sc,
+                scaleY: sc,
+              },
+              {
+                layerRole: 'motif',
+                knockoutBelow: true,
+                knockoutGapPx: params.knockoutGapPx,
+                fillEnabled: true,
+                fillOpacity: 0.9,
+                strokeEnabled: false,
+                elevation: 0.78,
+              },
+            ),
+          );
+        }
+      }
+    }
+
+    // Tangential S-curve Venetian brides across toroidal nearest neighbors
+    const brideRng = createPRNG(params.seed + 131);
+    const bridgePaths: SubPathData[] = [];
     for (let i = 0; i < centers.length; i++) {
       const a = centers[i];
       let bestJ = -1;
@@ -1206,27 +1297,28 @@ export function synthesizeBotanicalLaceScene(
         const b = centers[bestJ];
         const dx = toroidalDelta(b.x, a.x, tileWidth);
         const dy = toroidalDelta(b.y, a.y, tileHeight);
-        const ogee: SubPathData = {
-          closed: false,
-          anchors: [
-            makeAnchor(a.x, a.y, 0, 0, dx * 0.4, dy * 0.1, 'corner'),
-            makeAnchor(a.x + dx, a.y + dy, -dx * 0.4, -dy * 0.1, 0, 0, 'corner'),
-          ],
-        };
-        vinePaths.push(ogee);
+        const d = Math.hypot(dx, dy) || 1;
+        const bride = generateOrganicBride(
+          a,
+          { x: dx / d, y: dy / d * 0.35 },
+          { x: a.x + dx, y: a.y + dy },
+          { x: dx / d, y: -dy / d * 0.35 },
+          brideRng,
+          { width: 2.8, waistRatio: 0.72, picotCount: 1, samples: 8 },
+        );
+        bridgePaths.push(...bride.subPaths);
       }
     }
 
-    if (vinePaths.length > 0) {
+    if (bridgePaths.length > 0) {
       pushToGroup(
         clusterGroup,
-        createPathNode('Ogee Connecting Vines', clusterGroup.id, vinePaths, {
+        createPathNode('Organic Connecting Brides', clusterGroup.id, bridgePaths, {
           layerRole: 'motif',
           knockoutBelow: false,
-          fillEnabled: false,
-          strokeEnabled: true,
-          strokeWidth: 2.6,
-          elevation: 0.72,
+          fillEnabled: true,
+          strokeEnabled: false,
+          elevation: 0.68,
         }),
       );
     }

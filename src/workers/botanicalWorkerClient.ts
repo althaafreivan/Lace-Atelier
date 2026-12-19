@@ -1,6 +1,7 @@
 import type { BotanicalExtractionParams } from '../engine/document/schema';
 import {
   runBotanicalJobSync,
+  type BotanicalJobQuality,
   type BotanicalWorkerRequest,
   type BotanicalWorkerResponse,
 } from './botanicalWorker';
@@ -11,6 +12,7 @@ export interface BotanicalJobInput {
   rgbaData: Uint8ClampedArray;
   extraction: BotanicalExtractionParams;
   manualDeltaMask?: Int8Array | null;
+  quality?: BotanicalJobQuality;
 }
 
 export type BotanicalJobOutcome =
@@ -74,6 +76,7 @@ class BotanicalWorkerClient {
       rgbaBuffer: rgbaCopy,
       extraction: job.input.extraction,
       manualDeltaBuffer: deltaCopy,
+      quality: job.input.quality ?? 'full',
     };
 
     if (!worker) {
